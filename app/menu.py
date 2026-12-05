@@ -1,4 +1,4 @@
-"""Top-level menu bar."""
+"""Top-level menu bar"""
 
 import tkinter as tk
 

@@ -1,5 +1,3 @@
-"""Entry point for the ThinkFirst application."""
-
 from app.application import Application
 
 

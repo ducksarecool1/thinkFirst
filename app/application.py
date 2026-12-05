@@ -1,17 +1,33 @@
-"""Main application window: owns the menu, view container and status bar."""
+"""Main application window that owns menu, status bar and manages views."""
 
+import ctypes
+import sys
 import tkinter as tk
 from tkinter import ttk, messagebox
 
 from app import __version__, config
 from app.menu import MenuBar
-from app.views import HomeView
+from app.views import DashboardView, HomeView
 from app.views.base_view import BaseView
 from app.widgets import StatusBar
 
 
+def _enable_dpi_awareness() -> None:
+    if sys.platform != "win32":
+        return
+    try:
+        # Per-monitor v2 keeps text and borders crisp on scaled Windows displays.
+        ctypes.windll.user32.SetProcessDpiAwarenessContext(-4)
+    except Exception:
+        try:
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        except Exception:
+            pass
+
+
 class Application(tk.Tk):
     def __init__(self) -> None:
+        _enable_dpi_awareness()
         super().__init__()
         self.title(config.APP_NAME)
         self.geometry(config.WINDOW_SIZE)
@@ -20,7 +36,6 @@ class Application(tk.Tk):
 
         self._setup_style()
 
-        # Layout: menu (top), content container (center), status bar (bottom)
         self.config(menu=MenuBar(self))
 
         self.container = ttk.Frame(self)
@@ -31,19 +46,92 @@ class Application(tk.Tk):
         self.status_bar = StatusBar(self)
         self.status_bar.pack(fill="x", side="bottom")
 
-        # Register views here; each is created once and raised on demand.
+        self.current_user: str | None = None
+
+        # Views are created once and raised on demand instead of rebuilt
         self.views: dict[str, BaseView] = {}
-        self._register_views(HomeView)
+        self._register_views(HomeView, DashboardView)
 
         self.show_view("HomeView")
         self.set_status("Ready")
 
-    # ----- setup -----------------------------------------------------------
     def _setup_style(self) -> None:
+        self.configure(bg=config.COLOR_BG)
+        self.option_add("*Font", config.FONT_BODY)
+
         style = ttk.Style(self)
-        if "vista" in style.theme_names():
-            style.theme_use("vista")
-        style.configure("Title.TLabel", font=config.FONT_TITLE)
+        # clam is used as the base because Windows native themes ignore color overrides.
+        if "clam" in style.theme_names():
+            style.theme_use("clam")
+
+        style.configure(
+            ".",
+            background=config.COLOR_BG,
+            foreground=config.COLOR_TEXT,
+            font=config.FONT_BODY,
+            bordercolor=config.COLOR_BORDER,
+            lightcolor=config.COLOR_SURFACE,
+            darkcolor=config.COLOR_BORDER,
+            focuscolor=config.COLOR_ACCENT,
+        )
+        style.configure("TFrame", background=config.COLOR_BG)
+        style.configure("TLabel", background=config.COLOR_BG, foreground=config.COLOR_TEXT)
+        style.configure("Title.TLabel", font=config.FONT_TITLE, foreground=config.COLOR_TEXT)
+
+        style.configure(
+            "TButton",
+            background=config.COLOR_SURFACE,
+            foreground=config.COLOR_TEXT,
+            borderwidth=1,
+            relief="solid",
+            padding=(14, 7),
+        )
+        style.map(
+            "TButton",
+            background=[("pressed", config.COLOR_BORDER), ("active", config.COLOR_SURFACE_ALT)],
+            bordercolor=[("focus", config.COLOR_ACCENT), ("active", config.COLOR_ACCENT)],
+        )
+
+        style.configure(
+            "Card.TButton",
+            background=config.COLOR_SURFACE,
+            foreground=config.COLOR_TEXT,
+            borderwidth=1,
+            relief="solid",
+            padding=8,
+        )
+        style.map(
+            "Card.TButton",
+            background=[("pressed", config.COLOR_BORDER), ("active", config.COLOR_SURFACE_ALT)],
+            bordercolor=[("active", config.COLOR_ACCENT), ("focus", config.COLOR_ACCENT)],
+        )
+
+        style.configure(
+            "TEntry",
+            fieldbackground=config.COLOR_SURFACE,
+            foreground=config.COLOR_TEXT,
+            insertcolor=config.COLOR_TEXT,
+            bordercolor=config.COLOR_BORDER,
+            lightcolor=config.COLOR_SURFACE,
+            darkcolor=config.COLOR_BORDER,
+            padding=(8, 6),
+        )
+        style.map(
+            "TEntry",
+            bordercolor=[("focus", config.COLOR_ACCENT)],
+            lightcolor=[("focus", config.COLOR_ACCENT)],
+            darkcolor=[("focus", config.COLOR_ACCENT)],
+        )
+
+        style.configure("TSeparator", background=config.COLOR_BORDER)
+
+        style.configure("Status.TFrame", background=config.COLOR_SURFACE_ALT)
+        style.configure(
+            "Status.TLabel",
+            background=config.COLOR_SURFACE_ALT,
+            foreground=config.COLOR_TEXT_MUTED,
+            font=config.FONT_SMALL,
+        )
 
     def _register_views(self, *view_classes: type[BaseView]) -> None:
         for view_cls in view_classes:
@@ -51,7 +139,6 @@ class Application(tk.Tk):
             view.grid(row=0, column=0, sticky="nsew")
             self.views[view_cls.__name__] = view
 
-    # ----- public API used by views / menu --------------------------------
     def show_view(self, name: str) -> None:
         view = self.views[name]
         view.on_show()
