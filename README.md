@@ -46,10 +46,4 @@ There is no database or file persistence yet. Current state is held in memory:
 - Course list: temporary hardcoded list `["Course 1", "Course 2", "Course 3"]` passed to `_render_courses` in `app/views/dashboard_view_student.py`.
 - Static assets: `assets/` directory, resolved through `config.ASSETS_DIR` (currently empty except `.gitkeep`).
 
-## Tests and workspace config
 
-- Unit tests: `tests/test_app.py` (covers startup and student/teacher login flows), run with `python -m unittest`.
-- Launch config: `.vscode/launch.json` runs `main.py` from the workspace root regardless of the active editor file.
-- Agent rules: `AGENTS.md` holds always-on engineering, UI, style, and workflow rules for AI agents. `CLAUDE.md` imports it with `@AGENTS.md` so Claude Code uses the same rules.
-- Agent skill: `.agents/skills/human-code-comments/SKILL.md` provides the on-demand comment audit and 24-pattern prose humanizer workflow. `.claude/skills/human-code-comments/SKILL.md` is a thin Claude Code wrapper that points to it.
-- Gemini consult skill: `.claude/skills/ask-gemini/SKILL.md` lets Claude Code ask Gemini for read-only second opinions through the Antigravity CLI (`agy -p --mode plan`): diff reviews with structured findings (`findings.schema.json`), root cause hunts, and design critiques, with per-task model choices. Starting a message with `gemini:` hands the task straight to Gemini, which edits files itself while Claude only relays its reply. Starting with `claude:` keeps Gemini out of the task entirely. It requires a one-time interactive `agy` sign-in.
