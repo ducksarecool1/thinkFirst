@@ -6,7 +6,15 @@ from tkinter import ttk
 from app import config
 from app.views.base_view import BaseView
 
-USERS = {"testuser": "testpass"}
+USERS = {
+    "student": {"testuser": "testpass"},
+    "teacher": {"testteacher": "teacherpass"},
+}
+
+ROLE_VIEWS = {
+    "student": "DashboardView",
+    "teacher": "TeacherDashboardView",
+}
 
 
 class HomeView(BaseView):
@@ -22,6 +30,24 @@ class HomeView(BaseView):
         ).pack(anchor="w", pady=(4, 0))
 
         ttk.Separator(self, orient="horizontal").pack(fill="x", pady=(0, config.PADDING))
+
+        self.role = "student"
+
+        role_bar = ttk.Frame(self)
+        role_bar.pack(fill="x", pady=(0, 8))
+        self.student_btn = ttk.Button(
+            role_bar, text="Student", command=lambda: self._set_role("student")
+        )
+        self.student_btn.pack(side="left", padx=(0, 8))
+        self.teacher_btn = ttk.Button(
+            role_bar, text="Teacher", command=lambda: self._set_role("teacher")
+        )
+        self.teacher_btn.pack(side="left")
+
+        self.mode_label = ttk.Label(
+            self, text="Sign in as student", font=config.FONT_BODY
+        )
+        self.mode_label.pack(anchor="w", pady=(0, 8))
 
         form = ttk.Frame(self)
         form.pack(fill="x", pady=(0, config.PADDING))
@@ -43,15 +69,20 @@ class HomeView(BaseView):
         self.password_entry.grid(row=1, column=1, sticky="ew", pady=(0, 8))
         self.password_entry.bind("<Return>", lambda _e: self._on_login())
 
-        ttk.Button(form, text="Login", command=self._on_login).grid(
-            row=2, column=1, sticky="e"
-        )
+        self.login_btn = ttk.Button(form, text="Login", command=self._on_login)
+        self.login_btn.grid(row=2, column=1, sticky="e")
 
         self.feedback_label = ttk.Label(self, text="", font=config.FONT_BODY)
         self.feedback_label.pack(anchor="w", pady=(config.PADDING, 0))
 
+    def _set_role(self, role: str) -> None:
+        self.role = role
+        self.mode_label.config(text=f"Sign in as {role}")
+        self.feedback_label.config(text="")
+        self.app.set_status(f"Sign in as {role}")
+
     def on_show(self) -> None:
-        self.app.set_status("Login")
+        self.app.set_status(f"Sign in as {self.role}")
         self.username_entry.focus_set()
 
     def _on_login(self) -> None:
@@ -62,7 +93,7 @@ class HomeView(BaseView):
             self.app.set_status("Login failed")
             return
 
-        if USERS.get(username) != password:
+        if USERS[self.role].get(username) != password:
             self.feedback_label.config(text="Invalid username or password.")
             self.app.set_status("Login failed")
             self.password_var.set("")
@@ -71,4 +102,4 @@ class HomeView(BaseView):
         self.app.current_user = username
         self.feedback_label.config(text="")
         self.password_var.set("")
-        self.app.show_view("DashboardView")
+        self.app.show_view(ROLE_VIEWS[self.role])

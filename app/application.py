@@ -7,7 +7,7 @@ from tkinter import ttk, messagebox
 
 from app import __version__, config
 from app.menu import MenuBar
-from app.views import DashboardView, HomeView
+from app.views import DashboardView, HomeView, TeacherDashboardView
 from app.views.base_view import BaseView
 from app.widgets import StatusBar
 
@@ -47,10 +47,11 @@ class Application(tk.Tk):
         self.status_bar.pack(fill="x", side="bottom")
 
         self.current_user: str | None = None
+        self.current_view: str | None = None
 
         # Views are created once and raised on demand instead of rebuilt
         self.views: dict[str, BaseView] = {}
-        self._register_views(HomeView, DashboardView)
+        self._register_views(HomeView, DashboardView, TeacherDashboardView)
 
         self.show_view("HomeView")
         self.set_status("Ready")
@@ -141,6 +142,7 @@ class Application(tk.Tk):
 
     def show_view(self, name: str) -> None:
         view = self.views[name]
+        self.current_view = name
         view.on_show()
         view.tkraise()
 

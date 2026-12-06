@@ -1,4 +1,5 @@
-from app.views.dashboard_view import DashboardView
+from app.views.dashboard_view_student import DashboardView
+from app.views.dashboard_view_teacher import TeacherDashboardView
 from app.views.home_view import HomeView
 
-__all__ = ["DashboardView", "HomeView"]
+__all__ = ["DashboardView", "HomeView", "TeacherDashboardView"]
