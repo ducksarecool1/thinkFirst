@@ -7,8 +7,9 @@ from tkinter import ttk, messagebox
 
 from app import __version__, config
 from app.menu import MenuBar
-from app.views import DashboardView, HomeView, TeacherDashboardView
+from app.views import DashboardView, HomeView, TeacherDashboardView, CourseView
 from app.views.base_view import BaseView
+from app.views.course_view import CourseView
 from app.widgets import StatusBar
 
 
@@ -51,7 +52,7 @@ class Application(tk.Tk):
 
         # Views are created once and raised on demand instead of rebuilt
         self.views: dict[str, BaseView] = {}
-        self._register_views(HomeView, DashboardView, TeacherDashboardView)
+        self._register_views(HomeView, DashboardView, TeacherDashboardView, CourseView)
 
         self.show_view("HomeView")
         self.set_status("Ready")
