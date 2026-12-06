@@ -5,7 +5,7 @@ from tkinter import ttk
 
 from app import config
 from app.views.base_view import BaseView
-
+from app.courses import COURSES, Course
 COLUMNS = 3
 CARD_IMAGE_SIZE = (180, 100)
 
@@ -56,8 +56,13 @@ class DashboardView(BaseView):
         self.app.set_status(f"Signed in as {user}")
 
     def _on_open_course(self, course: str) -> None:
-        self.app.set_status(f"Opened {course}")
-
+        for item in COURSES:
+            if item.title == course:
+                view = self.app.views["CourseView"]
+                view.set_course(item)
+                self.app.show_view("CourseView")
+                self.app.set_status(f"Opened {course}")
+                return
     def _on_logout(self) -> None:
         self.app.current_user = None
         self.app.show_view("HomeView")
