@@ -1,5 +1,3 @@
-"""Simple status bar shown at the bottom of the main window."""
-
 import tkinter as tk
 from tkinter import ttk
 

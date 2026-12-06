@@ -1,5 +1,4 @@
-"""Application-wide settings and constants."""
-
+import os
 from pathlib import Path
 
 APP_NAME = "ThinkFirst"
@@ -8,6 +7,25 @@ MIN_SIZE = (640, 420)
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 ASSETS_DIR = BASE_DIR / "assets"
+
+
+def read_env_file(path: Path) -> dict[str, str]:
+    if not path.is_file():
+        return {}
+    values = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        values[key.strip()] = value.strip().strip("\"'")
+    return values
+
+
+_env_file = read_env_file(BASE_DIR / ".env")
+# Real environment variables win over the local env file so a machine can override it
+SUPABASE_URL = os.environ.get("SUPABASE_URL", _env_file.get("SUPABASE_URL", ""))
+SUPABASE_ANON_KEY = os.environ.get("SUPABASE_ANON_KEY", _env_file.get("SUPABASE_ANON_KEY", ""))
 
 FONT_TITLE = ("Segoe UI", 18, "bold")
 FONT_BODY = ("Segoe UI", 10)
