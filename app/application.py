@@ -15,8 +15,11 @@ from app.views import (
     SignUpView,
     TeacherDashboardView,
     VerifyEmailView,
+    
 )
+from app.views import DashboardView, HomeView, TeacherDashboardView, CourseView
 from app.views.base_view import BaseView
+from app.views.course_view import CourseView
 from app.widgets import StatusBar
 
 TASK_POLL_MS = 50
@@ -66,6 +69,7 @@ class Application(tk.Tk):
         self._register_views(
             HomeView, SignUpView, VerifyEmailView, DashboardView, TeacherDashboardView
         )
+        self._register_views(HomeView, DashboardView, TeacherDashboardView, CourseView)
 
         self.show_view("HomeView")
         self.set_status("Ready")

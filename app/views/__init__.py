@@ -5,3 +5,5 @@ from app.views.signup_view import SignUpView
 from app.views.verify_email_view import VerifyEmailView
 
 __all__ = ["DashboardView", "HomeView", "SignUpView", "TeacherDashboardView", "VerifyEmailView"]
+from app.views.course_view import CourseView     
+__all__ = ["DashboardView", "HomeView", "TeacherDashboardView", "CourseView"]

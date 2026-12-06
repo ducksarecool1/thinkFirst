@@ -4,7 +4,7 @@ from tkinter import ttk
 from app import config
 from app.services import SupabaseError, fetch_courses
 from app.views.base_view import BaseView
-
+from app.courses import COURSES, Course
 COLUMNS = 3
 CARD_IMAGE_SIZE = (180, 100)
 
