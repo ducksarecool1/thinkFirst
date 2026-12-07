@@ -1,9 +1,13 @@
+import customtkinter as ctk
+
 from app import config
-from app.views.base_view import BaseView
+from app.views.course_list_view import CourseListView
 from app.widgets import ui
 
 
-class TeacherDashboardView(BaseView):
+class TeacherDashboardView(CourseListView):
+    empty_text = "No courses yet. Select New course to make your first one."
+
     def build(self) -> None:
         self.heading_label = ui.title_label(self, "Teacher Dashboard")
         self.heading_label.pack(anchor="w")
@@ -11,9 +15,14 @@ class TeacherDashboardView(BaseView):
         self.welcome_label = ui.body_label(self)
         self.welcome_label.pack(anchor="w", pady=(4, config.PADDING))
 
-        ui.secondary_button(self, "Log out", self.app.log_out).pack(anchor="w")
+        courses_bar = ctk.CTkFrame(self, fg_color="transparent")
+        courses_bar.pack(fill="x", pady=(4, 8))
+        ui.body_label(courses_bar, "Your courses").pack(side="left")
+        self.new_course_btn = ui.primary_button(
+            courses_bar, "New course", lambda: self.app.show_view("CreateCourseView")
+        )
+        self.new_course_btn.pack(side="right")
 
-    def on_show(self) -> None:
-        user = self.app.current_user or "Guest"
-        self.welcome_label.configure(text=f"Signed in as {user}")
-        self.app.set_status(f"Signed in as {user}")
+        self.build_course_list()
+
+        ui.secondary_button(self, "Log out", self.app.log_out).pack(anchor="w")

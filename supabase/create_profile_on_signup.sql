@@ -28,3 +28,19 @@ drop trigger if exists on_auth_user_created on auth.users;
 create trigger on_auth_user_created
   after insert on auth.users
   for each row execute function public.handle_new_user();
+
+-- Lets the sign-up form reject a taken username before the account is created.
+-- Without it, the unique constraint on profiles.username fails inside the trigger
+-- above and the user sees a raw duplicate key error.
+create or replace function public.username_taken(name text)
+returns boolean
+language sql
+stable
+-- Visitors who are not signed in cannot read profiles, so this runs as the owner
+security definer
+set search_path = ''
+as $$
+  select exists (select 1 from public.profiles where username = trim(name));
+$$;
+
+grant execute on function public.username_taken(text) to anon, authenticated;

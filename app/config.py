@@ -9,6 +9,12 @@ MIN_SIZE = (640, 420)
 BASE_DIR = Path(__file__).resolve().parent.parent
 ASSETS_DIR = BASE_DIR / "assets"
 
+# Per-user folder for files the app writes, outside the repo so they are never committed
+_appdata = os.environ.get("APPDATA")
+DATA_DIR = Path(_appdata) / APP_NAME if _appdata else Path.home() / f".{APP_NAME.lower()}"
+# Holds the refresh token when the user ticks "Keep me signed in"
+SESSION_FILE = DATA_DIR / "session.json"
+
 
 def read_env_file(path: Path) -> dict[str, str]:
     if not path.is_file():
@@ -28,17 +34,23 @@ _env_file = read_env_file(BASE_DIR / ".env")
 SUPABASE_URL = os.environ.get("SUPABASE_URL", _env_file.get("SUPABASE_URL", ""))
 SUPABASE_ANON_KEY = os.environ.get("SUPABASE_ANON_KEY", _env_file.get("SUPABASE_ANON_KEY", ""))
 
+# dev.py and the VS Code launch configs set this, so a plain main.py run never accepts the
+# hardcoded testteach login in app/views/home_view.py
+DEBUG_LOGIN = os.environ.get("THINKFIRST_DEBUG_LOGIN") == "1"
+
 # CustomTkinter reads font sizes as pixels, not points, so these run larger than ttk sizes
-FONT_TITLE = ("Segoe UI", 24, "bold")
-FONT_BODY = ("Segoe UI", 14)
-FONT_SMALL = ("Segoe UI", 12)
+FONT_TITLE = ("DMSans", 24, "bold")
+FONT_BODY = ("DMSans", 14)
+FONT_SMALL = ("DMSans", 12)
 PADDING = 16
 
-COLOR_BG = "#f8fafc"
-COLOR_SURFACE = "#ffffff"
-COLOR_SURFACE_ALT = "#f1f5f9"
-COLOR_TEXT = "#0f172a"
-COLOR_TEXT_MUTED = "#64748b"
-COLOR_BORDER = "#cbd5e1"
-COLOR_ACCENT = "#2563eb"
-COLOR_ACCENT_HOVER = "#1d4ed8"
+COLOR_BG = "#131314"
+COLOR_SURFACE = "#1e1f20"
+COLOR_SURFACE_ALT = "#282a2c"
+COLOR_TEXT = "#e3e3e3"
+COLOR_TEXT_MUTED = "#9aa0a6"
+COLOR_BORDER = "#444746"
+COLOR_ACCENT = "#a8c7fa"
+COLOR_ACCENT_HOVER = "#d3e3fd"
+COLOR_ON_ACCENT = "#062e6f"
+COLOR_ERROR = "#f28b82"

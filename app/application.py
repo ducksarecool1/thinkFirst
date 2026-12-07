@@ -5,11 +5,13 @@ from typing import Any
 
 import customtkinter as ctk
 
-from app import __version__, config
+from app import __version__, config, saved_session
 from app.menu import MenuBar
 from app.services import SupabaseError
 from app.views import (
+    AddStudentView,
     CourseView,
+    CreateCourseView,
     DashboardView,
     HomeView,
     SignUpView,
@@ -24,8 +26,8 @@ TASK_POLL_MS = 50
 
 class Application(ctk.CTk):
     def __init__(self) -> None:
-        # The palette in config is a light theme, so do not follow the OS dark mode
-        ctk.set_appearance_mode("light")
+        # The palette in config is a dark theme, so do not follow the OS light mode
+        ctk.set_appearance_mode("dark")
         ctk.set_default_color_theme("blue")
         super().__init__(fg_color=config.COLOR_BG)
         self.title(config.APP_NAME)
@@ -56,11 +58,14 @@ class Application(ctk.CTk):
             VerifyEmailView,
             DashboardView,
             TeacherDashboardView,
+            CreateCourseView,
             CourseView,
+            AddStudentView,
         )
 
         self.show_view("HomeView")
         self.set_status("Ready")
+        self.views["HomeView"].restore_saved_session()
 
     def _register_views(self, *view_classes: type[BaseView]) -> None:
         for view_cls in view_classes:
@@ -80,6 +85,7 @@ class Application(ctk.CTk):
     def log_out(self) -> None:
         self.current_user = None
         self.session = None
+        saved_session.clear()
         self.show_view("HomeView")
 
     def run_in_background(
@@ -121,7 +127,9 @@ class Application(ctk.CTk):
 
     def destroy(self) -> None:
         # CustomTkinter queues after() callbacks such as the title bar icon, which error if
-        # they fire once the window is gone
+        # they fire once the window is gone.
+        # after_cancel would also delete each callback's Tcl command, which the widget that
+        # scheduled it (such as CTkTextbox) deletes again on destroy, an error on Tk 9
         for after_id in self.tk.eval("after info").split():
-            self.after_cancel(after_id)
+            self.tk.call("after", "cancel", after_id)
         super().destroy()

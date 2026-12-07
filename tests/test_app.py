@@ -1,5 +1,6 @@
 import io
 import json
+import sys
 import tempfile
 import time
 import unittest
@@ -7,16 +8,29 @@ import urllib.error
 from pathlib import Path
 from unittest import mock
 
-from app import config
+from app import config, dev_reload
 from app.application import Application
-from app.courses import COURSES
+from app.courses import MAX_TITLE_LENGTH, Course
 from app.services import SupabaseError, supabase_client
+from app.widgets import ui
 
 ACCOUNTS = {
     "student@example.com": ("testpass", "student-id", {"username": "testuser", "role": "student"}),
     "teacher@example.com": ("teacherpass", "teacher-id", {"username": "testteacher", "role": "teacher"}),
 }
 PENDING_CODES: dict[str, str] = {}
+SPENT_TOKENS: set[str] = set()
+# Stands in for the courses table, keyed by the owner's access token as row-level security would be
+COURSE_ROWS: dict[str, list[dict]] = {}
+# Stands in for the enrollments table as (course id, student id) pairs
+ENROLLMENTS: set[tuple[str, str]] = set()
+STUDENTS = [{"id": "student-id", "username": "testuser"}, {"id": "student-2", "username": "zoe"}]
+# Another teacher's courses, which _enroll_test_student puts the test student in
+OTHER_TEACHER_COURSES = [
+    {"id": "seed-1", "title": "Art", "description": "Drawing and paint"},
+    {"id": "seed-2", "title": "Biology", "description": "Cells and plants"},
+    {"id": "seed-3", "title": "Chemistry", "description": "Atoms and bonds"},
+]
 
 
 def fake_sign_in(url, key, email, password):
@@ -25,7 +39,26 @@ def fake_sign_in(url, key, email, password):
         raise SupabaseError("Invalid login credentials", 400, "invalid_credentials")
     if email in PENDING_CODES:
         raise SupabaseError("Email not confirmed", 400, "email_not_confirmed")
-    return {"access_token": f"token-{account[1]}", "user": {"id": account[1]}}
+    return _session_for(account[1])
+
+
+def _session_for(user_id: str) -> dict:
+    return {
+        "access_token": f"token-{user_id}",
+        "refresh_token": f"refresh-{user_id}-1",
+        "user": {"id": user_id},
+    }
+
+
+def fake_refresh_session(url, key, refresh_token):
+    # Tokens look like refresh-<user id>-<use count>, and each one works once, as in Supabase
+    user_id, _, count = refresh_token.removeprefix("refresh-").rpartition("-")
+    if not refresh_token.startswith("refresh-") or refresh_token in SPENT_TOKENS:
+        raise SupabaseError("Invalid Refresh Token: Already Used", 400, "refresh_token_already_used")
+    SPENT_TOKENS.add(refresh_token)
+    session = _session_for(user_id)
+    session["refresh_token"] = f"refresh-{user_id}-{int(count) + 1}"
+    return session
 
 
 def fake_fetch_profile(url, key, access_token, user_id):
@@ -46,6 +79,10 @@ def fake_sign_up(url, key, email, password, username, role):
     return {"access_token": f"token-{user_id}", "user": {"id": user_id}}
 
 
+def fake_username_taken(url, key, username):
+    return any(profile["username"] == username for _pw, _id, profile in ACCOUNTS.values())
+
+
 def fake_verify_signup_code(url, key, email, code):
     if PENDING_CODES.get(email) != code:
         raise SupabaseError("Token has expired or is invalid", 403, "otp_expired")
@@ -56,6 +93,38 @@ def fake_verify_signup_code(url, key, email, code):
 
 def fake_resend_signup_code(url, key, email):
     PENDING_CODES[email] = "654321"
+
+
+def fake_fetch_courses(url, key, access_token):
+    # Row-level security returns the caller's own courses and the ones they are enrolled in
+    user_id = access_token.removeprefix("token-")
+    all_rows = [row for rows in COURSE_ROWS.values() for row in rows]
+    enrolled = [row for row in all_rows if (row["id"], user_id) in ENROLLMENTS]
+    visible = COURSE_ROWS.get(access_token, []) + enrolled
+    return sorted(visible, key=lambda row: row["title"])
+
+
+def fake_create_course(url, key, access_token, title, description):
+    if access_token != "token-teacher-id" and not access_token.startswith("token-new-"):
+        raise SupabaseError("new row violates row-level security policy", 403, "42501")
+    rows = COURSE_ROWS.setdefault(access_token, [])
+    row = {"id": f"course-{len(rows) + 1}", "title": title, "description": description}
+    rows.append(row)
+    return row
+
+
+def fake_fetch_students(url, key, access_token):
+    return list(STUDENTS)
+
+
+def fake_fetch_enrolled_student_ids(url, key, access_token, course_id):
+    return {student for course, student in ENROLLMENTS if course == course_id}
+
+
+def fake_enroll_student(url, key, access_token, course_id, student_id):
+    if (course_id, student_id) in ENROLLMENTS:
+        raise SupabaseError("duplicate key value violates unique constraint", 409, "23505")
+    ENROLLMENTS.add((course_id, student_id))
 
 
 def run_now(work, on_done):
@@ -69,16 +138,35 @@ def run_now(work, on_done):
 
 class TestApplication(unittest.TestCase):
     def setUp(self) -> None:
+        # Never read or overwrite the real saved sign-in of whoever runs the tests
+        temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(temp_dir.cleanup)
+        self.session_file = Path(temp_dir.name) / "session.json"
+        SPENT_TOKENS.clear()
+        ENROLLMENTS.clear()
+
         patches = [
+            mock.patch.object(config, "SESSION_FILE", self.session_file),
             mock.patch("app.views.home_view.sign_in", fake_sign_in),
+            mock.patch("app.views.home_view.refresh_session", fake_refresh_session),
             mock.patch("app.views.home_view.fetch_profile", fake_fetch_profile),
             mock.patch("app.views.signup_view.sign_up", fake_sign_up),
             mock.patch("app.views.signup_view.fetch_profile", fake_fetch_profile),
+            mock.patch("app.views.signup_view.username_taken", fake_username_taken),
             mock.patch("app.views.verify_email_view.verify_signup_code", fake_verify_signup_code),
             mock.patch("app.views.verify_email_view.resend_signup_code", fake_resend_signup_code),
             mock.patch("app.views.verify_email_view.fetch_profile", fake_fetch_profile),
             mock.patch.dict(ACCOUNTS),
+            mock.patch("app.views.course_list_view.fetch_courses", fake_fetch_courses),
+            mock.patch("app.views.create_course_view.create_course", fake_create_course),
             mock.patch.dict(PENDING_CODES, clear=True),
+            mock.patch.dict(COURSE_ROWS, clear=True),
+            mock.patch("app.views.add_student_view.fetch_students", fake_fetch_students),
+            mock.patch(
+                "app.views.add_student_view.fetch_enrolled_student_ids",
+                fake_fetch_enrolled_student_ids,
+            ),
+            mock.patch("app.views.add_student_view.enroll_student", fake_enroll_student),
         ]
         for patch in patches:
             patch.start()
@@ -91,13 +179,23 @@ class TestApplication(unittest.TestCase):
     def tearDown(self) -> None:
         self.app.destroy()
 
-    def _login(self, role: str, email: str, password: str):
+    def _login(self, role: str, email: str, password: str, remember: bool = False):
         home = self.app.views["HomeView"]
         (home.teacher_btn if role == "teacher" else home.student_btn).invoke()
         home.email_var.set(email)
         home.password_var.set(password)
+        home.remember_var.set(remember)
         home.login_btn.invoke()
         return home
+
+    def _saved_token(self) -> str | None:
+        if not self.session_file.exists():
+            return None
+        return json.loads(self.session_file.read_text(encoding="utf-8"))["refresh_token"]
+
+    def _enroll_test_student(self) -> None:
+        COURSE_ROWS["token-other-teacher"] = [dict(row) for row in OTHER_TEACHER_COURSES]
+        ENROLLMENTS.update((row["id"], "student-id") for row in OTHER_TEACHER_COURSES)
 
     def _sign_up(self, role: str, username: str, email: str, password: str, confirm: str):
         self.app.views["HomeView"].signup_btn.invoke()
@@ -117,6 +215,7 @@ class TestApplication(unittest.TestCase):
         self.assertEqual(home.mode_label.cget("text"), "Sign in as student")
 
     def test_student_login_shows_courses(self) -> None:
+        self._enroll_test_student()
         home = self._login("student", "student@example.com", "testpass")
 
         self.assertEqual(self.app.current_user, "testuser")
@@ -125,8 +224,9 @@ class TestApplication(unittest.TestCase):
         self.assertEqual(home.password_var.get(), "")
         dashboard = self.app.views["DashboardView"]
         self.assertEqual(dashboard.welcome_label.cget("text"), "Signed in as testuser")
+        self.assertEqual(dashboard.courses_message.cget("text"), "")
         titles = [b.cget("text") for b in dashboard.courses_frame.winfo_children()]
-        self.assertEqual(titles, [course.title for course in COURSES])
+        self.assertEqual(titles, [row["title"] for row in OTHER_TEACHER_COURSES])
 
     def test_teacher_login(self) -> None:
         self._login("teacher", "teacher@example.com", "teacherpass")
@@ -137,6 +237,22 @@ class TestApplication(unittest.TestCase):
             self.app.views["TeacherDashboardView"].welcome_label.cget("text"),
             "Signed in as testteacher",
         )
+
+    def test_debug_teacher_login_skips_supabase(self) -> None:
+        with mock.patch.object(config, "DEBUG_LOGIN", True),                 mock.patch("app.views.home_view.sign_in") as sign_in:
+            self._login("student", "testteach", "testteach")
+
+        sign_in.assert_not_called()
+        self.assertEqual(self.app.current_user, "testteach")
+        self.assertEqual(self.app.current_view, "TeacherDashboardView")
+        self.assertIsNone(self._saved_token())
+
+    def test_debug_teacher_login_off_outside_dev_runs(self) -> None:
+        with mock.patch.object(config, "DEBUG_LOGIN", False):
+            home = self._login("teacher", "testteach", "testteach")
+
+        self.assertIsNone(self.app.session)
+        self.assertEqual(home.feedback_label.cget("text"), "Invalid email or password.")
 
     def test_wrong_role_login_rejected(self) -> None:
         home = self._login("teacher", "student@example.com", "testpass")
@@ -152,10 +268,25 @@ class TestApplication(unittest.TestCase):
         self.assertIsNone(self.app.session)
         self.assertEqual(home.feedback_label.cget("text"), "Invalid email or password.")
         self.assertEqual(home.login_btn.cget("state"), "normal")
+        self.assertTrue(ui.is_invalid(home.email_entry))
+        self.assertTrue(ui.is_invalid(home.password_entry))
 
     def test_empty_fields_rejected(self) -> None:
         home = self._login("student", "", "")
         self.assertEqual(home.feedback_label.cget("text"), "Enter both email and password.")
+
+    def test_only_the_empty_login_field_is_highlighted(self) -> None:
+        home = self._login("student", "student@example.com", "")
+
+        self.assertFalse(ui.is_invalid(home.email_entry))
+        self.assertTrue(ui.is_invalid(home.password_entry))
+
+    def test_typing_in_a_highlighted_field_clears_it(self) -> None:
+        home = self._login("student", "", "")
+        home.email_var.set("s")
+
+        self.assertFalse(ui.is_invalid(home.email_entry))
+        self.assertTrue(ui.is_invalid(home.password_entry))
 
     def test_logout_clears_session(self) -> None:
         self._login("student", "student@example.com", "testpass")
@@ -164,6 +295,70 @@ class TestApplication(unittest.TestCase):
         self.assertIsNone(self.app.current_user)
         self.assertIsNone(self.app.session)
         self.assertEqual(self.app.current_view, "HomeView")
+
+    def test_keep_me_signed_in_saves_only_the_refresh_token(self) -> None:
+        self._login("student", "student@example.com", "testpass", remember=True)
+
+        saved = json.loads(self.session_file.read_text(encoding="utf-8"))
+        self.assertEqual(saved, {"refresh_token": "refresh-student-id-1"})
+
+    def test_login_without_keep_me_signed_in_saves_nothing(self) -> None:
+        self.session_file.write_text('{"refresh_token": "refresh-teacher-id-1"}', encoding="utf-8")
+        self._login("student", "student@example.com", "testpass")
+
+        self.assertIsNone(self._saved_token())
+
+    def test_saved_sign_in_opens_dashboard_and_keeps_new_token(self) -> None:
+        self._login("teacher", "teacher@example.com", "teacherpass", remember=True)
+        self.app.session = None
+        self.app.current_user = None
+        self.app.show_view("HomeView")
+
+        self.app.views["HomeView"].restore_saved_session()
+
+        self.assertEqual(self.app.current_view, "TeacherDashboardView")
+        self.assertEqual(self.app.current_user, "testteacher")
+        # Supabase spends a refresh token on use, so the new one must replace it
+        self.assertEqual(self._saved_token(), "refresh-teacher-id-2")
+
+    def test_expired_saved_sign_in_is_forgotten(self) -> None:
+        self.session_file.write_text('{"refresh_token": "refresh-student-id-1"}', encoding="utf-8")
+        SPENT_TOKENS.add("refresh-student-id-1")
+        home = self.app.views["HomeView"]
+
+        home.restore_saved_session()
+
+        self.assertEqual(self.app.current_view, "HomeView")
+        self.assertIsNone(self._saved_token())
+        self.assertEqual(
+            home.feedback_label.cget("text"), "Your saved sign-in has expired. Log in again."
+        )
+
+    def test_saved_sign_in_kept_when_offline(self) -> None:
+        self.session_file.write_text('{"refresh_token": "refresh-student-id-1"}', encoding="utf-8")
+        offline = SupabaseError("Could not reach Supabase. Check your internet connection.")
+        with mock.patch("app.views.home_view.refresh_session", side_effect=offline):
+            self.app.views["HomeView"].restore_saved_session()
+
+        self.assertEqual(self.app.current_view, "HomeView")
+        self.assertEqual(self._saved_token(), "refresh-student-id-1")
+
+    def test_logout_forgets_saved_sign_in(self) -> None:
+        self._login("student", "student@example.com", "testpass", remember=True)
+        self.app.log_out()
+
+        self.assertIsNone(self._saved_token())
+
+    def test_app_start_restores_saved_sign_in(self) -> None:
+        self.session_file.write_text('{"refresh_token": "refresh-student-id-1"}', encoding="utf-8")
+        # Two Tk windows at once cannot share images, so the one from setUp goes first
+        self.app.destroy()
+        with mock.patch.object(Application, "run_in_background", lambda _self, w, d: run_now(w, d)):
+            self.app = Application()
+        self.app.withdraw()
+
+        self.assertEqual(self.app.current_view, "DashboardView")
+        self.assertEqual(self.app.current_user, "testuser")
 
     def test_teacher_sign_up_opens_teacher_dashboard(self) -> None:
         self._sign_up("teacher", "newteacher", "new@example.com", "secret1", "secret1")
@@ -256,6 +451,8 @@ class TestApplication(unittest.TestCase):
 
         sign_up.assert_not_called()
         self.assertEqual(signup.feedback_label.cget("text"), "Passwords do not match.")
+        self.assertTrue(ui.is_invalid(signup.fields["confirm"]))
+        self.assertFalse(ui.is_invalid(signup.fields["username"]))
 
     def test_sign_up_existing_email_rejected(self) -> None:
         signup = self._sign_up("student", "dup", "student@example.com", "secret1", "secret1")
@@ -266,7 +463,56 @@ class TestApplication(unittest.TestCase):
         )
         self.assertEqual(signup.submit_btn.cget("state"), "normal")
 
+    def test_sign_up_taken_username_rejected(self) -> None:
+        with mock.patch("app.views.signup_view.sign_up") as sign_up:
+            signup = self._sign_up("student", "testuser", "fresh@example.com", "secret1", "secret1")
+
+        sign_up.assert_not_called()
+        self.assertIsNone(self.app.session)
+        self.assertEqual(
+            signup.feedback_label.cget("text"), "That username is taken. Pick another one."
+        )
+        self.assertTrue(ui.is_invalid(signup.fields["username"]))
+        self.assertFalse(ui.is_invalid(signup.fields["email"]))
+
+    def test_sign_up_username_clash_from_database_is_explained(self) -> None:
+        clash = SupabaseError(
+            'duplicate key value violates unique constraint "profiles_username_key"', 500
+        )
+        with mock.patch("app.views.signup_view.sign_up", side_effect=clash):
+            signup = self._sign_up("student", "racer", "racer@example.com", "secret1", "secret1")
+
+        self.assertEqual(
+            signup.feedback_label.cget("text"), "That username is taken. Pick another one."
+        )
+
+    def test_student_with_no_courses_is_told_why(self) -> None:
+        self._login("student", "student@example.com", "testpass")
+
+        dashboard = self.app.views["DashboardView"]
+        self.assertEqual(dashboard.courses_frame.winfo_children(), [])
+        self.assertIn("not in any courses", dashboard.courses_message.cget("text"))
+
+    def test_student_sees_course_after_teacher_adds_them(self) -> None:
+        page = self._open_add_students("Geometry")
+        page.add_buttons["student-id"].invoke()
+        self.app.log_out()
+
+        self._login("student", "student@example.com", "testpass")
+        dashboard = self.app.views["DashboardView"]
+        titles = [b.cget("text") for b in dashboard.courses_frame.winfo_children()]
+        self.assertEqual(titles, ["Geometry"])
+
+    def test_student_course_load_error_explained(self) -> None:
+        expired = SupabaseError("JWT expired", 401, "PGRST303")
+        with mock.patch("app.views.course_list_view.fetch_courses", side_effect=expired):
+            self._login("student", "student@example.com", "testpass")
+
+        message = self.app.views["DashboardView"].courses_message.cget("text")
+        self.assertEqual(message, "Your session has expired. Log out and sign in again.")
+
     def test_open_course_and_go_back(self) -> None:
+        self._enroll_test_student()
         self._login("student", "student@example.com", "testpass")
         dashboard = self.app.views["DashboardView"]
 
@@ -274,22 +520,283 @@ class TestApplication(unittest.TestCase):
 
         course_view = self.app.views["CourseView"]
         self.assertEqual(self.app.current_view, "CourseView")
-        self.assertEqual(course_view.title_label.cget("text"), COURSES[1].title)
-        self.assertEqual(course_view.desc_label.cget("text"), COURSES[1].description)
+        self.assertEqual(course_view.title_label.cget("text"), "Biology")
+        self.assertEqual(course_view.desc_label.cget("text"), "Cells and plants")
 
         course_view.back_btn.invoke()
         self.assertEqual(self.app.current_view, "DashboardView")
 
+    def _create_course(self, title: str, description: str = ""):
+        self.app.views["TeacherDashboardView"].new_course_btn.invoke()
+        form = self.app.views["CreateCourseView"]
+        form.title_var.set(title)
+        form.description_box.insert("1.0", description)
+        form.submit_btn.invoke()
+        return form
+
+    def _teacher_course_titles(self) -> list[str]:
+        frame = self.app.views["TeacherDashboardView"].courses_frame
+        return [card.cget("text") for card in frame.winfo_children()]
+
+    def test_teacher_with_no_courses_sees_prompt(self) -> None:
+        self._login("teacher", "teacher@example.com", "teacherpass")
+
+        dashboard = self.app.views["TeacherDashboardView"]
+        self.assertEqual(self._teacher_course_titles(), [])
+        self.assertIn("No courses yet", dashboard.courses_message.cget("text"))
+
+    def test_teacher_creates_course(self) -> None:
+        self._login("teacher", "teacher@example.com", "teacherpass")
+        self._create_course("  Algebra I  ", "Linear equations\nand graphs\n")
+
+        self.assertEqual(self.app.current_view, "TeacherDashboardView")
+        self.assertEqual(self._teacher_course_titles(), ["Algebra I"])
+        self.assertEqual(
+            COURSE_ROWS["token-teacher-id"][0]["description"], "Linear equations\nand graphs"
+        )
+        self.assertEqual(self.app.status_bar._label.cget("text"), "Created Algebra I")
+        self.assertEqual(self.app.views["TeacherDashboardView"].courses_message.cget("text"), "")
+
+    def test_create_course_form_starts_empty_each_time(self) -> None:
+        self._login("teacher", "teacher@example.com", "teacherpass")
+        self._create_course("Biology", "Cells")
+        self.app.views["TeacherDashboardView"].new_course_btn.invoke()
+
+        form = self.app.views["CreateCourseView"]
+        self.assertEqual(form.title_var.get(), "")
+        self.assertEqual(form.description, "")
+
+    def test_course_without_title_rejected_without_request(self) -> None:
+        self._login("teacher", "teacher@example.com", "teacherpass")
+        with mock.patch("app.views.create_course_view.create_course") as create_call:
+            form = self._create_course("   ", "Only a description")
+
+        create_call.assert_not_called()
+        self.assertEqual(self.app.current_view, "CreateCourseView")
+        self.assertEqual(form.feedback_label.cget("text"), "Enter a title for the course.")
+        self.assertTrue(ui.is_invalid(form.title_entry))
+        self.assertFalse(ui.is_invalid(form.description_box))
+
+    def test_overlong_title_rejected(self) -> None:
+        self._login("teacher", "teacher@example.com", "teacherpass")
+        form = self._create_course("x" * (MAX_TITLE_LENGTH + 1))
+
+        self.assertIn("characters or fewer", form.feedback_label.cget("text"))
+        self.assertEqual(COURSE_ROWS, {})
+
+    def test_create_course_refused_by_database_explained(self) -> None:
+        self._login("teacher", "teacher@example.com", "teacherpass")
+        self.app.session = {"access_token": "token-student-id", "user": {"id": "student-id"}}
+        form = self._create_course("Sneaky course")
+
+        self.assertEqual(self.app.current_view, "CreateCourseView")
+        self.assertEqual(form.feedback_label.cget("text"), "Only teacher accounts can create courses.")
+        self.assertEqual(form.submit_btn.cget("state"), "normal")
+
+    def test_missing_courses_table_explained(self) -> None:
+        missing = SupabaseError("Could not find the table", 404, "PGRST205")
+        with mock.patch("app.views.course_list_view.fetch_courses", side_effect=missing):
+            self._login("teacher", "teacher@example.com", "teacherpass")
+
+        message = self.app.views["TeacherDashboardView"].courses_message.cget("text")
+        self.assertIn("create_courses_table.sql", message)
+
+    def test_cancel_create_course_returns_to_dashboard(self) -> None:
+        self._login("teacher", "teacher@example.com", "teacherpass")
+        self.app.views["TeacherDashboardView"].new_course_btn.invoke()
+        self.app.views["CreateCourseView"].cancel_btn.invoke()
+
+        self.assertEqual(self.app.current_view, "TeacherDashboardView")
+        self.assertEqual(COURSE_ROWS, {})
+
+    def test_teacher_opens_course_and_goes_back_to_teacher_dashboard(self) -> None:
+        self._login("teacher", "teacher@example.com", "teacherpass")
+        self._create_course("Chemistry", "Atoms and bonds")
+        self.app.views["TeacherDashboardView"].courses_frame.winfo_children()[0].invoke()
+
+        course_view = self.app.views["CourseView"]
+        self.assertEqual(self.app.current_view, "CourseView")
+        self.assertEqual(course_view.title_label.cget("text"), "Chemistry")
+        self.assertEqual(course_view.desc_label.cget("text"), "Atoms and bonds")
+
+        course_view.back_btn.invoke()
+        self.assertEqual(self.app.current_view, "TeacherDashboardView")
+
+    def _open_add_students(self, title: str = "Chemistry"):
+        self._login("teacher", "teacher@example.com", "teacherpass")
+        self._create_course(title)
+        self.app.views["TeacherDashboardView"].courses_frame.winfo_children()[0].invoke()
+        self.app.views["CourseView"].add_students_btn.invoke()
+        return self.app.views["AddStudentView"]
+
+    def test_teacher_adds_student_to_course(self) -> None:
+        page = self._open_add_students()
+
+        self.assertEqual(self.app.current_view, "AddStudentView")
+        self.assertEqual(page.heading_label.cget("text"), "Add students to Chemistry")
+        self.assertEqual(set(page.add_buttons), {"student-id", "student-2"})
+
+        page.add_buttons["student-2"].invoke()
+        self.assertEqual(ENROLLMENTS, {("course-1", "student-2")})
+        self.assertEqual(page.add_buttons["student-2"].cget("text"), "Added")
+        self.assertTrue(ui.is_disabled(page.add_buttons["student-2"]))
+        self.assertFalse(ui.is_disabled(page.add_buttons["student-id"]))
+        self.assertEqual(self.app.status_bar._label.cget("text"), "Added zoe")
+
+        page.done_btn.invoke()
+        self.assertEqual(self.app.current_view, "CourseView")
+
+    def test_enrolled_students_show_as_added(self) -> None:
+        ENROLLMENTS.add(("course-1", "student-id"))
+        page = self._open_add_students()
+
+        self.assertEqual(page.add_buttons["student-id"].cget("text"), "Added")
+        self.assertTrue(ui.is_disabled(page.add_buttons["student-id"]))
+
+    def test_adding_a_student_twice_counts_as_added(self) -> None:
+        page = self._open_add_students()
+        ENROLLMENTS.add(("course-1", "student-id"))
+
+        page.add_buttons["student-id"].invoke()
+        self.assertEqual(page.add_buttons["student-id"].cget("text"), "Added")
+        self.assertEqual(page.message_label.cget("text"), "")
+
+    def test_refused_enrollment_explained_and_button_reenabled(self) -> None:
+        page = self._open_add_students()
+        refused = SupabaseError("new row violates row-level security policy", 403, "42501")
+        with mock.patch("app.views.add_student_view.enroll_student", side_effect=refused):
+            page.add_buttons["student-2"].invoke()
+
+        self.assertEqual(
+            page.message_label.cget("text"), "Only the course's teacher can add students to it."
+        )
+        self.assertEqual(page.add_buttons["student-2"].cget("text"), "Add")
+        self.assertFalse(ui.is_disabled(page.add_buttons["student-2"]))
+
+    def test_missing_student_list_function_explained(self) -> None:
+        missing = SupabaseError("Could not find the function", 404, "PGRST202")
+        with mock.patch("app.views.add_student_view.fetch_students", side_effect=missing):
+            page = self._open_add_students()
+
+        self.assertIn("create_enrollment_policies.sql", page.message_label.cget("text"))
+        self.assertEqual(page.add_buttons, {})
+
+    def test_student_course_page_has_no_add_students_button(self) -> None:
+        self._enroll_test_student()
+        self._login("student", "student@example.com", "testpass")
+        self.app.views["DashboardView"].courses_frame.winfo_children()[0].invoke()
+
+        self.assertFalse(self.app.views["CourseView"].add_students_btn.winfo_ismapped())
+        self.assertFalse(self.app.views["CourseView"].add_students_btn.grid_info())
+
+    def test_dev_reload_restores_add_students_page(self) -> None:
+        self._open_add_students("Physics")
+        state = json.loads(json.dumps(dev_reload.snapshot(self.app)))
+
+        self.app.destroy()
+        self.app = reloaded = Application()
+        reloaded.withdraw()
+        reloaded.run_in_background = run_now
+        dev_reload.restore(reloaded, state)
+
+        page = reloaded.views["AddStudentView"]
+        self.assertEqual(reloaded.current_view, "AddStudentView")
+        self.assertEqual(page.heading_label.cget("text"), "Add students to Physics")
+
+    def test_dev_reload_restores_teacher_course(self) -> None:
+        self._login("teacher", "teacher@example.com", "teacherpass")
+        self._create_course("Physics", "Forces")
+        self.app.views["TeacherDashboardView"].courses_frame.winfo_children()[0].invoke()
+        state = json.loads(json.dumps(dev_reload.snapshot(self.app)))
+
+        self.app.destroy()
+        self.app = reloaded = Application()
+        reloaded.withdraw()
+        reloaded.run_in_background = run_now
+        dev_reload.restore(reloaded, state)
+
+        course_view = reloaded.views["CourseView"]
+        self.assertEqual(reloaded.current_view, "CourseView")
+        self.assertEqual(course_view.title_label.cget("text"), "Physics")
+        course_view.back_btn.invoke()
+        self.assertEqual(reloaded.current_view, "TeacherDashboardView")
+
+    def test_dev_reload_restores_course_and_login(self) -> None:
+        self._enroll_test_student()
+        self._login("student", "student@example.com", "testpass")
+        self.app.views["DashboardView"].courses_frame.winfo_children()[2].invoke()
+        state = dev_reload.snapshot(self.app)
+        session = self.app.session
+
+        # A reload is a new process, so only one window exists at a time, as here
+        self.app.destroy()
+        self.app = reloaded = Application()
+        reloaded.withdraw()
+        dev_reload.restore(reloaded, state)
+
+        self.assertEqual(reloaded.current_view, "CourseView")
+        self.assertEqual(reloaded.current_user, "testuser")
+        self.assertEqual(reloaded.session, session)
+        self.assertEqual(
+            reloaded.views["CourseView"].title_label.cget("text"), "Chemistry"
+        )
+
+    def test_hot_reload_rebuilds_views_and_keeps_screen(self) -> None:
+        self._enroll_test_student()
+        self._login("student", "student@example.com", "testpass")
+        self.app.views["DashboardView"].courses_frame.winfo_children()[1].invoke()
+        old_view = self.app.views["CourseView"]
+        # Reloading replaces classes such as SupabaseError that later tests compare against
+        saved = {n: dict(m.__dict__) for n, m in sys.modules.items() if n.startswith("app.")}
+        self.addCleanup(lambda: [sys.modules[n].__dict__.update(d) for n, d in saved.items()])
+
+        dev_reload.hot_reload(self.app)
+
+        course_view = self.app.views["CourseView"]
+        self.assertIsNot(course_view, old_view)
+        self.assertFalse(old_view.winfo_exists())
+        self.assertEqual(self.app.current_view, "CourseView")
+        self.assertEqual(self.app.current_user, "testuser")
+        self.assertEqual(course_view.title_label.cget("text"), "Biology")
+
+    def test_reload_order_puts_imports_first(self) -> None:
+        order = dev_reload.reload_order()
+        self.assertLess(order.index("app.config"), order.index("app.views.course_view"))
+        self.assertLess(order.index("app.views.home_view"), order.index("app.views.signup_view"))
+        self.assertLess(order.index("app.views"), order.index("app.application"))
+
+    def test_dev_reload_signed_out_state_stays_on_login(self) -> None:
+        dev_reload.restore(self.app, {"view": "DashboardView", "session": None})
+        self.assertEqual(self.app.current_view, "HomeView")
+
+    def test_dev_reload_off_without_runner(self) -> None:
+        with mock.patch.dict("os.environ", clear=True):
+            dev_reload.install(self.app)
+        self.assertNotEqual(self.app.status_bar._label.cget("text"), "Live reload on")
+
+    def test_course_folder_icon_uses_allowed_random_color(self) -> None:
+        from app.views.course_view import FOLDER_COLORS
+
+        course_view = self.app.views["CourseView"]
+        self.assertIn(course_view.folder_color, FOLDER_COLORS)
+
+        with mock.patch("app.views.course_view.random.choice", return_value="green"):
+            course_view.set_course(Course("Art", "Drawing"))
+        self.assertEqual(course_view.folder_color, "green")
+
     def test_run_in_background_delivers_on_tk_thread(self) -> None:
-        app = Application()
-        app.withdraw()
-        self.addCleanup(app.destroy)
+        # Close the setUp root first because CTkImage binds PhotoImage to the active default root
+        self.app.destroy()
+        self.app = Application()
+        self.app.withdraw()
         results = []
-        app.run_in_background(lambda: 42, lambda result, error: results.append((result, error)))
+        self.app.run_in_background(
+            lambda: 42, lambda result, error: results.append((result, error))
+        )
 
         deadline = time.monotonic() + 5
         while not results and time.monotonic() < deadline:
-            app.update()
+            self.app.update()
         self.assertEqual(results, [(42, None)])
 
 
@@ -317,6 +824,37 @@ class TestSupabaseClient(unittest.TestCase):
             {"email": "a@b.c", "password": "pw", "data": {"username": "ann", "role": "teacher"}},
         )
 
+    def test_refresh_session_sends_refresh_token(self) -> None:
+        body = json.dumps({"access_token": "abc", "refresh_token": "r2", "user": {"id": "u1"}})
+        with mock.patch("urllib.request.urlopen") as urlopen:
+            urlopen.return_value.__enter__.return_value = io.BytesIO(body.encode())
+            session = supabase_client.refresh_session("https://x.supabase.co", "key", "r1")
+
+        request = urlopen.call_args.args[0]
+        self.assertEqual(
+            request.full_url, "https://x.supabase.co/auth/v1/token?grant_type=refresh_token"
+        )
+        self.assertEqual(json.loads(request.data), {"refresh_token": "r1"})
+        self.assertEqual(session["refresh_token"], "r2")
+
+    def test_username_taken_calls_rpc(self) -> None:
+        with mock.patch("urllib.request.urlopen") as urlopen:
+            urlopen.return_value.__enter__.return_value = io.BytesIO(b"true")
+            taken = supabase_client.username_taken("https://x.supabase.co", "key", "ann")
+
+        request = urlopen.call_args.args[0]
+        self.assertEqual(request.full_url, "https://x.supabase.co/rest/v1/rpc/username_taken")
+        self.assertEqual(json.loads(request.data), {"name": "ann"})
+        self.assertTrue(taken)
+
+    def test_username_taken_missing_function_allows_sign_up(self) -> None:
+        missing = urllib.error.HTTPError(
+            "https://x.supabase.co/rest/v1/rpc/username_taken", 404, "Not Found", {},
+            io.BytesIO(b'{"code": "PGRST202", "message": "Could not find the function"}'),
+        )
+        with mock.patch("urllib.request.urlopen", side_effect=missing):
+            self.assertFalse(supabase_client.username_taken("https://x.supabase.co", "key", "ann"))
+
     def test_verify_signup_code_sends_email_and_token(self) -> None:
         body = json.dumps({"access_token": "abc", "user": {"id": "u1"}}).encode()
         with mock.patch("urllib.request.urlopen") as urlopen:
@@ -338,6 +876,55 @@ class TestSupabaseClient(unittest.TestCase):
         request = urlopen.call_args.args[0]
         self.assertEqual(request.full_url, "https://x.supabase.co/auth/v1/resend")
         self.assertEqual(json.loads(request.data), {"type": "signup", "email": "a@b.c"})
+
+    def test_create_course_asks_for_the_new_row(self) -> None:
+        body = json.dumps([{"id": "c1", "title": "Art", "description": "Paint"}]).encode()
+        with mock.patch("urllib.request.urlopen") as urlopen:
+            urlopen.return_value.__enter__.return_value = io.BytesIO(body)
+            row = supabase_client.create_course("https://x.supabase.co", "key", "tok", "Art", "Paint")
+
+        request = urlopen.call_args.args[0]
+        self.assertEqual(request.get_method(), "POST")
+        self.assertEqual(
+            request.full_url, "https://x.supabase.co/rest/v1/courses?select=id,title,description"
+        )
+        self.assertEqual(request.get_header("Authorization"), "Bearer tok")
+        self.assertEqual(request.get_header("Prefer"), "return=representation")
+        self.assertEqual(json.loads(request.data), {"title": "Art", "description": "Paint"})
+        self.assertEqual(row["id"], "c1")
+
+    def test_enroll_student_sends_numeric_course_id(self) -> None:
+        with mock.patch("urllib.request.urlopen") as urlopen:
+            # return=minimal inserts answer with an empty body
+            urlopen.return_value.__enter__.return_value = io.BytesIO(b"")
+            supabase_client.enroll_student("https://x.supabase.co", "key", "tok", "7", "s1")
+
+        request = urlopen.call_args.args[0]
+        self.assertEqual(request.full_url, "https://x.supabase.co/rest/v1/enrollments")
+        self.assertEqual(request.get_header("Authorization"), "Bearer tok")
+        self.assertEqual(json.loads(request.data), {"course_id": 7, "student_id": "s1"})
+
+    def test_fetch_students_calls_rpc(self) -> None:
+        body = json.dumps([{"id": "s1", "username": "ann"}]).encode()
+        with mock.patch("urllib.request.urlopen") as urlopen:
+            urlopen.return_value.__enter__.return_value = io.BytesIO(body)
+            students = supabase_client.fetch_students("https://x.supabase.co", "key", "tok")
+
+        request = urlopen.call_args.args[0]
+        self.assertEqual(request.full_url, "https://x.supabase.co/rest/v1/rpc/list_students")
+        self.assertEqual(students, [{"id": "s1", "username": "ann"}])
+
+    def test_database_error_keeps_postgres_code(self) -> None:
+        error = urllib.error.HTTPError(
+            "https://x.supabase.co", 403, "Forbidden", None,
+            io.BytesIO(b'{"code":"42501","message":"new row violates row-level security policy"}'),
+        )
+        with mock.patch("urllib.request.urlopen", side_effect=error):
+            with self.assertRaises(SupabaseError) as ctx:
+                supabase_client.create_course("https://x.supabase.co", "key", "tok", "Art", "")
+
+        self.assertEqual(ctx.exception.code, "42501")
+        self.assertEqual(ctx.exception.status, 403)
 
     def test_bad_credentials_raise_with_code(self) -> None:
         error = urllib.error.HTTPError(

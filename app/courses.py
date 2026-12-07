@@ -1,15 +1,18 @@
 from dataclasses import dataclass
 
+MAX_TITLE_LENGTH = 100
+MAX_DESCRIPTION_LENGTH = 2000
+
 
 @dataclass
 class Course:
     title: str
     description: str
     image_path: str = ""
+    # Supabase row id, empty for a course that is not saved
+    id: str = ""
 
-
-COURSES = [
-    Course("Course 1", "Description for course 1."),
-    Course("Course 2", "Description for course 2."),
-    Course("Course 3", "Description for course 3."),
-]
+    @classmethod
+    def from_row(cls, row: dict) -> "Course":
+        # The table's id is a bigint, kept as text so an unsaved course can use ""
+        return cls(title=row["title"], description=row.get("description") or "", id=str(row["id"]))
