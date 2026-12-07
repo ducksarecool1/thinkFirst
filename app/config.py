@@ -2,7 +2,8 @@ import os
 from pathlib import Path
 
 APP_NAME = "ThinkFirst"
-WINDOW_SIZE = "1024x680"
+# CustomTkinter multiplies these by the display scale, so they are smaller than the ttk sizes
+WINDOW_SIZE = "900x600"
 MIN_SIZE = (640, 420)
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -27,10 +28,11 @@ _env_file = read_env_file(BASE_DIR / ".env")
 SUPABASE_URL = os.environ.get("SUPABASE_URL", _env_file.get("SUPABASE_URL", ""))
 SUPABASE_ANON_KEY = os.environ.get("SUPABASE_ANON_KEY", _env_file.get("SUPABASE_ANON_KEY", ""))
 
-FONT_TITLE = ("Segoe UI", 18, "bold")
-FONT_BODY = ("Segoe UI", 10)
-FONT_SMALL = ("Segoe UI", 9)
-PADDING = 12
+# CustomTkinter reads font sizes as pixels, not points, so these run larger than ttk sizes
+FONT_TITLE = ("Segoe UI", 24, "bold")
+FONT_BODY = ("Segoe UI", 14)
+FONT_SMALL = ("Segoe UI", 12)
+PADDING = 16
 
 COLOR_BG = "#f8fafc"
 COLOR_SURFACE = "#ffffff"

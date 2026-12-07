@@ -9,13 +9,13 @@ from unittest import mock
 
 from app import config
 from app.application import Application
+from app.courses import COURSES
 from app.services import SupabaseError, supabase_client
 
 ACCOUNTS = {
     "student@example.com": ("testpass", "student-id", {"username": "testuser", "role": "student"}),
     "teacher@example.com": ("teacherpass", "teacher-id", {"username": "testteacher", "role": "teacher"}),
 }
-COURSES = [{"id": 1, "title": "Algebra"}, {"id": 2, "title": "Biology"}]
 PENDING_CODES: dict[str, str] = {}
 
 
@@ -77,7 +77,6 @@ class TestApplication(unittest.TestCase):
             mock.patch("app.views.verify_email_view.verify_signup_code", fake_verify_signup_code),
             mock.patch("app.views.verify_email_view.resend_signup_code", fake_resend_signup_code),
             mock.patch("app.views.verify_email_view.fetch_profile", fake_fetch_profile),
-            mock.patch("app.views.dashboard_view_student.fetch_courses", return_value=COURSES),
             mock.patch.dict(ACCOUNTS),
             mock.patch.dict(PENDING_CODES, clear=True),
         ]
@@ -127,7 +126,7 @@ class TestApplication(unittest.TestCase):
         dashboard = self.app.views["DashboardView"]
         self.assertEqual(dashboard.welcome_label.cget("text"), "Signed in as testuser")
         titles = [b.cget("text") for b in dashboard.courses_frame.winfo_children()]
-        self.assertEqual(titles, ["Algebra", "Biology"])
+        self.assertEqual(titles, [course.title for course in COURSES])
 
     def test_teacher_login(self) -> None:
         self._login("teacher", "teacher@example.com", "teacherpass")
@@ -152,7 +151,7 @@ class TestApplication(unittest.TestCase):
 
         self.assertIsNone(self.app.session)
         self.assertEqual(home.feedback_label.cget("text"), "Invalid email or password.")
-        self.assertTrue(home.login_btn.instate(["!disabled"]))
+        self.assertEqual(home.login_btn.cget("state"), "normal")
 
     def test_empty_fields_rejected(self) -> None:
         home = self._login("student", "", "")
@@ -208,7 +207,7 @@ class TestApplication(unittest.TestCase):
         self.assertIsNone(self.app.session)
         self.assertEqual(self.app.current_view, "VerifyEmailView")
         self.assertIn("wrong or has expired", verify.feedback_label.cget("text"))
-        self.assertTrue(verify.confirm_btn.instate(["!disabled"]))
+        self.assertEqual(verify.confirm_btn.cget("state"), "normal")
 
     def test_non_numeric_code_rejected_without_request(self) -> None:
         self._sign_up("student", "pending", "a@confirm.example.com", "secret1", "secret1")
@@ -237,7 +236,7 @@ class TestApplication(unittest.TestCase):
             verify.resend_btn.invoke()
 
         self.assertIn("Too many emails", verify.feedback_label.cget("text"))
-        self.assertTrue(verify.resend_btn.instate(["!disabled"]))
+        self.assertEqual(verify.resend_btn.cget("state"), "normal")
 
     def test_login_before_confirming_asks_for_code(self) -> None:
         self._sign_up("student", "pending", "a@confirm.example.com", "secret1", "secret1")
@@ -265,35 +264,21 @@ class TestApplication(unittest.TestCase):
         self.assertEqual(
             signup.feedback_label.cget("text"), "An account with this email already exists."
         )
-        self.assertTrue(signup.submit_btn.instate(["!disabled"]))
+        self.assertEqual(signup.submit_btn.cget("state"), "normal")
 
-    def test_course_load_failure_shown(self) -> None:
-        with mock.patch(
-            "app.views.dashboard_view_student.fetch_courses",
-            side_effect=SupabaseError("Could not reach Supabase. Check your internet connection."),
-        ):
-            self._login("student", "student@example.com", "testpass")
-
-        dashboard = self.app.views["DashboardView"]
-        self.assertIn("Could not reach Supabase", dashboard.courses_status_label.cget("text"))
-        self.assertEqual(dashboard.courses_frame.winfo_children(), [])
-
-    def test_late_course_results_ignored_after_logout(self) -> None:
-        pending = []
-        self.app.run_in_background = lambda work, on_done: pending.append((work, on_done))
+    def test_open_course_and_go_back(self) -> None:
         self._login("student", "student@example.com", "testpass")
-        _work, on_login_done = pending.pop()
-        on_login_done(
-            ({"access_token": "t", "user": {"id": "student-id"}}, ACCOUNTS["student@example.com"][2]),
-            None,
-        )
-        _work, on_courses_done = pending.pop()
-
-        self.app.log_out()
-        on_courses_done(COURSES, None)
-
         dashboard = self.app.views["DashboardView"]
-        self.assertEqual(dashboard.courses_frame.winfo_children(), [])
+
+        dashboard.courses_frame.winfo_children()[1].invoke()
+
+        course_view = self.app.views["CourseView"]
+        self.assertEqual(self.app.current_view, "CourseView")
+        self.assertEqual(course_view.title_label.cget("text"), COURSES[1].title)
+        self.assertEqual(course_view.desc_label.cget("text"), COURSES[1].description)
+
+        course_view.back_btn.invoke()
+        self.assertEqual(self.app.current_view, "DashboardView")
 
     def test_run_in_background_delivers_on_tk_thread(self) -> None:
         app = Application()

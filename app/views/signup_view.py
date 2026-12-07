@@ -1,10 +1,12 @@
 import tkinter as tk
-from tkinter import ttk
+
+import customtkinter as ctk
 
 from app import config
 from app.services import SupabaseError, fetch_profile, sign_up
 from app.views.base_view import BaseView
 from app.views.home_view import ROLE_VIEWS
+from app.widgets import ui
 
 # Supabase Auth rejects shorter passwords by default, checking here saves a round trip
 MIN_PASSWORD_LENGTH = 6
@@ -12,29 +14,31 @@ MIN_PASSWORD_LENGTH = 6
 
 class SignUpView(BaseView):
     def build(self) -> None:
-        header = ttk.Frame(self)
+        header = ctk.CTkFrame(self, fg_color="transparent")
         header.pack(fill="x", pady=(0, config.PADDING))
 
-        ttk.Label(header, text="Create account", style="Title.TLabel").pack(anchor="w")
-        ttk.Label(
-            header, text="Pick whether you are a student or a teacher.", font=config.FONT_BODY
-        ).pack(anchor="w", pady=(4, 0))
+        ui.title_label(header, "Create account").pack(anchor="w")
+        ui.body_label(header, "Pick whether you are a student or a teacher.").pack(
+            anchor="w", pady=(4, 0)
+        )
 
-        ttk.Separator(self, orient="horizontal").pack(fill="x", pady=(0, config.PADDING))
+        ui.separator(self).pack(fill="x", pady=(0, config.PADDING))
 
         self.role_var = tk.StringVar(value="student")
-        role_bar = ttk.Frame(self)
+        role_bar = ctk.CTkFrame(self, fg_color="transparent")
         role_bar.pack(fill="x", pady=(0, 8))
-        self.student_radio = ttk.Radiobutton(
-            role_bar, text="Student", value="student", variable=self.role_var
+        self.student_radio = ctk.CTkRadioButton(
+            role_bar, text="Student", value="student", variable=self.role_var,
+            font=config.FONT_BODY, text_color=config.COLOR_TEXT,
         )
         self.student_radio.pack(side="left", padx=(0, 12))
-        self.teacher_radio = ttk.Radiobutton(
-            role_bar, text="Teacher", value="teacher", variable=self.role_var
+        self.teacher_radio = ctk.CTkRadioButton(
+            role_bar, text="Teacher", value="teacher", variable=self.role_var,
+            font=config.FONT_BODY, text_color=config.COLOR_TEXT,
         )
         self.teacher_radio.pack(side="left")
 
-        form = ttk.Frame(self)
+        form = ctk.CTkFrame(self, fg_color="transparent")
         form.pack(fill="x", pady=(0, config.PADDING))
         form.columnconfigure(1, weight=1)
 
@@ -48,39 +52,37 @@ class SignUpView(BaseView):
             ("Password:", self.password_var, "*"),
             ("Confirm password:", self.confirm_var, "*"),
         ]
-        self.entries: list[ttk.Entry] = []
+        self.entries: list[ctk.CTkEntry] = []
         for row, (label, var, show) in enumerate(fields):
-            ttk.Label(form, text=label, font=config.FONT_BODY).grid(
-                row=row, column=0, sticky="w", padx=(0, 8), pady=(0, 8)
-            )
-            entry = ttk.Entry(form, textvariable=var, show=show)
-            entry.grid(row=row, column=1, sticky="ew", pady=(0, 8))
-            self.entries.append(entry)
+            ui.body_label(form, label).grid(row=row, column=0, sticky="w", padx=(0, 8), pady=(0, 8))
+            field = ui.entry(form, var, show=show)
+            field.grid(row=row, column=1, sticky="ew", pady=(0, 8))
+            self.entries.append(field)
 
-        for entry, next_entry in zip(self.entries, self.entries[1:]):
-            entry.bind("<Return>", lambda _e, nxt=next_entry: nxt.focus_set())
+        for field, next_field in zip(self.entries, self.entries[1:]):
+            field.bind("<Return>", lambda _e, nxt=next_field: nxt.focus_set())
         self.entries[-1].bind("<Return>", lambda _e: self._on_submit())
 
-        buttons = ttk.Frame(form)
+        buttons = ctk.CTkFrame(form, fg_color="transparent")
         buttons.grid(row=len(fields), column=1, sticky="e")
-        self.back_btn = ttk.Button(
-            buttons, text="Back to login", command=lambda: self.app.show_view("HomeView")
+        self.back_btn = ui.secondary_button(
+            buttons, "Back to login", lambda: self.app.show_view("HomeView")
         )
         self.back_btn.pack(side="left", padx=(0, 8))
-        self.submit_btn = ttk.Button(buttons, text="Create account", command=self._on_submit)
+        self.submit_btn = ui.primary_button(buttons, "Create account", self._on_submit)
         self.submit_btn.pack(side="left")
 
-        self.feedback_label = ttk.Label(self, text="", font=config.FONT_BODY)
+        self.feedback_label = ui.body_label(self)
         self.feedback_label.pack(anchor="w", pady=(config.PADDING, 0))
 
     def on_show(self) -> None:
-        self.feedback_label.config(text="")
+        self.feedback_label.configure(text="")
         self.app.set_status("Create an account")
         self.entries[0].focus_set()
 
     def _on_submit(self) -> None:
         # Enter in the last field can fire while sign-up is already running
-        if self.submit_btn.instate(["disabled"]):
+        if ui.is_disabled(self.submit_btn):
             return
 
         username = self.username_var.get().strip()
@@ -93,8 +95,8 @@ class SignUpView(BaseView):
             self._show_error(problem)
             return
 
-        self.submit_btn.state(["disabled"])
-        self.feedback_label.config(text="")
+        ui.set_enabled(self.submit_btn, False)
+        self.feedback_label.configure(text="")
         self.app.set_status("Creating account...")
         self.app.run_in_background(
             lambda: _sign_up_with_profile(email, password, username, role),
@@ -104,7 +106,7 @@ class SignUpView(BaseView):
     def _on_submit_done(
         self, email: str, result: tuple[dict, dict | None] | None, error: SupabaseError | None
     ) -> None:
-        self.submit_btn.state(["!disabled"])
+        ui.set_enabled(self.submit_btn, True)
         self.password_var.set("")
         self.confirm_var.set("")
 
@@ -127,7 +129,7 @@ class SignUpView(BaseView):
         self.app.show_view(ROLE_VIEWS[profile["role"]])
 
     def _show_error(self, text: str) -> None:
-        self.feedback_label.config(text=text)
+        self.feedback_label.configure(text=text)
         self.app.set_status("Sign-up failed")
 
 

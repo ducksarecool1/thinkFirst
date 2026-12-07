@@ -1,11 +1,9 @@
-from tkinter import ttk
-
-from app import config
+import customtkinter as ctk
 
 
-class BaseView(ttk.Frame):
+class BaseView(ctk.CTkFrame):
     def __init__(self, parent, app) -> None:
-        super().__init__(parent, padding=config.PADDING)
+        super().__init__(parent, fg_color="transparent")
         self.app = app
         self.build()
 
