@@ -3,7 +3,7 @@ import tkinter as tk
 import customtkinter as ctk
 
 from app import config
-from app.services import SupabaseError, fetch_profile, sign_up
+from app.services import SupabaseError, fetch_profile, sign_up, username_taken
 from app.views.base_view import BaseView
 from app.views.home_view import ROLE_VIEWS
 from app.widgets import ui
@@ -58,6 +58,7 @@ class SignUpView(BaseView):
             field = ui.entry(form, var, show=show)
             field.grid(row=row, column=1, sticky="ew", pady=(0, 8))
             self.entries.append(field)
+        self.fields: dict[str, ctk.CTkEntry] = dict(zip(("username", "email", "password", "confirm"), self.entries))
 
         for field, next_field in zip(self.entries, self.entries[1:]):
             field.bind("<Return>", lambda _e, nxt=next_field: nxt.focus_set())
@@ -78,6 +79,7 @@ class SignUpView(BaseView):
     def on_show(self) -> None:
         self.feedback_label.configure(text="")
         self.app.set_status("Create an account")
+        ui.clear_invalid(*self.entries)
         self.entries[0].focus_set()
 
     def _on_submit(self) -> None:
@@ -90,9 +92,10 @@ class SignUpView(BaseView):
         password = self.password_var.get()
         role = self.role_var.get()
 
+        ui.clear_invalid(*self.entries)
         problem = _form_problem(username, email, password, self.confirm_var.get())
         if problem:
-            self._show_error(problem)
+            self._show_error(*problem)
             return
 
         ui.set_enabled(self.submit_btn, False)
@@ -111,10 +114,10 @@ class SignUpView(BaseView):
         self.confirm_var.set("")
 
         if error is not None:
-            self._show_error(_signup_error_text(error))
+            self._show_error(*_signup_error(error))
             return
         if result is None:
-            self._show_error("Could not create the account.")
+            self._show_error("Could not create the account.", [])
             return
 
         self.username_var.set("")
@@ -128,26 +131,35 @@ class SignUpView(BaseView):
         self.app.current_user = profile["username"]
         self.app.show_view(ROLE_VIEWS[profile["role"]])
 
-    def _show_error(self, text: str) -> None:
+    def _show_error(self, text: str, field_names: list[str]) -> None:
         self.feedback_label.configure(text=text)
         self.app.set_status("Sign-up failed")
+        ui.mark_invalid(*(self.fields[name] for name in field_names))
 
 
-def _form_problem(username: str, email: str, password: str, confirm: str) -> str | None:
-    if not username or not email or not password:
-        return "Fill in username, email, and password."
+# Each problem comes with the names of the fields it is about, so they can be highlighted
+Problem = tuple[str, list[str]]
+
+
+def _form_problem(username: str, email: str, password: str, confirm: str) -> Problem | None:
+    empty = [name for name, value in
+             (("username", username), ("email", email), ("password", password)) if not value]
+    if empty:
+        return "Fill in username, email, and password.", empty
     if "@" not in email:
-        return "Enter a valid email address."
+        return "Enter a valid email address.", ["email"]
     if len(password) < MIN_PASSWORD_LENGTH:
-        return f"Password must be at least {MIN_PASSWORD_LENGTH} characters."
+        return f"Password must be at least {MIN_PASSWORD_LENGTH} characters.", ["password"]
     if password != confirm:
-        return "Passwords do not match."
+        return "Passwords do not match.", ["confirm"]
     return None
 
 
 def _sign_up_with_profile(
     email: str, password: str, username: str, role: str
 ) -> tuple[dict, dict | None]:
+    if username_taken(config.SUPABASE_URL, config.SUPABASE_ANON_KEY, username):
+        raise SupabaseError("That username is taken.", code="username_taken")
     session = sign_up(
         config.SUPABASE_URL, config.SUPABASE_ANON_KEY, email, password, username, role
     )
@@ -163,9 +175,12 @@ def _sign_up_with_profile(
     return session, profile
 
 
-def _signup_error_text(error: SupabaseError) -> str:
+def _signup_error(error: SupabaseError) -> Problem:
     if error.code in ("user_already_exists", "email_exists"):
-        return "An account with this email already exists."
+        return "An account with this email already exists.", ["email"]
+    # The second check covers two people taking the same name at the same moment
+    if error.code == "username_taken" or "profiles_username_key" in str(error):
+        return "That username is taken. Pick another one.", ["username"]
     if error.code == "weak_password":
-        return "That password is too weak. Try a longer one."
-    return str(error)
+        return "That password is too weak. Try a longer one.", ["password"]
+    return str(error), []

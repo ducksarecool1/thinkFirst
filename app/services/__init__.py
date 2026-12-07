@@ -1,19 +1,31 @@
 from app.services.supabase_client import (
     SupabaseError,
+    create_course,
+    enroll_student,
     fetch_courses,
+    fetch_enrolled_student_ids,
     fetch_profile,
+    fetch_students,
+    refresh_session,
     resend_signup_code,
     sign_in,
     sign_up,
+    username_taken,
     verify_signup_code,
 )
 
 __all__ = [
     "SupabaseError",
+    "create_course",
+    "enroll_student",
     "fetch_courses",
+    "fetch_enrolled_student_ids",
     "fetch_profile",
+    "fetch_students",
+    "refresh_session",
     "resend_signup_code",
     "sign_in",
     "sign_up",
+    "username_taken",
     "verify_signup_code",
 ]

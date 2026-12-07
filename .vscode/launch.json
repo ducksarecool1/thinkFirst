@@ -8,6 +8,16 @@
             "program": "${workspaceFolder}/main.py",
             "cwd": "${workspaceFolder}",
             "console": "integratedTerminal",
+            "justMyCode": true,
+            "env": {"THINKFIRST_DEBUG_LOGIN": "1"}
+        },
+        {
+            "name": "Run ThinkFirst (live reload)",
+            "type": "debugpy",
+            "request": "launch",
+            "program": "${workspaceFolder}/dev.py",
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal",
             "justMyCode": true
         }
     ]

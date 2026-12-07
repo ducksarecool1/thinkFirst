@@ -71,6 +71,7 @@ class VerifyEmailView(BaseView):
         code = self.code_var.get().replace(" ", "")
         if not code.isdigit():
             self._show_error("Enter the code from the email.")
+            ui.mark_invalid(self.code_entry)
             return
 
         email = self.email
@@ -91,6 +92,8 @@ class VerifyEmailView(BaseView):
             return
         if error is not None:
             self._show_error(_verify_error_text(error))
+            if error.code == "otp_expired":
+                ui.mark_invalid(self.code_entry)
             return
         if result is None:
             self._show_error("Could not confirm the email.")

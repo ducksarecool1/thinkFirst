@@ -1,3 +1,7 @@
 {
-    "python.terminal.useEnvFile": true
+    "python.terminal.useEnvFile": true,
+    // Saves shortly after typing stops, so python dev.py shows edits in the open window
+    "files.autoSave": "afterDelay",
+    "files.autoSaveDelay": 400,
+    "python-envs.defaultEnvManager": "ms-python.python:system"
 }
