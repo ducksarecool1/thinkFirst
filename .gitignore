@@ -4,3 +4,9 @@ __pycache__/
 venv/
 .agents/skills/
 .claude/skills/
+<<<<<<< Updated upstream
+=======
+AGENTS.md
+CLAUDE.md
+.env
+>>>>>>> Stashed changes

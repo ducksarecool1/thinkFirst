@@ -1,5 +1,3 @@
-"""Top-level menu bar"""
-
 import tkinter as tk
 
 
