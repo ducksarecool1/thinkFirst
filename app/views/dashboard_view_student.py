@@ -1,9 +1,8 @@
-"""Post-login dashboard screen."""
-
 import tkinter as tk
 from tkinter import ttk
 
 from app import config
+from app.services import SupabaseError, fetch_courses
 from app.views.base_view import BaseView
 from app.courses import COURSES, Course
 COLUMNS = 3
@@ -21,18 +20,20 @@ class DashboardView(BaseView):
         self.courses_label = ttk.Label(self, text="Courses", font=config.FONT_BODY)
         self.courses_label.pack(anchor="w", pady=(4, 8))
 
+        self.courses_status_label = ttk.Label(
+            self, text="", font=config.FONT_BODY, foreground=config.COLOR_TEXT_MUTED
+        )
+        self.courses_status_label.pack(anchor="w", pady=(0, 8))
+
         self.courses_frame = ttk.Frame(self)
         self.courses_frame.pack(fill="both", expand=True, pady=(0, config.PADDING))
 
-        # Keep a reference so Tk does not garbage collect the image.
+        # Keep a reference so Tk does not garbage collect the image
         w, h = CARD_IMAGE_SIZE
         self._placeholder_image = tk.PhotoImage(width=w, height=h)
         self._placeholder_image.put("#d9dce0", to=(0, 0, w, h))
 
-        # Placeholder courses until enrollment is implemented.
-        self._render_courses(["Course 1", "Course 2", "Course 3"])
-
-        ttk.Button(self, text="Log out", command=self._on_logout).pack(anchor="w")
+        ttk.Button(self, text="Log out", command=self.app.log_out).pack(anchor="w")
 
     def _render_courses(self, courses: list[str]) -> None:
         for child in self.courses_frame.winfo_children():
@@ -54,15 +55,38 @@ class DashboardView(BaseView):
         user = self.app.current_user or "Guest"
         self.welcome_label.config(text=f"Signed in as {user}")
         self.app.set_status(f"Signed in as {user}")
+        self._load_courses()
+
+    def _load_courses(self) -> None:
+        self._render_courses([])
+        session = self.app.session
+        if session is None:
+            self.courses_status_label.config(text="Sign in to see your courses.")
+            return
+
+        self.courses_status_label.config(text="Loading courses...")
+        self.app.run_in_background(
+            lambda: fetch_courses(
+                config.SUPABASE_URL, config.SUPABASE_ANON_KEY, session["access_token"]
+            ),
+            lambda courses, error: self._on_courses_loaded(session, courses, error),
+        )
+
+    def _on_courses_loaded(
+        self, session: dict, courses: list[dict] | None, error: SupabaseError | None
+    ) -> None:
+        # The user may have logged out or switched accounts while the request was running
+        if self.app.session is not session:
+            return
+        if error is not None:
+            self.courses_status_label.config(text=f"Could not load courses. {error}")
+            return
+        if not courses:
+            self.courses_status_label.config(text="You are not enrolled in any courses yet.")
+            return
+
+        self.courses_status_label.config(text="")
+        self._render_courses([course["title"] for course in courses])
 
     def _on_open_course(self, course: str) -> None:
-        for item in COURSES:
-            if item.title == course:
-                view = self.app.views["CourseView"]
-                view.set_course(item)
-                self.app.show_view("CourseView")
-                self.app.set_status(f"Opened {course}")
-                return
-    def _on_logout(self) -> None:
-        self.app.current_user = None
-        self.app.show_view("HomeView")
+        self.app.set_status(f"Opened {course}")

@@ -6,3 +6,5 @@ venv/
 .claude/skills/
 AGENTS.md
 CLAUDE.md
+.env
+>>>>>>> 5058b2fbada7552d996331bc813d0e079e10944c

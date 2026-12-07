@@ -1,0 +1,169 @@
+import tkinter as tk
+from tkinter import ttk
+
+from app import config
+from app.services import SupabaseError, fetch_profile, sign_up
+from app.views.base_view import BaseView
+from app.views.home_view import ROLE_VIEWS
+
+# Supabase Auth rejects shorter passwords by default, checking here saves a round trip
+MIN_PASSWORD_LENGTH = 6
+
+
+class SignUpView(BaseView):
+    def build(self) -> None:
+        header = ttk.Frame(self)
+        header.pack(fill="x", pady=(0, config.PADDING))
+
+        ttk.Label(header, text="Create account", style="Title.TLabel").pack(anchor="w")
+        ttk.Label(
+            header, text="Pick whether you are a student or a teacher.", font=config.FONT_BODY
+        ).pack(anchor="w", pady=(4, 0))
+
+        ttk.Separator(self, orient="horizontal").pack(fill="x", pady=(0, config.PADDING))
+
+        self.role_var = tk.StringVar(value="student")
+        role_bar = ttk.Frame(self)
+        role_bar.pack(fill="x", pady=(0, 8))
+        self.student_radio = ttk.Radiobutton(
+            role_bar, text="Student", value="student", variable=self.role_var
+        )
+        self.student_radio.pack(side="left", padx=(0, 12))
+        self.teacher_radio = ttk.Radiobutton(
+            role_bar, text="Teacher", value="teacher", variable=self.role_var
+        )
+        self.teacher_radio.pack(side="left")
+
+        form = ttk.Frame(self)
+        form.pack(fill="x", pady=(0, config.PADDING))
+        form.columnconfigure(1, weight=1)
+
+        self.username_var = tk.StringVar()
+        self.email_var = tk.StringVar()
+        self.password_var = tk.StringVar()
+        self.confirm_var = tk.StringVar()
+        fields = [
+            ("Username:", self.username_var, ""),
+            ("Email:", self.email_var, ""),
+            ("Password:", self.password_var, "*"),
+            ("Confirm password:", self.confirm_var, "*"),
+        ]
+        self.entries: list[ttk.Entry] = []
+        for row, (label, var, show) in enumerate(fields):
+            ttk.Label(form, text=label, font=config.FONT_BODY).grid(
+                row=row, column=0, sticky="w", padx=(0, 8), pady=(0, 8)
+            )
+            entry = ttk.Entry(form, textvariable=var, show=show)
+            entry.grid(row=row, column=1, sticky="ew", pady=(0, 8))
+            self.entries.append(entry)
+
+        for entry, next_entry in zip(self.entries, self.entries[1:]):
+            entry.bind("<Return>", lambda _e, nxt=next_entry: nxt.focus_set())
+        self.entries[-1].bind("<Return>", lambda _e: self._on_submit())
+
+        buttons = ttk.Frame(form)
+        buttons.grid(row=len(fields), column=1, sticky="e")
+        self.back_btn = ttk.Button(
+            buttons, text="Back to login", command=lambda: self.app.show_view("HomeView")
+        )
+        self.back_btn.pack(side="left", padx=(0, 8))
+        self.submit_btn = ttk.Button(buttons, text="Create account", command=self._on_submit)
+        self.submit_btn.pack(side="left")
+
+        self.feedback_label = ttk.Label(self, text="", font=config.FONT_BODY)
+        self.feedback_label.pack(anchor="w", pady=(config.PADDING, 0))
+
+    def on_show(self) -> None:
+        self.feedback_label.config(text="")
+        self.app.set_status("Create an account")
+        self.entries[0].focus_set()
+
+    def _on_submit(self) -> None:
+        # Enter in the last field can fire while sign-up is already running
+        if self.submit_btn.instate(["disabled"]):
+            return
+
+        username = self.username_var.get().strip()
+        email = self.email_var.get().strip()
+        password = self.password_var.get()
+        role = self.role_var.get()
+
+        problem = _form_problem(username, email, password, self.confirm_var.get())
+        if problem:
+            self._show_error(problem)
+            return
+
+        self.submit_btn.state(["disabled"])
+        self.feedback_label.config(text="")
+        self.app.set_status("Creating account...")
+        self.app.run_in_background(
+            lambda: _sign_up_with_profile(email, password, username, role),
+            lambda result, error: self._on_submit_done(email, result, error),
+        )
+
+    def _on_submit_done(
+        self, email: str, result: tuple[dict, dict | None] | None, error: SupabaseError | None
+    ) -> None:
+        self.submit_btn.state(["!disabled"])
+        self.password_var.set("")
+        self.confirm_var.set("")
+
+        if error is not None:
+            self._show_error(_signup_error_text(error))
+            return
+        if result is None:
+            self._show_error("Could not create the account.")
+            return
+
+        self.username_var.set("")
+        self.email_var.set("")
+        session, profile = result
+        if profile is None:
+            self.app.views["VerifyEmailView"].open_for(email)
+            return
+
+        self.app.session = session
+        self.app.current_user = profile["username"]
+        self.app.show_view(ROLE_VIEWS[profile["role"]])
+
+    def _show_error(self, text: str) -> None:
+        self.feedback_label.config(text=text)
+        self.app.set_status("Sign-up failed")
+
+
+def _form_problem(username: str, email: str, password: str, confirm: str) -> str | None:
+    if not username or not email or not password:
+        return "Fill in username, email, and password."
+    if "@" not in email:
+        return "Enter a valid email address."
+    if len(password) < MIN_PASSWORD_LENGTH:
+        return f"Password must be at least {MIN_PASSWORD_LENGTH} characters."
+    if password != confirm:
+        return "Passwords do not match."
+    return None
+
+
+def _sign_up_with_profile(
+    email: str, password: str, username: str, role: str
+) -> tuple[dict, dict | None]:
+    session = sign_up(
+        config.SUPABASE_URL, config.SUPABASE_ANON_KEY, email, password, username, role
+    )
+    # No token means the project requires email confirmation before the first sign-in
+    if "access_token" not in session:
+        return session, None
+    profile = fetch_profile(
+        config.SUPABASE_URL,
+        config.SUPABASE_ANON_KEY,
+        session["access_token"],
+        session["user"]["id"],
+    )
+    return session, profile
+
+
+def _signup_error_text(error: SupabaseError) -> str:
+    if error.code in ("user_already_exists", "email_exists"):
+        return "An account with this email already exists."
+    if error.code == "weak_password":
+        return "That password is too weak. Try a longer one."
+    return str(error)
