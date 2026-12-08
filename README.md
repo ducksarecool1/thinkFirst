@@ -23,7 +23,7 @@ python -m unittest
 
 Run `python dev.py` (or pick **Run ThinkFirst (live reload)** in the VS Code Run and Debug panel) instead of `main.py` while working on the UI. The workspace turns on VS Code auto-save (`.vscode/settings.json`), so edits reach the open window a moment after you stop typing, with no save needed. Edits to views, widgets, `config.py`, `courses.py`, services, or images in `assets/` are swapped into the open window: the views are rebuilt from the new code on the same screen with the same login and open course (text typed into fields is cleared). An edit that does not run yet, such as a half-typed line, leaves the window as it was and shows the error in the status bar and terminal until it is fixed. Edits to `main.py`, `.env`, `app/__init__.py`, `app/application.py`, `app/menu.py`, or `app/dev_reload.py` build the window shell, so they restart the window instead, and it reopens where it was. Closing the window or pressing Ctrl+C stops it.
 
-Dev runs (`dev.py` and both VS Code launch configs) set `THINKFIRST_DEBUG_LOGIN=1`, which lets the login screen accept `testteach` / `testteach` as a teacher without contacting Supabase. That session has no real token, so anything that loads data (such as the course list) shows a session error. A plain `python main.py` run ignores this login.
+Dev runs (`dev.py` and both VS Code launch configs) set `THINKFIRST_DEBUG_LOGIN=1`, which lets the login screen accept `testteach` / `testteach` as a teacher without contacting Supabase. Its session is marked offline and has no real token, so the dashboard shows no courses and creating a course is refused with a message instead of calling Supabase. A plain `python main.py` run ignores this login.
 
 ## Core system components
 

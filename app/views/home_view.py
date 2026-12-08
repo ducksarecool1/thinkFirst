@@ -13,7 +13,10 @@ ROLE_VIEWS = {
 }
 # Offline teacher login for debugging the UI without a Supabase account, only with DEBUG_LOGIN
 DEBUG_TEACHER_LOGIN = ("testteach", "testteach")
-DEBUG_TEACHER_SESSION = {"access_token": "debug-testteach", "user": {"id": "debug-testteach"}}
+# Its token is not a real JWT, so views check "offline" and never send it to Supabase
+DEBUG_TEACHER_SESSION = {
+    "access_token": "debug-testteach", "user": {"id": "debug-testteach"}, "offline": True,
+}
 DEBUG_TEACHER_PROFILE = {"username": "testteach", "role": "teacher"}
 
 

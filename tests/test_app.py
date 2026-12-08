@@ -247,6 +247,22 @@ class TestApplication(unittest.TestCase):
         self.assertEqual(self.app.current_view, "TeacherDashboardView")
         self.assertIsNone(self._saved_token())
 
+    def test_debug_teacher_login_never_sends_its_token(self) -> None:
+        with mock.patch.object(config, "DEBUG_LOGIN", True),                 mock.patch("app.views.course_list_view.fetch_courses") as fetch,                 mock.patch("app.views.create_course_view.create_course") as create:
+            self._login("teacher", "testteach", "testteach")
+            dashboard = self.app.views["TeacherDashboardView"]
+            message = dashboard.courses_message.cget("text")
+            dashboard.new_course_btn.invoke()
+            form = self.app.views["CreateCourseView"]
+            form.title_var.set("Algebra")
+            form.submit_btn.invoke()
+
+        fetch.assert_not_called()
+        create.assert_not_called()
+        self.assertNotIn("expired", message)
+        self.assertIn("offline", message)
+        self.assertIn("offline", form.feedback_label.cget("text"))
+
     def test_debug_teacher_login_off_outside_dev_runs(self) -> None:
         with mock.patch.object(config, "DEBUG_LOGIN", False):
             home = self._login("teacher", "testteach", "testteach")

@@ -42,6 +42,9 @@ class CourseListView(BaseView):
         if not self.app.session:
             self.courses_message.configure(text="Log in again to see your courses.")
             return
+        if self.app.session.get("offline"):
+            self._show_courses([], OFFLINE_TEXT)
+            return
 
         token = self.app.session["access_token"]
         self.app.run_in_background(
@@ -74,6 +77,9 @@ class CourseListView(BaseView):
         self.app.views["CourseView"].set_course(course, back_view=type(self).__name__)
         self.app.show_view("CourseView")
         self.app.set_status(f"Opened {course.title}")
+
+
+OFFLINE_TEXT = "The testteach login is offline, so no courses load. Use a real account for data."
 
 
 def course_error_text(error: SupabaseError) -> str:

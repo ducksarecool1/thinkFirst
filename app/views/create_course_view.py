@@ -92,6 +92,9 @@ class CreateCourseView(BaseView):
         if not self.app.session:
             self._show_error("Log in again to create a course.")
             return
+        if self.app.session.get("offline"):
+            self._show_error("The testteach login is offline, so it cannot save courses.")
+            return
 
         token = self.app.session["access_token"]
         ui.set_enabled(self.submit_btn, False)
