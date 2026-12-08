@@ -7,7 +7,7 @@ from app import config
 from app.views.base_view import BaseView
 
 USERS = {
-    "student": {"testuser": "testpass"},
+    "student": {"teststudent": "studentpass"},
     "teacher": {"testteacher": "teacherpass"},
 }
 
