@@ -214,6 +214,14 @@ class TestApplication(unittest.TestCase):
         self.assertEqual(home.role, "student")
         self.assertEqual(home.mode_label.cget("text"), "Sign in as student")
 
+    def test_logo_stays_above_every_view(self) -> None:
+        logo = self.app.logo
+        self.assertEqual(logo.cget("font"), config.FONT_LOGO)
+        self.assertEqual(logo.cget("text_color"), config.COLOR_LOGO)
+        # Packed on the window ahead of the view container, so no screen can cover it
+        packed = self.app.pack_slaves()
+        self.assertLess(packed.index(logo), packed.index(self.app.container))
+
     def test_student_login_shows_courses(self) -> None:
         self._enroll_test_student()
         home = self._login("student", "student@example.com", "testpass")
@@ -704,6 +712,80 @@ class TestApplication(unittest.TestCase):
 
         self.assertFalse(self.app.views["CourseView"].add_students_btn.winfo_ismapped())
         self.assertFalse(self.app.views["CourseView"].add_students_btn.grid_info())
+
+    def test_course_view_places_materials_in_bordered_contrast_bar(self) -> None:
+        course_view = self.app.views["CourseView"]
+
+        self.assertIs(course_view.materials_label.master, course_view.contrast_box)
+        self.assertIs(course_view.folder_list.master, course_view.contrast_box)
+        self.assertIs(course_view.folder_controls.master, course_view.contrast_box)
+        self.assertEqual(course_view.contrast_box.place_info(), {})
+
+        for panel in (course_view.left_contrast_box, course_view.contrast_box):
+            self.assertEqual(panel.cget("fg_color"), config.COLOR_SURFACE_ALT)
+            self.assertEqual(panel.cget("border_width"), 1)
+            self.assertEqual(panel.cget("border_color"), config.COLOR_BORDER)
+
+        left_grid = course_view.left_contrast_box.grid_info()
+        materials_grid = course_view.contrast_box.grid_info()
+        self.assertEqual(int(left_grid["row"]), 2)
+        self.assertEqual(int(left_grid["column"]), 0)
+        self.assertEqual(int(materials_grid["row"]), 2)
+        self.assertEqual(int(materials_grid["column"]), 1)
+
+    def _open_teacher_course(self, title: str = "Chemistry"):
+        self._login("teacher", "teacher@example.com", "teacherpass")
+        self._create_course(title)
+        self.app.views["TeacherDashboardView"].courses_frame.winfo_children()[0].invoke()
+        return self.app.views["CourseView"]
+
+    def _add_folder(self, course_view, name: str) -> None:
+        course_view.folder_name_var.set(name)
+        course_view.add_folder_btn.invoke()
+
+    def test_teacher_adds_folder_and_subfolder(self) -> None:
+        course_view = self._open_teacher_course()
+        self.assertTrue(course_view.folder_controls.winfo_manager())
+
+        self._add_folder(course_view, "Week 1")
+        course_view.folder_buttons["/Week 1"].invoke()
+        self.assertEqual(course_view.folder_target_label.cget("text"), "Adds inside Week 1")
+        self._add_folder(course_view, "Notes")
+
+        self.assertEqual(set(course_view.folder_buttons), {"/Week 1", "/Week 1/Notes"})
+        self.assertEqual(course_view.folder_name_var.get(), "")
+        self.assertEqual(self.app.status_bar._label.cget("text"), "Added folder Notes")
+
+        course_view.folder_buttons["/Week 1"].invoke()
+        self.assertIsNone(course_view.selected_folder)
+        self.assertEqual(course_view.folder_target_label.cget("text"), "Adds to Materials")
+
+    def test_blank_folder_name_rejected(self) -> None:
+        course_view = self._open_teacher_course()
+        self._add_folder(course_view, "   ")
+
+        self.assertEqual(course_view.course.folders, [])
+        self.assertTrue(ui.is_invalid(course_view.folder_entry))
+
+    def test_folders_survive_returning_to_dashboard(self) -> None:
+        course_view = self._open_teacher_course()
+        self._add_folder(course_view, "Week 1")
+
+        course_view.back_btn.invoke()
+        self.app.views["TeacherDashboardView"].courses_frame.winfo_children()[0].invoke()
+        self.assertEqual(set(course_view.folder_buttons), {"/Week 1"})
+
+    def test_students_see_folders_but_cannot_add_them(self) -> None:
+        self._enroll_test_student()
+        self._login("student", "student@example.com", "testpass")
+        self.app.views["DashboardView"].courses_frame.winfo_children()[0].invoke()
+        course_view = self.app.views["CourseView"]
+        course_view.course.add_folder("Week 1")
+        course_view._refresh_folders()
+
+        self.assertFalse(course_view.folder_controls.winfo_manager())
+        course_view.folder_buttons["/Week 1"].invoke()
+        self.assertIsNone(course_view.selected_folder)
 
     def test_dev_reload_restores_add_students_page(self) -> None:
         self._open_add_students("Physics")

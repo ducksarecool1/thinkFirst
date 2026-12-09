@@ -37,6 +37,13 @@ class Application(ctk.CTk):
 
         self.configure(menu=MenuBar(self))
 
+        # Lives on the window rather than in BaseView so every screen shows it without
+        # each view's layout having to leave room
+        self.logo = ctk.CTkLabel(
+            self, text=config.APP_NAME, font=config.FONT_LOGO, text_color=config.COLOR_LOGO
+        )
+        self.logo.pack(side="top", anchor="w", padx=config.PADDING, pady=(config.PADDING // 2, 0))
+
         self.container = ctk.CTkFrame(self, fg_color="transparent")
         self.container.pack(fill="both", expand=True)
         self.container.rowconfigure(0, weight=1)

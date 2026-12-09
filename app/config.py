@@ -38,10 +38,17 @@ SUPABASE_ANON_KEY = os.environ.get("SUPABASE_ANON_KEY", _env_file.get("SUPABASE_
 # hardcoded testteach login in app/views/home_view.py
 DEBUG_LOGIN = os.environ.get("THINKFIRST_DEBUG_LOGIN") == "1"
 
+# Both families ship with Windows, so no font files need bundling
+FONT_HANDWRITTEN = "Segoe Print"
+FONT_SERIF = "Georgia"
+
 # CustomTkinter reads font sizes as pixels, not points, so these run larger than ttk sizes
-FONT_TITLE = ("DMSans", 24, "bold")
-FONT_BODY = ("DMSans", 14)
-FONT_SMALL = ("DMSans", 12)
+# Headings use the handwritten family for emphasis and everything else stays serif
+FONT_LOGO = (FONT_HANDWRITTEN, 26, "bold")
+FONT_TITLE = (FONT_HANDWRITTEN, 24, "bold")
+FONT_HEADING = (FONT_HANDWRITTEN, 22)
+FONT_BODY = (FONT_SERIF, 14)
+FONT_SMALL = (FONT_SERIF, 12)
 PADDING = 16
 
 COLOR_BG = "#131314"
@@ -54,3 +61,4 @@ COLOR_ACCENT = "#a8c7fa"
 COLOR_ACCENT_HOVER = "#d3e3fd"
 COLOR_ON_ACCENT = "#062e6f"
 COLOR_ERROR = "#f28b82"
+COLOR_LOGO = "#4c8df6"
