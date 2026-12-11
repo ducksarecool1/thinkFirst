@@ -2,6 +2,7 @@ import tkinter as tk
 from collections.abc import Callable
 
 import customtkinter as ctk
+from PIL import Image, ImageDraw  # type: ignore[import-not-found]
 
 from app import config
 from app.courses import Course
@@ -83,7 +84,7 @@ def is_invalid(widget) -> bool:
 
 
 def separator(master) -> tk.Frame:
-    # A CTkFrame this thin draws nothing, so a plain Tk frame makes the line
+    # a CTkFrame this thin draws nothing at all. plain Tk frame it is
     return tk.Frame(master, height=1, bg=config.COLOR_BORDER)
 
 
@@ -114,3 +115,25 @@ def fill_course_grid(frame, courses: list[Course], on_open: Callable[[Course], N
         card.grid(
             row=row, column=col, padx=(0, config.PADDING), pady=(0, config.PADDING), sticky="nw"
         )
+
+
+def assignment_icon(size: tuple[int, int] = (32, 32)) -> ctk.CTkImage:
+    """The assignment icon from assets/, or a drawn page until the real one is added"""
+    path = config.ASSETS_DIR / config.ASSIGNMENT_ICON_FILE
+    if path.is_file():
+        image = Image.open(path)
+    else:
+        image = _placeholder_assignment_image()
+    return ctk.CTkImage(light_image=image, dark_image=image, size=size)
+
+
+def _placeholder_assignment_image() -> Image.Image:
+    # PLACEHOLDER until the real icon arrives: a page with a folded corner and text lines
+    image = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    page = [(12, 6), (42, 6), (54, 18), (54, 58), (12, 58)]
+    draw.polygon(page, fill=config.COLOR_ACCENT)
+    draw.polygon([(42, 6), (42, 18), (54, 18)], fill=config.COLOR_ON_ACCENT)
+    for y in (26, 34, 42, 50):
+        draw.line([(19, y), (47 if y < 50 else 36, y)], fill=config.COLOR_ON_ACCENT, width=3)
+    return image

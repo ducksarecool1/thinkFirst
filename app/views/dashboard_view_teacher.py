@@ -22,6 +22,11 @@ class TeacherDashboardView(CourseListView):
             courses_bar, "New course", lambda: self.app.show_view("CreateCourseView")
         )
         self.new_course_btn.pack(side="right")
+        self.calendar_btn = ui.secondary_button(
+            courses_bar, "Calendar",
+            lambda: self.app.views["CalendarView"].open_for("TeacherDashboardView", True),
+        )
+        self.calendar_btn.pack(side="right", padx=(0, 8))
 
         self.build_course_list()
 

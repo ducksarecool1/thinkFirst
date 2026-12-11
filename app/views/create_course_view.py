@@ -49,7 +49,7 @@ class CreateCourseView(BaseView):
         self.description_box.grid(row=1, column=1, sticky="ew", pady=(0, 8))
 
         self.title_entry.bind("<Return>", lambda _e: self.description_box.focus_set())
-        # A textbox has no variable to watch, so typing clears its highlight here instead
+        # textbox has no variable to trace, so clear the highlight on typing here
         self.description_box.bind("<Key>", lambda _e: ui.clear_invalid(self.description_box))
 
         buttons = ctk.CTkFrame(form, fg_color="transparent")

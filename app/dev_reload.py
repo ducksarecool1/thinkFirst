@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     from app.application import Application
 
 STATE_ENV_VAR = "THINKFIRST_DEV_STATE"
-# dev.py restarts the app at once on this code, and waits for a file change on any other failure
+# dev.py restarts right away on this exit code. Any other failure waits for a file change
 RELOAD_EXIT_CODE = 3
 POLL_MS = 200
 WATCHED_SUFFIXES = {".py", ".png", ".jpg", ".jpeg", ".gif"}
@@ -78,6 +78,11 @@ def restore(app: "Application", state: dict) -> None:
     from app.courses import Course
 
     view = state.get("view")
+    # These are opened with arguments the snapshot does not keep, so reopen the course instead
+    if view in ("CreateAssignmentView", "AssignmentView", "CalendarView"):
+        view = "CourseView" if (state.get("course") or {}).get("id") else state.get(
+            "course_back_view", "DashboardView"
+        )
     # The add-students page works on the course page's course, so it needs that restored too
     if view in ("CourseView", "AddStudentView"):
         saved = state.get("course") or {}
@@ -138,17 +143,17 @@ def hot_reload(app: "Application") -> None:
     state = snapshot(app)
     state.pop("geometry")
 
-    # Reloading keeps each module object, so "from app import config" elsewhere sees new values
+    # reload() keeps the module object, so "from app import config" elsewhere sees the new values
     for name in reload_order():
         importlib.reload(sys.modules[name])
 
     application = sys.modules["app.application"]
     views = sys.modules["app.views"]
     widgets = sys.modules["app.widgets"]
-    # Methods such as run_in_background must check against the reloaded SupabaseError class
+    # run_in_background and friends have to check against the *reloaded* SupabaseError, not the old class
     app.__class__ = application.Application
 
-    # Build the new views before removing the old ones, so a failing build() keeps the old screen
+    # new views first. if build() blows up, the old screen is still there
     new_views = {}
     try:
         for name in app.views:
@@ -212,7 +217,7 @@ def install(app: "Application") -> None:
         try:
             hot_reload(app)
         except Exception as exc:
-            # Keep the window running: the next save that fixes the error reloads again
+            # keep the window up, the next save that fixes it reloads
             traceback.print_exc()
             app.set_status(f"Reload failed, waiting for a fix: {type(exc).__name__}: {exc}")
         else:

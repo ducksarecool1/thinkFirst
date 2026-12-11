@@ -1,3 +1,5 @@
+import customtkinter as ctk
+
 from app import config
 from app.views.course_list_view import CourseListView
 from app.widgets import ui
@@ -13,8 +15,15 @@ class DashboardView(CourseListView):
         self.welcome_label = ui.body_label(self)
         self.welcome_label.pack(anchor="w", pady=(4, config.PADDING))
 
-        self.courses_label = ui.body_label(self, "Courses")
-        self.courses_label.pack(anchor="w", pady=(4, 8))
+        courses_bar = ctk.CTkFrame(self, fg_color="transparent")
+        courses_bar.pack(fill="x", pady=(4, 8))
+        self.courses_label = ui.body_label(courses_bar, "Courses")
+        self.courses_label.pack(side="left")
+        self.calendar_btn = ui.secondary_button(
+            courses_bar, "Calendar",
+            lambda: self.app.views["CalendarView"].open_for("DashboardView", False),
+        )
+        self.calendar_btn.pack(side="right")
 
         self.build_course_list()
 

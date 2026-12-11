@@ -11,9 +11,9 @@ ROLE_VIEWS = {
     "student": "DashboardView",
     "teacher": "TeacherDashboardView",
 }
-# Offline teacher login for debugging the UI without a Supabase account, only with DEBUG_LOGIN
+# Offline teacher login for poking at the UI without a Supabase account. DEBUG_LOGIN only
 DEBUG_TEACHER_LOGIN = ("testteach", "testteach")
-# Its token is not a real JWT, so views check "offline" and never send it to Supabase
+# not a real JWT. views check "offline" and must never send it to Supabase
 DEBUG_TEACHER_SESSION = {
     "access_token": "debug-testteach", "user": {"id": "debug-testteach"}, "offline": True,
 }
@@ -115,7 +115,7 @@ class HomeView(BaseView):
             else:
                 self._show_login_error(str(error))
             return
-        # The user may have gone to the sign-up page while this ran
+        # user may have wandered off to sign-up meanwhile
         if result is None or self.app.current_view != "HomeView":
             return
 

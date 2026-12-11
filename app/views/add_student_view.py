@@ -34,7 +34,7 @@ class AddStudentView(BaseView):
         self.done_btn.pack(anchor="w")
 
         self.course: Course | None = None
-        # Student id to its Add button, so a finished request can update the right row
+        # student id -> Add button, so a finished request updates the right row
         self.add_buttons: dict[str, ctk.CTkButton] = {}
         # Counts loads so a slow reply for a course opened earlier cannot fill this one
         self._load_id = 0

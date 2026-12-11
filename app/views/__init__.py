@@ -1,5 +1,8 @@
 from app.views.add_student_view import AddStudentView
+from app.views.assignment_view import AssignmentView
+from app.views.calendar_view import CalendarView
 from app.views.course_view import CourseView
+from app.views.create_assignment_view import CreateAssignmentView
 from app.views.create_course_view import CreateCourseView
 from app.views.dashboard_view_student import DashboardView
 from app.views.dashboard_view_teacher import TeacherDashboardView
@@ -9,7 +12,10 @@ from app.views.verify_email_view import VerifyEmailView
 
 __all__ = [
     "AddStudentView",
+    "AssignmentView",
+    "CalendarView",
     "CourseView",
+    "CreateAssignmentView",
     "CreateCourseView",
     "DashboardView",
     "HomeView",

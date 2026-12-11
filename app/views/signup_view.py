@@ -83,7 +83,7 @@ class SignUpView(BaseView):
         self.entries[0].focus_set()
 
     def _on_submit(self) -> None:
-        # Enter in the last field can fire while sign-up is already running
+        # Enter on the last field can double-submit
         if ui.is_disabled(self.submit_btn):
             return
 
@@ -178,7 +178,7 @@ def _sign_up_with_profile(
 def _signup_error(error: SupabaseError) -> Problem:
     if error.code in ("user_already_exists", "email_exists"):
         return "An account with this email already exists.", ["email"]
-    # The second check covers two people taking the same name at the same moment
+    # second check catches two people grabbing the same name at once
     if error.code == "username_taken" or "profiles_username_key" in str(error):
         return "That username is taken. Pick another one.", ["username"]
     if error.code == "weak_password":

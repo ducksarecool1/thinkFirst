@@ -19,7 +19,7 @@ class CourseListView(BaseView):
 
     def build_course_list(self) -> None:
         """Create the message and card grid, call from build() where the list should go"""
-        # Packed above the cards only while there is something to say
+        # only packed while there's something to say
         self.courses_message = ui.body_label(self, muted=True)
 
         self.courses_frame = ctk.CTkFrame(self, fg_color="transparent")

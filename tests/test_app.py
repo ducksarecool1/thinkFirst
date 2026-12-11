@@ -4,9 +4,12 @@ import sys
 import tempfile
 import time
 import unittest
+from datetime import date, datetime, timedelta, timezone
 import urllib.error
 from pathlib import Path
 from unittest import mock
+
+import customtkinter as ctk
 
 from app import config, dev_reload
 from app.application import Application
@@ -127,6 +130,105 @@ def fake_enroll_student(url, key, access_token, course_id, student_id):
     ENROLLMENTS.add((course_id, student_id))
 
 
+# Stands in for the folders table as rows with course_id, id, parent_id and name
+FOLDER_ROWS: list[dict] = []
+
+
+def fake_fetch_folders(url, key, access_token, course_id):
+    return [
+        {k: row[k] for k in ("id", "parent_id", "name")}
+        for row in FOLDER_ROWS if row["course_id"] == course_id
+    ]
+
+
+def fake_create_folder(url, key, access_token, course_id, name, parent_id=""):
+    owned = {row["id"] for row in COURSE_ROWS.get(access_token, [])}
+    if course_id not in owned:
+        raise SupabaseError("new row violates row-level security policy", 403, "42501")
+    row = {
+        "course_id": course_id,
+        "id": len(FOLDER_ROWS) + 1,
+        "parent_id": int(parent_id) if parent_id else None,
+        "name": name,
+    }
+    FOLDER_ROWS.append(row)
+    return {k: row[k] for k in ("id", "parent_id", "name")}
+
+
+# Stand in for the assignments and submissions tables and the dropbox bucket
+ASSIGNMENT_ROWS: list[dict] = []
+SUBMISSION_ROWS: list[dict] = []
+STORED_FILES: dict[str, bytes] = {}
+
+
+def _visible_course_titles(access_token):
+    return {row["id"]: row["title"] for row in fake_fetch_courses("", "", access_token)}
+
+
+def fake_fetch_assignments(url, key, access_token, course_id=""):
+    titles = _visible_course_titles(access_token)
+    rows = [
+        {**row, "courses": {"title": titles[row["course_id"]]}}
+        for row in ASSIGNMENT_ROWS
+        if row["course_id"] in titles and (not course_id or row["course_id"] == course_id)
+    ]
+    return sorted(rows, key=lambda r: (r["due_at"], r["id"]))
+
+
+def fake_create_assignment(
+    url, key, access_token, course_id, title, instructions, due_at, folder_id=""
+):
+    owned = {row["id"] for row in COURSE_ROWS.get(access_token, [])}
+    if course_id not in owned:
+        raise SupabaseError("new row violates row-level security policy", 403, "42501")
+    row = {
+        "id": len(ASSIGNMENT_ROWS) + 1, "course_id": course_id,
+        "folder_id": int(folder_id) if folder_id else None, "title": title,
+        "instructions": instructions, "due_at": due_at,
+    }
+    ASSIGNMENT_ROWS.append(row)
+    return dict(row)
+
+
+def fake_move_assignment(url, key, access_token, assignment_id, folder_id=""):
+    row = next(r for r in ASSIGNMENT_ROWS if str(r["id"]) == assignment_id)
+    row["folder_id"] = int(folder_id) if folder_id else None
+    return dict(row)
+
+
+def fake_fetch_submissions(url, key, access_token, assignment_id):
+    user_id = access_token.removeprefix("token-")
+    is_teacher = access_token in COURSE_ROWS
+    return [
+        dict(row) for row in SUBMISSION_ROWS
+        if str(row["assignment_id"]) == assignment_id and (is_teacher or row["student_id"] == user_id)
+    ]
+
+
+def fake_save_submission(
+    url, key, access_token, assignment_id, student_id, file_path, file_name, comment
+):
+    SUBMISSION_ROWS[:] = [
+        r for r in SUBMISSION_ROWS
+        if not (str(r["assignment_id"]) == assignment_id and r["student_id"] == student_id)
+    ]
+    row = {
+        "assignment_id": int(assignment_id), "student_id": student_id, "file_path": file_path,
+        "file_name": file_name, "comment": comment,
+        "submitted_at": datetime.now(timezone.utc).isoformat(),
+    }
+    SUBMISSION_ROWS.append(row)
+    return {k: v for k, v in row.items() if k != "assignment_id"}
+
+
+def fake_upload_submission_file(url, key, access_token, bucket, path, data):
+    STORED_FILES[path] = data
+
+
+def fake_download_submission_file(url, key, access_token, bucket, path):
+    return STORED_FILES[path]
+
+
 def run_now(work, on_done):
     try:
         result = work()
@@ -138,12 +240,16 @@ def run_now(work, on_done):
 
 class TestApplication(unittest.TestCase):
     def setUp(self) -> None:
-        # Never read or overwrite the real saved sign-in of whoever runs the tests
+        # NEVER touch the real saved sign-in of whoever runs the tests
         temp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(temp_dir.cleanup)
         self.session_file = Path(temp_dir.name) / "session.json"
         SPENT_TOKENS.clear()
         ENROLLMENTS.clear()
+        FOLDER_ROWS.clear()
+        ASSIGNMENT_ROWS.clear()
+        SUBMISSION_ROWS.clear()
+        STORED_FILES.clear()
 
         patches = [
             mock.patch.object(config, "SESSION_FILE", self.session_file),
@@ -167,6 +273,29 @@ class TestApplication(unittest.TestCase):
                 fake_fetch_enrolled_student_ids,
             ),
             mock.patch("app.views.add_student_view.enroll_student", fake_enroll_student),
+            mock.patch("app.views.course_view.fetch_folders", fake_fetch_folders),
+            mock.patch("app.views.course_view.create_folder", fake_create_folder),
+            mock.patch("app.views.course_view.fetch_assignments", fake_fetch_assignments),
+            mock.patch("app.views.calendar_view.fetch_assignments", fake_fetch_assignments),
+            mock.patch(
+                "app.views.create_assignment_view.create_assignment", fake_create_assignment
+            ),
+            mock.patch("app.views.assignment_view.move_assignment", fake_move_assignment),
+            mock.patch("app.views.assignment_view.fetch_submissions", fake_fetch_submissions),
+            mock.patch("app.views.assignment_view.save_submission", fake_save_submission),
+            mock.patch(
+                "app.views.assignment_view.upload_submission_file", fake_upload_submission_file
+            ),
+            mock.patch(
+                "app.views.assignment_view.download_submission_file",
+                fake_download_submission_file,
+            ),
+            mock.patch("app.views.assignment_view.fetch_students", fake_fetch_students),
+            mock.patch(
+                "app.views.assignment_view.fetch_enrolled_student_ids",
+                fake_fetch_enrolled_student_ids,
+            ),
+            mock.patch("app.views.assignment_view.fetch_folders", fake_fetch_folders),
         ]
         for patch in patches:
             patch.start()
@@ -375,7 +504,7 @@ class TestApplication(unittest.TestCase):
 
     def test_app_start_restores_saved_sign_in(self) -> None:
         self.session_file.write_text('{"refresh_token": "refresh-student-id-1"}', encoding="utf-8")
-        # Two Tk windows at once cannot share images, so the one from setUp goes first
+        # two Tk windows can't share images, so setUp's goes first
         self.app.destroy()
         with mock.patch.object(Application, "run_in_background", lambda _self, w, d: run_now(w, d)):
             self.app = Application()
@@ -775,17 +904,263 @@ class TestApplication(unittest.TestCase):
         self.app.views["TeacherDashboardView"].courses_frame.winfo_children()[0].invoke()
         self.assertEqual(set(course_view.folder_buttons), {"/Week 1"})
 
+    def test_added_folders_are_saved_to_supabase(self) -> None:
+        course_view = self._open_teacher_course()
+        self._add_folder(course_view, "Week 1")
+        course_view.folder_buttons["/Week 1"].invoke()
+        self._add_folder(course_view, "Notes")
+
+        week, notes = FOLDER_ROWS
+        self.assertEqual((week["name"], week["parent_id"]), ("Week 1", None))
+        self.assertEqual((notes["name"], notes["parent_id"]), ("Notes", week["id"]))
+        self.assertEqual(course_view.course.folders[0].id, str(week["id"]))
+
     def test_students_see_folders_but_cannot_add_them(self) -> None:
         self._enroll_test_student()
+        FOLDER_ROWS.extend([
+            {"course_id": "seed-1", "id": 1, "parent_id": None, "name": "Week 1"},
+            {"course_id": "seed-1", "id": 2, "parent_id": 1, "name": "Notes"},
+            {"course_id": "seed-2", "id": 3, "parent_id": None, "name": "Other course"},
+        ])
         self._login("student", "student@example.com", "testpass")
         self.app.views["DashboardView"].courses_frame.winfo_children()[0].invoke()
         course_view = self.app.views["CourseView"]
-        course_view.course.add_folder("Week 1")
-        course_view._refresh_folders()
 
+        self.assertEqual(set(course_view.folder_buttons), {"/Week 1", "/Week 1/Notes"})
         self.assertFalse(course_view.folder_controls.winfo_manager())
         course_view.folder_buttons["/Week 1"].invoke()
         self.assertIsNone(course_view.selected_folder)
+
+    def test_missing_folders_table_explained(self) -> None:
+        missing = SupabaseError("Could not find the table", 404, "PGRST205")
+        with mock.patch("app.views.course_view.fetch_folders", side_effect=missing):
+            course_view = self._open_teacher_course()
+
+        labels = [w.cget("text") for w in course_view.folder_list.winfo_children()]
+        self.assertTrue(any("create_folders_table.sql" in text for text in labels))
+        self.assertEqual(course_view.folder_buttons, {})
+
+    def test_failed_folder_save_keeps_name(self) -> None:
+        course_view = self._open_teacher_course()
+        denied = SupabaseError("new row violates row-level security policy", 403, "42501")
+        with mock.patch("app.views.course_view.create_folder", side_effect=denied):
+            self._add_folder(course_view, "Week 1")
+
+        self.assertEqual(course_view.course.folders, [])
+        self.assertEqual(course_view.folder_name_var.get(), "Week 1")
+        self.assertEqual(
+            self.app.status_bar._label.cget("text"),
+            "Only the course's teacher can add folders to it.",
+        )
+        self.assertFalse(ui.is_disabled(course_view.add_folder_btn))
+
+    # ---- assignments, dropbox and calendar -------------------------------
+
+    def _new_assignment(self, course_view, title: str, due: date | None = None,
+                        due_time: str = "23:59", instructions: str = ""):
+        course_view.new_assignment_btn.invoke()
+        form = self.app.views["CreateAssignmentView"]
+        form.title_var.set(title)
+        form.instructions_box.insert("1.0", instructions)
+        form.time_var.set(due_time)
+        due = due or date.today() + timedelta(days=7)
+        form.calendar.select(due, notify=True)
+        form.submit_btn.invoke()
+        return form
+
+    def _seed_assignment(self, course_id: str, title: str, days: int = 3, folder_id=None) -> dict:
+        due = datetime.now(timezone.utc) + timedelta(days=days)
+        row = {
+            "id": len(ASSIGNMENT_ROWS) + 1, "course_id": course_id, "folder_id": folder_id,
+            "title": title, "instructions": "Write it up", "due_at": due.isoformat(),
+        }
+        ASSIGNMENT_ROWS.append(row)
+        return row
+
+    def test_teacher_creates_assignment_in_selected_folder(self) -> None:
+        course_view = self._open_teacher_course()
+        self._add_folder(course_view, "Week 1")
+        course_view.folder_buttons["/Week 1"].invoke()
+        due = date.today() + timedelta(days=5)
+        form = self._new_assignment(course_view, "Essay", due, "17:30", "Two pages")
+
+        self.assertEqual(form.feedback_label.cget("text"), "")
+        self.assertEqual(self.app.current_view, "CourseView")
+        (row,) = ASSIGNMENT_ROWS
+        self.assertEqual(row["folder_id"], FOLDER_ROWS[0]["id"])
+        self.assertEqual(row["instructions"], "Two pages")
+        due_at = datetime.fromisoformat(row["due_at"])
+        self.assertEqual((due_at.date(), due_at.hour, due_at.minute), (due, 17, 30))
+        self.assertIn("/Week 1/Essay", course_view.assignment_buttons)
+        self.assertEqual(self.app.status_bar._label.cget("text"), "Created Essay")
+
+    def test_assignment_form_checks_title_date_and_time(self) -> None:
+        course_view = self._open_teacher_course()
+        course_view.new_assignment_btn.invoke()
+        form = self.app.views["CreateAssignmentView"]
+
+        form.submit_btn.invoke()
+        self.assertTrue(ui.is_invalid(form.title_entry))
+        form.title_var.set("Essay")
+        form.submit_btn.invoke()
+        self.assertEqual(form.feedback_label.cget("text"), "Pick a due date on the calendar.")
+        form.calendar.select(date.today() + timedelta(days=2), notify=True)
+        form.time_var.set("25:00")
+        form.submit_btn.invoke()
+        self.assertTrue(ui.is_invalid(form.time_entry))
+        form.time_var.set("23:59")
+        form.calendar.select(date.today() - timedelta(days=1), notify=True)
+        form.submit_btn.invoke()
+        self.assertIn("has not passed", form.feedback_label.cget("text"))
+        self.assertEqual(ASSIGNMENT_ROWS, [])
+
+    def test_teacher_moves_assignment_between_folders(self) -> None:
+        course_view = self._open_teacher_course()
+        self._add_folder(course_view, "Week 1")
+        self._new_assignment(course_view, "Essay")
+        self.assertIn("/Essay", course_view.assignment_buttons)
+
+        course_view.assignment_buttons["/Essay"].invoke()
+        page = self.app.views["AssignmentView"]
+        self.assertTrue(page.folder_bar.winfo_manager())
+        page.folder_menu.set("Week 1")
+        page._on_move("Week 1")
+        self.assertEqual(ASSIGNMENT_ROWS[0]["folder_id"], FOLDER_ROWS[0]["id"])
+
+        page.back_btn.invoke()
+        self.assertIn("/Week 1/Essay", course_view.assignment_buttons)
+
+    def test_student_submits_file_and_teacher_downloads_it(self) -> None:
+        course_view = self._open_teacher_course()
+        course_id = course_view.course.id
+        ENROLLMENTS.update({(course_id, "student-id"), (course_id, "student-2")})
+        self._new_assignment(course_view, "Essay")
+        self.app.log_out()
+
+        temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(temp_dir.cleanup)
+        work_file = Path(temp_dir.name) / "my essay.txt"
+        work_file.write_bytes(b"my work")
+
+        self._login("student", "student@example.com", "testpass")
+        self.app.views["DashboardView"].courses_frame.winfo_children()[0].invoke()
+        self.assertFalse(course_view.folder_controls.winfo_manager())
+        course_view.assignment_buttons["/Essay"].invoke()
+        page = self.app.views["AssignmentView"]
+        self.assertFalse(page.folder_bar.winfo_manager())
+        with mock.patch(
+            "app.views.assignment_view.filedialog.askopenfilename", return_value=str(work_file)
+        ):
+            page.choose_btn.invoke()
+        page.comment_box.insert("1.0", "Done early")
+        page.submit_btn.invoke()
+
+        (row,) = SUBMISSION_ROWS
+        self.assertEqual(row["student_id"], "student-id")
+        self.assertEqual(row["file_path"], f"{course_id}/1/student-id/my_essay.txt")
+        self.assertEqual(STORED_FILES[row["file_path"]], b"my work")
+        self.assertEqual(page.submit_btn.cget("text"), "Resubmit")
+        self.assertIn("my essay.txt", page.panel_message.cget("text"))
+        self.app.log_out()
+
+        self._login("teacher", "teacher@example.com", "teacherpass")
+        self.app.views["TeacherDashboardView"].courses_frame.winfo_children()[0].invoke()
+        course_view.assignment_buttons["/Essay"].invoke()
+        self.assertEqual(page.panel_message.cget("text"), "1 of 2 students submitted")
+        saved = Path(temp_dir.name) / "downloaded.txt"
+        with mock.patch(
+            "app.views.assignment_view.filedialog.asksaveasfilename", return_value=str(saved)
+        ):
+            page.download_buttons["student-id"].invoke()
+        self.assertEqual(saved.read_bytes(), b"my work")
+
+    def test_student_cannot_submit_nothing(self) -> None:
+        self._enroll_test_student()
+        self._seed_assignment("seed-1", "Sketch")
+        self._login("student", "student@example.com", "testpass")
+        self.app.views["DashboardView"].courses_frame.winfo_children()[0].invoke()
+        self.app.views["CourseView"].assignment_buttons["/Sketch"].invoke()
+        self.app.views["AssignmentView"].submit_btn.invoke()
+
+        self.assertEqual(SUBMISSION_ROWS, [])
+        self.assertEqual(
+            self.app.status_bar._label.cget("text"), "Choose a file or write a comment to submit"
+        )
+
+    def test_late_submission_marked_in_dropbox(self) -> None:
+        course_view = self._open_teacher_course()
+        course_id = course_view.course.id
+        ENROLLMENTS.add((course_id, "student-id"))
+        row = self._seed_assignment(course_id, "Lab", days=-1)
+        SUBMISSION_ROWS.append({
+            "assignment_id": row["id"], "student_id": "student-id", "file_path": "",
+            "file_name": "", "comment": "Sorry",
+            "submitted_at": datetime.now(timezone.utc).isoformat(),
+        })
+        course_view.back_btn.invoke()
+        self.app.views["TeacherDashboardView"].courses_frame.winfo_children()[0].invoke()
+        course_view.assignment_buttons["/Lab"].invoke()
+
+        texts = [w.cget("text") for w in self.app.views["AssignmentView"].dropbox_list.winfo_children()
+                 if isinstance(w, ctk.CTkLabel)]
+        self.assertTrue(any(t.endswith("LATE") for t in texts))
+
+    def test_calendar_marks_due_dates_across_courses(self) -> None:
+        self._enroll_test_student()
+        art = self._seed_assignment("seed-1", "Sketch", days=2)
+        self._seed_assignment("seed-2", "Leaf study", days=2)
+        self._login("student", "student@example.com", "testpass")
+        self.app.views["DashboardView"].calendar_btn.invoke()
+        page = self.app.views["CalendarView"]
+
+        due = datetime.fromisoformat(art["due_at"]).astimezone().date()
+        self.assertIn(due, page.calendar.marks)
+        page.calendar.select(due, notify=True)
+        day_texts = [w.cget("text") for w in page.day_list.winfo_children()]
+        self.assertTrue(any("Art: Sketch" in t for t in day_texts))
+        self.assertTrue(any("Biology: Leaf study" in t for t in day_texts))
+
+        page.assignment_buttons[str(art["id"])].invoke()
+        self.assertEqual(self.app.current_view, "AssignmentView")
+        self.app.views["AssignmentView"].back_btn.invoke()
+        self.assertEqual(self.app.current_view, "CalendarView")
+        page.back_btn.invoke()
+        self.assertEqual(self.app.current_view, "DashboardView")
+
+    def test_course_calendar_shows_only_that_course(self) -> None:
+        self._enroll_test_student()
+        self._seed_assignment("seed-1", "Sketch")
+        self._seed_assignment("seed-2", "Leaf study")
+        self._login("student", "student@example.com", "testpass")
+        self.app.views["DashboardView"].courses_frame.winfo_children()[0].invoke()
+        course_view = self.app.views["CourseView"]
+        upcoming = [w.cget("text") for w in course_view.upcoming_list.winfo_children()]
+        self.assertTrue(any(t.startswith("Sketch") for t in upcoming))
+
+        course_view.calendar_btn.invoke()
+        page = self.app.views["CalendarView"]
+        self.assertEqual(page.heading_label.cget("text"), "Calendar: Art")
+        self.assertEqual([a.title for a in page.assignments], ["Sketch"])
+
+    def test_missing_assignments_table_explained(self) -> None:
+        missing = SupabaseError("Could not find the table", 404, "PGRST205")
+        with mock.patch("app.views.course_view.fetch_assignments", side_effect=missing):
+            course_view = self._open_teacher_course()
+        labels = [w.cget("text") for w in course_view.folder_list.winfo_children()]
+        self.assertTrue(any("create_assignments_table.sql" in t for t in labels))
+
+    def test_assignment_icon_placeholder_until_asset_added(self) -> None:
+        with mock.patch.object(config, "ASSIGNMENT_ICON_FILE", "does-not-exist.png"):
+            icon = ui.assignment_icon((20, 20))
+        self.assertEqual(icon.cget("size"), (20, 20))
+
+    def test_dev_reload_reopens_course_from_assignment_page(self) -> None:
+        course_view = self._open_teacher_course("Physics")
+        self._new_assignment(course_view, "Essay")
+        course_view.assignment_buttons["/Essay"].invoke()
+        state = json.loads(json.dumps(dev_reload.snapshot(self.app)))
+        dev_reload.restore(self.app, state)
+        self.assertEqual(self.app.current_view, "CourseView")
 
     def test_dev_reload_restores_add_students_page(self) -> None:
         self._open_add_students("Physics")
@@ -847,6 +1222,8 @@ class TestApplication(unittest.TestCase):
         # Reloading replaces classes such as SupabaseError that later tests compare against
         saved = {n: dict(m.__dict__) for n, m in sys.modules.items() if n.startswith("app.")}
         self.addCleanup(lambda: [sys.modules[n].__dict__.update(d) for n, d in saved.items()])
+        # Reloading drops the fake Supabase calls, so skip network work instead of reaching Supabase
+        self.app.run_in_background = lambda work, on_done: None
 
         dev_reload.hot_reload(self.app)
 
@@ -899,6 +1276,48 @@ class TestApplication(unittest.TestCase):
 
 
 class TestSupabaseClient(unittest.TestCase):
+    def test_upload_submission_sends_raw_bytes_with_upsert(self) -> None:
+        with mock.patch("urllib.request.urlopen") as urlopen:
+            urlopen.return_value.__enter__.return_value = io.BytesIO(b'{"Key":"x"}')
+            supabase_client.upload_submission_file(
+                "https://x.supabase.co", "key", "tok", "submissions", "1/2/u/a b.txt", b"data"
+            )
+        request = urlopen.call_args.args[0]
+        self.assertEqual(request.full_url,
+                         "https://x.supabase.co/storage/v1/object/submissions/1/2/u/a%20b.txt")
+        self.assertEqual(request.data, b"data")
+        self.assertEqual(request.get_header("X-upsert"), "true")
+        self.assertEqual(request.get_header("Content-type"), "application/octet-stream")
+
+    def test_download_submission_returns_bytes(self) -> None:
+        with mock.patch("urllib.request.urlopen") as urlopen:
+            urlopen.return_value.__enter__.return_value = io.BytesIO(b"\x00\x01raw")
+            data = supabase_client.download_submission_file(
+                "https://x.supabase.co", "key", "tok", "submissions", "1/2/u/f.bin"
+            )
+        self.assertEqual(data, b"\x00\x01raw")
+        self.assertIn("/storage/v1/object/authenticated/submissions/",
+                      urlopen.call_args.args[0].full_url)
+
+    def test_save_submission_upserts(self) -> None:
+        body = json.dumps([{"student_id": "u", "submitted_at": "2026-01-01T00:00:00+00:00"}])
+        with mock.patch("urllib.request.urlopen") as urlopen:
+            urlopen.return_value.__enter__.return_value = io.BytesIO(body.encode())
+            supabase_client.save_submission(
+                "https://x.supabase.co", "key", "tok", "7", "u", "", "", "hi"
+            )
+        request = urlopen.call_args.args[0]
+        self.assertIn("on_conflict=assignment_id,student_id", request.full_url)
+        self.assertIn("resolution=merge-duplicates", request.get_header("Prefer"))
+        self.assertEqual(json.loads(request.data)["assignment_id"], 7)
+
+    def test_move_assignment_hidden_row_is_refused(self) -> None:
+        with mock.patch("urllib.request.urlopen") as urlopen:
+            urlopen.return_value.__enter__.return_value = io.BytesIO(b"[]")
+            with self.assertRaises(SupabaseError) as caught:
+                supabase_client.move_assignment("https://x.supabase.co", "key", "tok", "3", "")
+        self.assertEqual(caught.exception.code, "42501")
+
     def test_sign_in_returns_session(self) -> None:
         body = json.dumps({"access_token": "abc", "user": {"id": "u1"}}).encode()
         with mock.patch("urllib.request.urlopen") as urlopen:
@@ -993,7 +1412,7 @@ class TestSupabaseClient(unittest.TestCase):
 
     def test_enroll_student_sends_numeric_course_id(self) -> None:
         with mock.patch("urllib.request.urlopen") as urlopen:
-            # return=minimal inserts answer with an empty body
+            # return=minimal -> empty body
             urlopen.return_value.__enter__.return_value = io.BytesIO(b"")
             supabase_client.enroll_student("https://x.supabase.co", "key", "tok", "7", "s1")
 

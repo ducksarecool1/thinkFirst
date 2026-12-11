@@ -13,7 +13,7 @@ as $$
   select p.id, p.username
   from public.profiles p
   where p.role = 'student'
-    -- A student calling it gets nothing back
+    -- students get nothing back
     and exists (
       select 1 from public.profiles me
       where me.id = (select auth.uid()) and me.role = 'teacher'
@@ -39,8 +39,8 @@ $$;
 revoke execute on function public.is_student(uuid) from public, anon;
 grant execute on function public.is_student(uuid) to authenticated;
 
--- The courses read policy looks at enrollments, so enrollment policies that read courses
--- directly would recurse; this function reads courses without row-level security
+-- DO NOT read courses directly from an enrollments policy. The courses read policy looks at
+-- enrollments, so it recurses. This function reads courses without row-level security instead
 create or replace function public.teaches_course(course bigint)
 returns boolean
 language sql

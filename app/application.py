@@ -10,7 +10,10 @@ from app.menu import MenuBar
 from app.services import SupabaseError
 from app.views import (
     AddStudentView,
+    AssignmentView,
+    CalendarView,
     CourseView,
+    CreateAssignmentView,
     CreateCourseView,
     DashboardView,
     HomeView,
@@ -26,7 +29,7 @@ TASK_POLL_MS = 50
 
 class Application(ctk.CTk):
     def __init__(self) -> None:
-        # The palette in config is a dark theme, so do not follow the OS light mode
+        # palette in config is dark only, so ignore the OS light mode
         ctk.set_appearance_mode("dark")
         ctk.set_default_color_theme("blue")
         super().__init__(fg_color=config.COLOR_BG)
@@ -53,11 +56,11 @@ class Application(ctk.CTk):
         self.status_bar.pack(fill="x", side="bottom")
 
         self.current_user: str | None = None
-        # Supabase session from sign_in, holds access_token and user id
+        # from sign_in: access_token + user id
         self.session: dict | None = None
         self.current_view: str | None = None
 
-        # Views are created once and raised on demand instead of rebuilt
+        # built once, then just raised
         self.views: dict[str, BaseView] = {}
         self._register_views(
             HomeView,
@@ -68,6 +71,9 @@ class Application(ctk.CTk):
             CreateCourseView,
             CourseView,
             AddStudentView,
+            CreateAssignmentView,
+            AssignmentView,
+            CalendarView,
         )
 
         self.show_view("HomeView")
@@ -106,13 +112,13 @@ class Application(ctk.CTk):
         def target() -> None:
             try:
                 outcome["result"] = work()
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - unexpected worker errors are re-raised on the Tk thread
                 outcome["error"] = exc
 
         worker = threading.Thread(target=target, daemon=True)
         worker.start()
 
-        # Tk is not thread safe, so the worker never touches widgets and the Tk thread polls instead
+        # Tk isn't thread safe. The worker must never touch a widget, the Tk thread polls for the result
         def poll() -> None:
             if worker.is_alive():
                 self.after(TASK_POLL_MS, poll)
@@ -133,10 +139,11 @@ class Application(ctk.CTk):
         self.destroy()
 
     def destroy(self) -> None:
-        # CustomTkinter queues after() callbacks such as the title bar icon, which error if
-        # they fire once the window is gone.
-        # after_cancel would also delete each callback's Tcl command, which the widget that
-        # scheduled it (such as CTkTextbox) deletes again on destroy, an error on Tk 9
+        # CustomTkinter leaves after() callbacks queued (the title bar icon, for one) and they
+        # error if they fire once the window is gone, so cancel them all first.
+        # Has to be the raw Tcl call. after_cancel also deletes each callback's Tcl command,
+        # then the widget that scheduled it (CTkTextbox, e.g.) deletes it again on destroy,
+        # and Tk 9 errors on that
         for after_id in self.tk.eval("after info").split():
             self.tk.call("after", "cancel", after_id)
         super().destroy()

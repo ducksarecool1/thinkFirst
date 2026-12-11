@@ -64,7 +64,7 @@ class VerifyEmailView(BaseView):
         ui.set_enabled(self.resend_btn, not busy)
 
     def _on_confirm(self) -> None:
-        # Enter in the code field can fire while a request is already running
+        # same Enter double fire as the login form
         if ui.is_disabled(self.confirm_btn):
             return
 
@@ -144,7 +144,7 @@ def _verify_with_profile(email: str, code: str) -> tuple[dict, dict]:
 
 
 def _verify_error_text(error: SupabaseError) -> str:
-    # Supabase uses otp_expired for both wrong and expired codes
+    # Supabase says otp_expired for wrong codes too, no way to tell them apart
     if error.code == "otp_expired":
         return "That code is wrong or has expired. Check it or send a new one."
     return str(error)

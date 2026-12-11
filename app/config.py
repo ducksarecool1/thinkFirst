@@ -8,11 +8,13 @@ MIN_SIZE = (640, 420)
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 ASSETS_DIR = BASE_DIR / "assets"
+# Drop a PNG with this name in assets/ to replace the drawn placeholder (widgets/ui.py)
+ASSIGNMENT_ICON_FILE = "assignment_icon.png"
 
-# Per-user folder for files the app writes, outside the repo so they are never committed
+# per-user dir, outside the repo so nothing the app writes gets committed
 _appdata = os.environ.get("APPDATA")
 DATA_DIR = Path(_appdata) / APP_NAME if _appdata else Path.home() / f".{APP_NAME.lower()}"
-# Holds the refresh token when the user ticks "Keep me signed in"
+# refresh token lives here when "Keep me signed in" is ticked
 SESSION_FILE = DATA_DIR / "session.json"
 
 
@@ -34,15 +36,15 @@ _env_file = read_env_file(BASE_DIR / ".env")
 SUPABASE_URL = os.environ.get("SUPABASE_URL", _env_file.get("SUPABASE_URL", ""))
 SUPABASE_ANON_KEY = os.environ.get("SUPABASE_ANON_KEY", _env_file.get("SUPABASE_ANON_KEY", ""))
 
-# dev.py and the VS Code launch configs set this, so a plain main.py run never accepts the
-# hardcoded testteach login in app/views/home_view.py
+# Only dev.py and the VS Code launch configs set this. A plain main.py run must NEVER
+# accept the hardcoded testteach login in app/views/home_view.py
 DEBUG_LOGIN = os.environ.get("THINKFIRST_DEBUG_LOGIN") == "1"
 
-# Both families ship with Windows, so no font files need bundling
+# both ship with Windows, nothing to bundle
 FONT_HANDWRITTEN = "Segoe Print"
 FONT_SERIF = "Georgia"
 
-# CustomTkinter reads font sizes as pixels, not points, so these run larger than ttk sizes
+# pixels, not points, hence bigger numbers than ttk
 # Headings use the handwritten family for emphasis and everything else stays serif
 FONT_LOGO = (FONT_HANDWRITTEN, 26, "bold")
 FONT_TITLE = (FONT_HANDWRITTEN, 24, "bold")
