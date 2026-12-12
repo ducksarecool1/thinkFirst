@@ -51,11 +51,13 @@ def field(name: str) -> Target:
 
 CALENDAR_STEPS = [
     (view_attr("side_calendar"), "Calendar",
-     "Days with work due are outlined. Pink means something on that day is overdue."),
+     "If a task is due, that day gets a ring around it. Pink means something due that day is "
+     "already late."),
     (view_attr("day_heading"), "What's due",
-     "Pick a day to see what's due then. Overdue work and what's coming up are listed under it."),
+     "Click a day to see what's due then. Below that you'll see anything overdue plus the next "
+     "four assignments."),
     (view_attr("calendar_btn"), "The full calendar",
-     "A bigger calendar with every course at once."),
+     "Opens a bigger calendar with due dates pulled from all your courses."),
 ]
 
 # each screen's steps: (what to light up, title, text). A step whose target isn't on screen
@@ -63,100 +65,118 @@ CALENDAR_STEPS = [
 TOURS: dict[str, list[tuple[Target, str, str]]] = {
     "HomeView:choose": [
         (view_attr("student_btn"), "I'm a student",
-         "Students hand in work, see what's due and check their grades."),
+         "Pick this if you turn in work and get a grade for it."),
         (view_attr("teacher_btn"), "I'm a teacher",
-         "Teachers make courses, set assignments and grade what comes in."),
+         "If you hand out assignments and grade them, choose this one."),
         (view_attr("walkthrough_switch"), "This tour",
-         "Switch the tour off here whenever you like. It's under View in the menu too."),
+         "To stop the tours, turn this off. Guided walkthrough in the View menu does the same "
+         "thing."),
     ],
     "HomeView:login": [
-        (view_attr("email_entry"), "Your email", "Sign in with the email you signed up with."),
-        (view_attr("password_entry"), "Password", "Press Enter in here to log straight in."),
+        (view_attr("email_entry"), "Your email", "Use the address you signed up with to log in."),
+        (view_attr("password_entry"), "Password", "Pressing Enter in this box logs you in."),
         (view_attr("remember_box"), "Keep me signed in",
-         "Tick this and ThinkFirst signs you back in next time you open it."),
+         "Tick this and ThinkFirst will sign you in automatically the next time you open it."),
         (view_attr("signup_btn"), "New here?",
-         "Make an account first. We email you a code to confirm it's yours."),
-        (view_attr("login_btn"), "Log in", "Once both boxes are filled in, log in here."),
+         "Create an account to start. To confirm the address, we'll email you a 6-digit code."),
+        (view_attr("login_btn"), "Log in", "Fill in both boxes, then click here."),
     ],
     "SignUpView": [
-        (view_attr("student_radio"), "Student or teacher", "Pick which kind of account this is."),
+        (view_attr("student_radio"), "Student or teacher",
+         "Choose which kind of account you're making."),
         (field("username"), "Username",
-         "The name shown next to your work and at the top of the screen."),
-        (field("email"), "Email", "We send a 6 digit code here to check it's yours."),
+         "Shown at the top of the screen, and it also shows next to the work you hand in."),
+        (field("email"), "Email", "We'll send a 6-digit code to this address."),
         (field("password"), "Password",
-         "At least 6 characters, typed the same in both boxes."),
-        (view_attr("submit_btn"), "Create account", "Then look in your email for the code."),
+         "Your password needs to be at least 6 characters. Enter it the same way in both boxes."),
+        (view_attr("submit_btn"), "Create account",
+         "Once you click this, check your inbox for the code."),
     ],
     "VerifyEmailView": [
         (view_attr("code_entry"), "The code",
-         "Type the code from the email. It checks itself once every box is full."),
-        (view_attr("resend_btn"), "No email?",
-         "Send a new code. It's worth checking your spam folder too."),
-        (view_attr("confirm_btn"), "Confirm", "Or confirm the code yourself here."),
+         "Once you've entered the last of the 6 digits from the email, the code gets checked "
+         "right away. Just type them in."),
+        (view_attr("resend_btn"), "No email at all?",
+         "Check your spam folder first. Still not there? Click here for a new code."),
+        (view_attr("confirm_btn"), "Confirm", "Click here if the code isn't checked on its own."),
     ],
     "DashboardView": [
         (view_attr("tab_bar"), "Your dashboard",
-         "Updates shows new work and grades. Courses lists your classes, Grades has your scores."),
+         "Updates shows what's new: assignments, grades. Your classes live in Courses. Your "
+         "scores live in Grades."),
         *CALENDAR_STEPS,
-        (app_attr("logout_btn"), "Log out", "Signs you out and forgets the saved sign-in."),
+        (app_attr("logout_btn"), "Log out",
+         "Signs you out. Next time you open ThinkFirst, you'll need your password."),
     ],
     "TeacherDashboardView": [
         (view_attr("tab_bar"), "Your dashboard",
-         "Updates shows who handed in what. Courses is where you make classes, Grades is the "
-         "gradebook."),
-        (view_attr("composer"), "Post an update",
-         "Write a note to everyone in one of your courses. It shows up in their Updates."),
+         "Updates is where you see what students turned in. Over in Courses you set up your "
+         "classes. And Grades? That's your gradebook."),
+        (view_attr("composer"), "Share an update",
+         "Once you've picked a course, write your note and hit Post. Then it shows up in "
+         "Updates for everyone enrolled in that course."),
         *CALENDAR_STEPS,
-        (app_attr("logout_btn"), "Log out", "Signs you out and forgets the saved sign-in."),
+        (app_attr("logout_btn"), "Log out",
+         "Signs you out. Next time you open ThinkFirst, you'll need your password."),
     ],
     "CourseView": [
         (view_attr("title_label"), "The course",
-         "The line under the title counts assignments and folders and says what's due next."),
+         "The line under the title tallies up the assignments and folders for this course, and "
+         "it shows you when the next one is due."),
         (view_attr("contrast_box"), "Materials",
-         "Folders and assignments live here. Open an assignment to hand in work or see the "
-         "dropbox."),
-        (view_attr("folder_controls"), "Add to it",
-         "Click a folder to pick it, then add a folder or an assignment inside it."),
+         "Your course folders and assignments live here. Open an assignment to submit work; if "
+         "you're the teacher, that's where you check what came in."),
+        (view_attr("folder_controls"), "Adding material",
+         "Click a folder first to select it. Whatever you add lands inside that folder."),
         (view_attr("left_contrast_box"), "Due soon", "The next few assignments in this course."),
-        (view_attr("calendar_btn"), "Calendar", "This course's due dates on a calendar."),
+        (view_attr("calendar_btn"), "Calendar",
+         "Click this and a calendar opens showing just the due dates for this course."),
         (view_attr("add_students_btn"), "Add students",
-         "Choose who's in this course. They see it on their dashboard straight away."),
+         "Pick who gets this course. Add them, and it shows up on their dashboard."),
     ],
     "AssignmentView": [
-        (view_attr("title_label"), "The assignment", "What to do, and when it's due."),
+        (view_attr("title_label"), "The assignment", "The instructions and the deadline."),
         (view_attr("panel"), "Hand-ins",
-         "Students hand in a file or a comment here. Teachers see every hand-in, download it "
-         "and type a grade."),
-        (view_attr("back_btn"), "Back", "Takes you back to where you opened it from."),
+         "Students hand in their work here by uploading a file or writing a comment. Every "
+         "student's submission shows up for the teacher, who can download it and put in a "
+         "grade."),
+        (view_attr("back_btn"), "Back", "Returns you to the page you opened this assignment from."),
     ],
     "CalendarView": [
-        (view_attr("calendar"), "Pick a day", "Days with work due are outlined."),
-        (view_attr("summary_panel"), "The month at a glance",
-         "How much is due in the month you're looking at, and what's next."),
+        (view_attr("calendar"), "Pick a day",
+         "Any day with work due gets a ring around it. Click that day and you'll see what's due."),
+        (view_attr("summary_panel"), "This month",
+         "How many assignments are due in the month on screen, and when the next deadline is."),
         (view_attr("lists_panel"), "What's due",
-         "The day you picked, then what's coming up. Click an assignment to open it."),
+         "Pick a day and you'll see what's due then, plus what's coming next. Click any "
+         "assignment to open it."),
     ],
     "CreateCourseView": [
-        (view_attr("title_entry"), "Title", "A title is all a course needs to start."),
+        (view_attr("title_entry"), "Title",
+         "The title is the one thing a course needs before you build it."),
         (view_attr("description_box"), "Description",
-         "Optional. Tell students what the course is about."),
-        (view_attr("preview_card"), "Preview", "This is how the course looks on dashboards."),
+         "Optional. A sentence or two about what the course covers."),
+        (view_attr("preview_card"), "Preview",
+         "Here's what the course card looks like on dashboards, and it updates while you type."),
         (view_attr("submit_btn"), "Create course",
-         "Then open it to add students and assignments."),
+         "After it's created, open it to add students and assignments."),
     ],
     "CreateAssignmentView": [
-        (view_attr("title_entry"), "Title", "What the assignment is called."),
+        (view_attr("title_entry"), "Title",
+         "The name students will see under Materials and on their calendar."),
         (view_attr("instructions_box"), "Instructions",
-         "What students should do. They see this on the assignment page."),
-        (view_attr("calendar"), "Due date", "Pick the day it's due."),
-        (view_attr("time_entry"), "Due time", "24-hour time, like 17:30."),
-        (view_attr("folder_menu"), "Folder", "Where it goes under Materials."),
-        (view_attr("submit_btn"), "Create assignment", "Students see it straight away."),
+         "What students are supposed to do. It shows on the assignment page."),
+        (view_attr("calendar"), "Due date", "Click the day it's due."),
+        (view_attr("time_entry"), "Due time", "In 24-hour time, like 17:30."),
+        (view_attr("folder_menu"), "Folder", "Which folder under Materials it belongs in."),
+        (view_attr("submit_btn"), "Create assignment",
+         "Students in the course can see it the moment you click this."),
     ],
     "AddStudentView": [
         (view_attr("list_frame"), "Students",
-         "Every student account. Select Add next to each one who should join this course."),
-        (view_attr("done_btn"), "Done", "Back to the course."),
+         "Every student with an account is listed. Next to each one who needs to join this "
+         "course, click Add."),
+        (view_attr("done_btn"), "Done", "Takes you back to the course page."),
     ],
 }
 
