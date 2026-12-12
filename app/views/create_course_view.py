@@ -22,34 +22,23 @@ class CreateCourseView(BaseView):
             anchor="w", pady=(4, 0)
         )
 
-        ui.separator(self).pack(fill="x", pady=(0, config.PADDING))
 
         form = ctk.CTkFrame(self, fg_color="transparent")
         form.pack(fill="x", pady=(0, config.PADDING))
         form.columnconfigure(1, weight=1)
 
         self.title_var = tk.StringVar()
-        ui.body_label(form, "Title:").grid(row=0, column=0, sticky="w", padx=(0, 8), pady=(0, 8))
+        ui.body_label(form, "Title").grid(row=0, column=0, sticky="w", padx=(0, 8), pady=(0, 8))
         self.title_entry = ui.entry(form, self.title_var)
         self.title_entry.grid(row=0, column=1, sticky="ew", pady=(0, 8))
 
-        ui.body_label(form, "Description:").grid(
+        ui.body_label(form, "Description").grid(
             row=1, column=0, sticky="nw", padx=(0, 8), pady=(0, 8)
         )
-        self.description_box = ctk.CTkTextbox(
-            form,
-            height=DESCRIPTION_HEIGHT,
-            font=config.FONT_BODY,
-            fg_color=config.COLOR_SURFACE,
-            border_color=config.COLOR_BORDER,
-            border_width=2,
-            text_color=config.COLOR_TEXT,
-            wrap="word",
-        )
+        self.description_box = ui.textbox(form, DESCRIPTION_HEIGHT)
         self.description_box.grid(row=1, column=1, sticky="ew", pady=(0, 8))
 
         self.title_entry.bind("<Return>", lambda _e: self.description_box.focus_set())
-        # A textbox has no variable to watch, so typing clears its highlight here instead
         self.description_box.bind("<Key>", lambda _e: ui.clear_invalid(self.description_box))
 
         buttons = ctk.CTkFrame(form, fg_color="transparent")
@@ -61,7 +50,7 @@ class CreateCourseView(BaseView):
         self.submit_btn = ui.primary_button(buttons, "Create course", self._on_submit)
         self.submit_btn.pack(side="left")
 
-        self.feedback_label = ui.body_label(self)
+        self.feedback_label = ui.error_label(self)
         self.feedback_label.pack(anchor="w", pady=(config.PADDING, 0))
 
     def on_show(self) -> None:
@@ -117,7 +106,6 @@ class CreateCourseView(BaseView):
             return
 
         course = Course.from_row(row)
-        # The dashboard reloads the course list when shown, so the new course appears there
         self.app.show_view("TeacherDashboardView")
         self.app.set_status(f"Created {course.title}")
 

@@ -81,7 +81,8 @@ def fetch_profile(url: str, key: str, access_token: str, user_id: str) -> dict:
 
 
 def fetch_courses(url: str, key: str, access_token: str) -> list[dict]:
-    """Courses the signed-in user can see, which row-level security limits to a teacher's own"""
+    """Courses the signed-in user can see: row-level security gives a teacher the ones they own
+    and a student the ones they are enrolled in"""
     return _request(
         url, key, "GET", "/rest/v1/courses?select=id,title,description&order=title",
         access_token=access_token,
@@ -94,7 +95,6 @@ def create_course(url: str, key: str, access_token: str, title: str, description
         url, key, "POST", "/rest/v1/courses?select=id,title,description",
         body={"title": title, "description": description},
         access_token=access_token,
-        # PostgREST returns an empty body for inserts unless asked for the row
         extra_headers={"Prefer": "return=representation"},
     )
     return rows[0]
@@ -112,15 +112,223 @@ def fetch_enrolled_student_ids(url: str, key: str, access_token: str, course_id:
     return {row["student_id"] for row in rows}
 
 
+def fetch_enrollments(url: str, key: str, access_token: str) -> list[dict]:
+    """course_id and student_id rows for every course the signed-in teacher owns"""
+    return _request(
+        url, key, "GET", "/rest/v1/enrollments?select=course_id,student_id",
+        access_token=access_token,
+    )
+
+
 def enroll_student(url: str, key: str, access_token: str, course_id: str, student_id: str) -> None:
     """Add a student to one of the signed-in teacher's courses"""
     _request(
         url, key, "POST", "/rest/v1/enrollments",
-        # The table's course_id is a bigint, the app keeps course ids as text
         body={"course_id": int(course_id), "student_id": student_id},
         access_token=access_token,
         extra_headers={"Prefer": "return=minimal"},
     )
+
+
+def fetch_folders(url: str, key: str, access_token: str, course_id: str) -> list[dict]:
+    """A course's folders as id, parent_id and name rows, oldest first so parents come before children"""
+    query = urllib.parse.urlencode(
+        {"course_id": f"eq.{course_id}", "select": "id,parent_id,name", "order": "id"}
+    )
+    return _request(url, key, "GET", f"/rest/v1/folders?{query}", access_token=access_token)
+
+
+def create_folder(
+    url: str, key: str, access_token: str, course_id: str, name: str, parent_id: str = ""
+) -> dict:
+    """Add a folder to one of the signed-in teacher's courses and return the new row"""
+    rows = _request(
+        url, key, "POST", "/rest/v1/folders?select=id,parent_id,name",
+        body={
+            "course_id": int(course_id),
+            "parent_id": int(parent_id) if parent_id else None,
+            "name": name,
+        },
+        access_token=access_token,
+        extra_headers={"Prefer": "return=representation"},
+    )
+    return rows[0]
+
+
+ASSIGNMENT_COLUMNS = "id,course_id,folder_id,title,instructions,due_at,points,created_at"
+SUBMISSION_COLUMNS = "student_id,file_path,file_name,comment,submitted_at,grade"
+
+
+def fetch_assignments(url: str, key: str, access_token: str, course_id: str = "") -> list[dict]:
+    """Assignments with their course title, soonest due first
+
+    With no course_id this is every assignment the user can see, which row-level security
+    limits to their own courses and the ones they are enrolled in
+    """
+    params = {"select": f"{ASSIGNMENT_COLUMNS},courses(title)", "order": "due_at,id"}
+    if course_id:
+        params["course_id"] = f"eq.{course_id}"
+    query = urllib.parse.urlencode(params)
+    return _request(url, key, "GET", f"/rest/v1/assignments?{query}", access_token=access_token)
+
+
+def create_assignment(
+    url: str, key: str, access_token: str, course_id: str, title: str, instructions: str,
+    due_at: str, folder_id: str = "",
+) -> dict:
+    """Add an assignment to one of the signed-in teacher's courses, due_at is ISO 8601"""
+    rows = _request(
+        url, key, "POST", f"/rest/v1/assignments?select={ASSIGNMENT_COLUMNS}",
+        body={
+            "course_id": int(course_id),
+            "folder_id": int(folder_id) if folder_id else None,
+            "title": title,
+            "instructions": instructions,
+            "due_at": due_at,
+        },
+        access_token=access_token,
+        extra_headers={"Prefer": "return=representation"},
+    )
+    return rows[0]
+
+
+def move_assignment(
+    url: str, key: str, access_token: str, assignment_id: str, folder_id: str = ""
+) -> dict:
+    """Put an assignment in a folder, or straight under Materials when folder_id is empty"""
+    query = urllib.parse.urlencode({"id": f"eq.{assignment_id}", "select": ASSIGNMENT_COLUMNS})
+    rows = _request(
+        url, key, "PATCH", f"/rest/v1/assignments?{query}",
+        body={"folder_id": int(folder_id) if folder_id else None},
+        access_token=access_token,
+        extra_headers={"Prefer": "return=representation"},
+    )
+    # row-level security never 403s an update it filters out. It just matches zero rows, so
+    # an empty answer is the only sign the caller was not allowed
+    if not rows:
+        raise SupabaseError("Only the course's teacher can move this assignment.", 403, "42501")
+    return rows[0]
+
+
+def fetch_submissions(url: str, key: str, access_token: str, assignment_id: str) -> list[dict]:
+    """Every submission the caller may see: all of them for the teacher, their own for a student"""
+    query = urllib.parse.urlencode(
+        {"assignment_id": f"eq.{assignment_id}", "select": SUBMISSION_COLUMNS}
+    )
+    return _request(url, key, "GET", f"/rest/v1/submissions?{query}", access_token=access_token)
+
+
+def fetch_all_submissions(url: str, key: str, access_token: str) -> list[dict]:
+    """Every submission the caller may see, across assignments, newest first
+
+    Row-level security makes this the student's own hand-ins, or everything in a teacher's courses
+    """
+    query = urllib.parse.urlencode(
+        {"select": f"assignment_id,{SUBMISSION_COLUMNS}", "order": "submitted_at.desc"}
+    )
+    return _request(url, key, "GET", f"/rest/v1/submissions?{query}", access_token=access_token)
+
+
+def upload_submission_file(
+    url: str, key: str, access_token: str, bucket: str, path: str, data: bytes
+) -> None:
+    """Put a file in the dropbox bucket, replacing one already at that path"""
+    _request(
+        url, key, "POST", f"/storage/v1/object/{bucket}/{urllib.parse.quote(path)}",
+        raw_body=data,
+        access_token=access_token,
+        extra_headers={"Content-Type": "application/octet-stream", "x-upsert": "true"},
+    )
+
+
+def download_submission_file(
+    url: str, key: str, access_token: str, bucket: str, path: str
+) -> bytes:
+    return _request(
+        url, key, "GET",
+        # private bucket: the authenticated route with the user's token, never /public/
+        f"/storage/v1/object/authenticated/{bucket}/{urllib.parse.quote(path)}",
+        access_token=access_token,
+        raw_response=True,
+    )
+
+
+def save_submission(
+    url: str, key: str, access_token: str, assignment_id: str, student_id: str,
+    file_path: str, file_name: str, comment: str,
+) -> dict:
+    """Insert the student's submission, or replace the one they already handed in"""
+    rows = _request(
+        url, key, "POST",
+        f"/rest/v1/submissions?on_conflict=assignment_id,student_id&select={SUBMISSION_COLUMNS}",
+        body={
+            "assignment_id": int(assignment_id),
+            "student_id": student_id,
+            "file_path": file_path,
+            "file_name": file_name,
+            "comment": comment,
+        },
+        access_token=access_token,
+        extra_headers={"Prefer": "return=representation,resolution=merge-duplicates"},
+    )
+    return rows[0]
+
+
+def save_grade(
+    url: str, key: str, access_token: str, assignment_id: str, student_id: str,
+    grade: float | None,
+) -> dict:
+    """Set, or with None clear, the grade on one student's submission"""
+    query = urllib.parse.urlencode({
+        "assignment_id": f"eq.{assignment_id}",
+        "student_id": f"eq.{student_id}",
+        "select": SUBMISSION_COLUMNS,
+    })
+    rows = _request(
+        url, key, "PATCH", f"/rest/v1/submissions?{query}",
+        body={"grade": grade},
+        access_token=access_token,
+        extra_headers={"Prefer": "return=representation"},
+    )
+    if not rows:  # zero rows = not allowed, same as move_assignment
+        raise SupabaseError("Only the course's teacher can grade this work.", 403, "42501")
+    return rows[0]
+
+
+POST_COLUMNS = "id,course_id,body,created_at"
+POST_LIMIT = 50
+
+
+def fetch_posts(url: str, key: str, access_token: str) -> list[dict]:
+    """The newest posts in every course the user teaches or is enrolled in, with the course title"""
+    query = urllib.parse.urlencode({
+        "select": f"{POST_COLUMNS},courses(title)",
+        "order": "created_at.desc",
+        "limit": str(POST_LIMIT),
+    })
+    return _request(url, key, "GET", f"/rest/v1/posts?{query}", access_token=access_token)
+
+
+def create_post(url: str, key: str, access_token: str, course_id: str, body: str) -> dict:
+    """Post an update to one of the signed-in teacher's courses and return the new row"""
+    rows = _request(
+        url, key, "POST", f"/rest/v1/posts?select={POST_COLUMNS},courses(title)",
+        body={"course_id": int(course_id), "body": body},
+        access_token=access_token,
+        extra_headers={"Prefer": "return=representation"},
+    )
+    return rows[0]
+
+
+def delete_post(url: str, key: str, access_token: str, post_id: str) -> None:
+    query = urllib.parse.urlencode({"id": f"eq.{post_id}", "select": "id"})
+    rows = _request(
+        url, key, "DELETE", f"/rest/v1/posts?{query}",
+        access_token=access_token,
+        extra_headers={"Prefer": "return=representation"},
+    )
+    if not rows:
+        raise SupabaseError("Only the teacher who wrote this update can delete it.", 403, "42501")
 
 
 def _request(
@@ -131,6 +339,8 @@ def _request(
     body: dict | None = None,
     access_token: str | None = None,
     extra_headers: dict[str, str] | None = None,
+    raw_body: bytes | None = None,
+    raw_response: bool = False,
 ) -> Any:
     if not url or not key:
         raise SupabaseError(
@@ -142,7 +352,10 @@ def _request(
         headers["Authorization"] = f"Bearer {access_token}"
     if extra_headers:
         headers.update(extra_headers)
-    data = json.dumps(body).encode() if body is not None else None
+    if raw_body is not None:
+        data = raw_body
+    else:
+        data = json.dumps(body).encode() if body is not None else None
     request = urllib.request.Request(
         url.rstrip("/") + path, data=data, headers=headers, method=method
     )
@@ -150,7 +363,8 @@ def _request(
     try:
         with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
             raw = response.read()
-            # return=minimal inserts answer 201 with no body
+            if raw_response:
+                return raw
             return json.loads(raw) if raw else None
     except urllib.error.HTTPError as exc:
         raise _http_error(exc) from exc
@@ -166,7 +380,7 @@ def _http_error(exc: urllib.error.HTTPError) -> SupabaseError:
         return SupabaseError(fallback, exc.code)
     if not isinstance(payload, dict):
         return SupabaseError(fallback, exc.code)
-    # Auth errors use "msg" and "error_code", database errors use "message" and "code"
+    # auth errors come as msg / error_description, PostgREST ones as message
     message = payload.get("msg") or payload.get("error_description") or payload.get("message")
     code = payload.get("error_code") or payload.get("code")
     return SupabaseError(message or fallback, exc.code, code)

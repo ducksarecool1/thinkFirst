@@ -26,7 +26,6 @@ if TYPE_CHECKING:
     from app.application import Application
 
 STATE_ENV_VAR = "THINKFIRST_DEV_STATE"
-# dev.py restarts the app at once on this code, and waits for a file change on any other failure
 RELOAD_EXIT_CODE = 3
 POLL_MS = 200
 WATCHED_SUFFIXES = {".py", ".png", ".jpg", ".jpeg", ".gif"}
@@ -74,21 +73,21 @@ def restore(app: "Application", state: dict) -> None:
     if state.get("geometry"):
         app.geometry(state["geometry"])
 
-    # Imported here so dev.py, which only needs watched_files, survives a broken courses.py
     from app.courses import Course
 
     view = state.get("view")
-    # The add-students page works on the course page's course, so it needs that restored too
+    # these need an assignment or form state the snapshot doesn't keep. Land on the course
+    if view in ("CreateAssignmentView", "AssignmentView", "CalendarView"):
+        view = "CourseView" if (state.get("course") or {}).get("id") else state.get(
+            "course_back_view", "DashboardView"
+        )
     if view in ("CourseView", "AddStudentView"):
         saved = state.get("course") or {}
         back_view = state.get("course_back_view", "DashboardView")
         if not saved.get("id"):
-            # Nothing to reopen, so fall back to the screen the course was opened from
             view = back_view
         else:
-            # The course comes from Supabase, so the saved copy is the latest one the app had
             app.views["CourseView"].set_course(Course.from_row(saved), back_view)
-    # A view that a signed-out user should not see falls back to the login screen
     if view in app.views and (app.session or view in {"HomeView", "SignUpView"}):
         app.show_view(view)
 
@@ -105,7 +104,6 @@ def _app_imports(module) -> set[str]:
             found.update(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
             found.add(node.module)
-            # "from app.views import home_view" imports a module, not a name
             found.update(f"{node.module}.{alias.name}" for alias in node.names)
     return {name for name in found if name.startswith("app.")}
 
@@ -136,19 +134,18 @@ def reload_order() -> list[str]:
 def hot_reload(app: "Application") -> None:
     """Re-import the app's modules and rebuild every view in the open window"""
     state = snapshot(app)
-    state.pop("geometry")
+    state.pop("geometry")  # same window, no need to move it
 
-    # Reloading keeps each module object, so "from app import config" elsewhere sees new values
+    # dependencies first, or a from-import picks up the old class
     for name in reload_order():
         importlib.reload(sys.modules[name])
 
     application = sys.modules["app.application"]
     views = sys.modules["app.views"]
     widgets = sys.modules["app.widgets"]
-    # Methods such as run_in_background must check against the reloaded SupabaseError class
-    app.__class__ = application.Application
+    app.__class__ = application.Application  # the window stays, its methods get swapped
 
-    # Build the new views before removing the old ones, so a failing build() keeps the old screen
+    # build every new view before touching the old ones, so a broken edit leaves the window alone
     new_views = {}
     try:
         for name in app.views:
@@ -166,7 +163,7 @@ def hot_reload(app: "Application") -> None:
 
     app.status_bar.destroy()
     app.status_bar = widgets.StatusBar(app)
-    app.status_bar.pack(fill="x", side="bottom")
+    app.status_bar.pack(fill="x", side="bottom", before=app.container)
     app.configure(fg_color=config.COLOR_BG)
 
     restore(app, state)
@@ -175,7 +172,6 @@ def hot_reload(app: "Application") -> None:
 def _restart(app: "Application", state_file: Path) -> None:
     state_file.write_text(json.dumps(snapshot(app)), encoding="utf-8")
     app.destroy()
-    # Tkinter lets SystemExit out of mainloop, so the process ends with this code
     raise SystemExit(RELOAD_EXIT_CODE)
 
 
@@ -212,7 +208,6 @@ def install(app: "Application") -> None:
         try:
             hot_reload(app)
         except Exception as exc:
-            # Keep the window running: the next save that fixes the error reloads again
             traceback.print_exc()
             app.set_status(f"Reload failed, waiting for a fix: {type(exc).__name__}: {exc}")
         else:

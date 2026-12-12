@@ -2,18 +2,21 @@ import os
 from pathlib import Path
 
 APP_NAME = "ThinkFirst"
-# CustomTkinter multiplies these by the display scale, so they are smaller than the ttk sizes
-WINDOW_SIZE = "900x600"
-MIN_SIZE = (640, 420)
+WINDOW_SIZE = "1120x700"
+MIN_SIZE = (940, 620)
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 ASSETS_DIR = BASE_DIR / "assets"
+ASSIGNMENT_ICON_FILE = "assignment_icon.png"
+LOGO_FILE = "logo_text.png"
+ASSIGNMENT_OVERDUE_ICON_FILE = "assignment_overdue.png"
+GRAD_CAP_FILE = "grad_cap.png"
+CLASSROOM_FILE = "classroom.png"
 
-# Per-user folder for files the app writes, outside the repo so they are never committed
 _appdata = os.environ.get("APPDATA")
 DATA_DIR = Path(_appdata) / APP_NAME if _appdata else Path.home() / f".{APP_NAME.lower()}"
-# Holds the refresh token when the user ticks "Keep me signed in"
 SESSION_FILE = DATA_DIR / "session.json"
+SETTINGS_FILE = DATA_DIR / "settings.json"
 
 
 def read_env_file(path: Path) -> dict[str, str]:
@@ -30,35 +33,65 @@ def read_env_file(path: Path) -> dict[str, str]:
 
 
 _env_file = read_env_file(BASE_DIR / ".env")
-# Real environment variables win over the local env file so a machine can override it
+# a real environment variable beats .env
 SUPABASE_URL = os.environ.get("SUPABASE_URL", _env_file.get("SUPABASE_URL", ""))
 SUPABASE_ANON_KEY = os.environ.get("SUPABASE_ANON_KEY", _env_file.get("SUPABASE_ANON_KEY", ""))
 
-# dev.py and the VS Code launch configs set this, so a plain main.py run never accepts the
-# hardcoded testteach login in app/views/home_view.py
 DEBUG_LOGIN = os.environ.get("THINKFIRST_DEBUG_LOGIN") == "1"
 
-# Both families ship with Windows, so no font files need bundling
-FONT_HANDWRITTEN = "Segoe Print"
-FONT_SERIF = "Georgia"
+FONTS_DIR = ASSETS_DIR / "fonts"
+BUNDLED_FONTS = ("DMSans-Medium.ttf", "DMSans-Bold.ttf")
 
-# CustomTkinter reads font sizes as pixels, not points, so these run larger than ttk sizes
-# Headings use the handwritten family for emphasis and everything else stays serif
-FONT_LOGO = (FONT_HANDWRITTEN, 26, "bold")
-FONT_TITLE = (FONT_HANDWRITTEN, 24, "bold")
-FONT_HEADING = (FONT_HANDWRITTEN, 22)
-FONT_BODY = (FONT_SERIF, 14)
-FONT_SMALL = (FONT_SERIF, 12)
+
+def load_bundled_fonts() -> None:
+    # Tk only sees fonts Windows knows about. FR_PRIVATE registers these for this process
+    # alone: nothing gets installed, and they go away when the app closes
+    if os.name != "nt":
+        return
+    import ctypes
+
+    fr_private = 0x10
+    for name in BUNDLED_FONTS:
+        path = FONTS_DIR / name
+        if path.is_file():
+            ctypes.windll.gdi32.AddFontResourceExW(str(path), fr_private, 0)
+
+
+load_bundled_fonts()
+
+FONT_HANDWRITTEN = "Ink Free"
+# Tk can only ask for normal or bold, so Medium has to come in as a family of its own.
+# Bold text uses the real DM Sans Bold: "DM Sans Medium" + bold is a smeared fake bold
+FONT_SANS = "DM Sans Medium"
+FONT_SANS_BOLD = "DM Sans"
+FONT_SANS_LIGHT = "Segoe UI Semilight"
+
+FONT_DISPLAY = (FONT_HANDWRITTEN, 46)
+FONT_TITLE = (FONT_HANDWRITTEN, 36)
+FONT_HEADING = (FONT_HANDWRITTEN, 26)
+FONT_CARD_TITLE = (FONT_HANDWRITTEN, 22)
+FONT_BODY = (FONT_SANS, 14)
+FONT_SMALL = (FONT_SANS, 12)
+FONT_NOTE = (FONT_SANS, 13, "italic")
+FONT_ROLE = (FONT_SANS_LIGHT, 34)
+FONT_CODE = (FONT_SANS_LIGHT, 56)
 PADDING = 16
 
-COLOR_BG = "#131314"
-COLOR_SURFACE = "#1e1f20"
-COLOR_SURFACE_ALT = "#282a2c"
-COLOR_TEXT = "#e3e3e3"
-COLOR_TEXT_MUTED = "#9aa0a6"
-COLOR_BORDER = "#444746"
-COLOR_ACCENT = "#a8c7fa"
-COLOR_ACCENT_HOVER = "#d3e3fd"
-COLOR_ON_ACCENT = "#062e6f"
-COLOR_ERROR = "#f28b82"
-COLOR_LOGO = "#4c8df6"
+COLOR_BG = "#1c2120"
+COLOR_SURFACE = "#191d1c"
+COLOR_SURFACE_ALT = "#222827"
+COLOR_HOVER = "#262d2c"
+COLOR_TEXT = "#f4f6f5"
+COLOR_TEXT_MUTED = "#8e9897"
+COLOR_BORDER = "#434a49"
+COLOR_LINE = "#ffffff"
+COLOR_ACCENT = "#5ce1e6"
+COLOR_ACCENT_SOFT = "#8ef0f3"
+COLOR_ACCENT_HOVER = "#21393a"
+COLOR_ON_ACCENT = "#0f2526"
+COLOR_ERROR = "#ff66c4"
+COLOR_SCROLLBAR = "#dfe5e4"
+
+RADIUS_CARD = 22
+RADIUS_FIELD = 18
+RADIUS_BUTTON = 14

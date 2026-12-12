@@ -26,7 +26,6 @@ def save(session: dict) -> None:
         config.SESSION_FILE.parent.mkdir(parents=True, exist_ok=True)
         config.SESSION_FILE.write_text(json.dumps({"refresh_token": token}), encoding="utf-8")
     except OSError:
-        # Staying signed in is a convenience, so a failed write should not block the login
         pass
 
 

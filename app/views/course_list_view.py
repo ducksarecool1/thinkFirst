@@ -1,39 +1,231 @@
+import tkinter as tk
+from datetime import date
+
 import customtkinter as ctk
 
-from app import config
+from app import activity, config
+from app.assignments import (
+    Assignment, Submission, format_due, format_number, format_time, parse_grade,
+)
 from app.courses import Course
-from app.services import SupabaseError, fetch_courses
+from app.posts import Post, post_problem
+from app.services import (
+    SupabaseError,
+    create_post,
+    delete_post,
+    fetch_all_submissions,
+    fetch_assignments,
+    fetch_courses,
+    fetch_enrollments,
+    fetch_posts,
+    fetch_students,
+    save_grade,
+)
+from app.views.assignment_view import assignment_error_text
 from app.views.base_view import BaseView
 from app.widgets import ui
+from app.widgets.calendar import MonthCalendar
+from app.widgets.gradebook import Cell, Column, Gradebook, Row
+from app.widgets.sketch import TabBar, mix, sketch
+
+TABS = ("Updates", "Courses", "Grades", "Study")
+SIDE_WIDTH = 312
+BUBBLE_TAIL = 22
+ROW_ICON = (30, 34)
+MARK_COLORS = {
+    "overdue": config.COLOR_ERROR, "due": config.COLOR_ACCENT, "done": config.COLOR_BORDER,
+}
+# PostgREST "not in the schema cache" / Postgres "undefined table": the script was never run
+MISSING_TABLE = ("PGRST205", "42P01")
+NO_COURSES = "No courses yet"
+TEACHER_LEGEND = (
+    "✓ handed in, needs a score    L late    M missing    "
+    "Click a score to change it, Enter saves and moves down"
+)
+STUDENT_LEGEND = "L handed in late.  Your course grade counts scored work only."
 
 
 class CourseListView(BaseView):
-    """A dashboard that loads the signed-in user's courses from Supabase each time it is shown
+    """The dashboard from the mockup: tabbed main panel on the left, due work on the right
 
-    Row-level security decides which courses come back: a teacher gets the courses they own,
-    a student the ones they are enrolled in
+    Row-level security decides what comes back: a teacher gets the courses they own and every
+    hand-in to them, a student the courses they are enrolled in and their own hand-ins
     """
 
-    # Set by each dashboard
+    is_teacher = False
     empty_text = "No courses yet."
+    no_updates_text = "Nothing new yet."
+    courses_heading = "Courses"
 
-    def build_course_list(self) -> None:
-        """Create the message and card grid, call from build() where the list should go"""
-        # Packed above the cards only while there is something to say
-        self.courses_message = ui.body_label(self, muted=True)
+    def build(self) -> None:
+        self.columnconfigure(0, weight=1)
+        self.rowconfigure(0, weight=1)
 
-        self.courses_frame = ctk.CTkFrame(self, fg_color="transparent")
-        self.courses_frame.pack(fill="both", expand=True, pady=(0, config.PADDING))
+        self.main = ui.panel(self, strokes=2)
+        self.main.grid(row=0, column=0, sticky="nsew", padx=(0, config.PADDING))
+        self.side = ui.panel(self, width=SIDE_WIDTH)
+        self.side.grid(row=0, column=1, sticky="ns")
+        self.side.pack_propagate(False)
+
+        tab_shell = ui.panel(self.main, radius=26)
+        tab_shell.pack(anchor="w", padx=18, pady=(16, 10))
+        self.tab_bar = TabBar(tab_shell, TABS, self._on_tab)
+        self.tab_bar.pack(padx=(22, 16), pady=(10, 12))
+
+        self.tab_area = ctk.CTkFrame(self.main, fg_color="transparent")
+        self.tab_area.pack(fill="both", expand=True, padx=(20, 14), pady=(0, 16))
+        self.tab_frames = {name: ctk.CTkFrame(self.tab_area, fg_color="transparent") for name in TABS}
+
+        updates = self.tab_frames["Updates"]
+        if self.is_teacher:
+            self._build_composer(updates)
+        self.updates_message = ui.body_label(updates, muted=True)
+        self.updates_message.pack(anchor="w")
+        self.updates_list = ui.scrollable(updates)
+        self.updates_list.pack(fill="both", expand=True)
+
+        courses_tab = self.tab_frames["Courses"]
+        courses_bar = ctk.CTkFrame(courses_tab, fg_color="transparent")
+        courses_bar.pack(fill="x", pady=(0, 8))
+        self.courses_label = ui.heading_label(courses_bar, self.courses_heading)
+        self.courses_label.pack(side="left")
+        self.build_course_actions(courses_bar)
+        self.courses_message = ui.body_label(courses_tab, muted=True)
+        self.courses_frame = ui.scrollable(courses_tab)
+        self.courses_frame.pack(fill="both", expand=True)
+
+        grades = self.tab_frames["Grades"]
+        grades_bar = ctk.CTkFrame(grades, fg_color="transparent")
+        grades_bar.pack(fill="x", pady=(0, 8))
+        self.grades_course_var = tk.StringVar(value="")
+        self.grades_picker = ui.option_menu(
+            grades_bar, self.grades_course_var, [NO_COURSES], command=lambda _v: self._show_book()
+        )
+        self.grades_picker.pack(side="left")
+        self.grades_summary = ui.body_label(grades_bar, muted=True)
+        self.grades_summary.pack(side="left", padx=(14, 0))
+        self.grades_message = ui.body_label(grades, muted=True)
+        self.gradebook = Gradebook(
+            grades,
+            corner="Student" if self.is_teacher else "Assignment",
+            side_width=180 if self.is_teacher else 240,
+            on_edit=self._on_grade_edit if self.is_teacher else None,
+            on_column=self._open_assignment_id if self.is_teacher else None,
+            on_row=None if self.is_teacher else self._open_assignment_id,
+        )
+        self.grades_footer = ctk.CTkFrame(grades, fg_color="transparent")
+        self.grades_footer.pack(side="bottom", fill="x", pady=(6, 0))
+        self.grades_error = ui.error_label(self.grades_footer, font=config.FONT_SMALL)
+        self.grades_error.pack(anchor="w")
+        ui.body_label(
+            self.grades_footer, TEACHER_LEGEND if self.is_teacher else STUDENT_LEGEND,
+            muted=True, font=config.FONT_SMALL,
+        ).pack(anchor="w")
+
+        study = self.tab_frames["Study"]
+        ui.body_label(
+            study, "Study tools are not part of ThinkFirst yet.", muted=True
+        ).pack(anchor="w")
+
+        self._build_side()
+        self.tab_frames["Updates"].pack(fill="both", expand=True)
 
         self.courses: list[Course] = []
-        # Counts course loads so a slow reply for an earlier sign-in cannot overwrite a newer one
+        self.assignments: list[Assignment] = []
+        self.submissions: list[Submission] = []
+        self.names: dict[str, str] = {}
+        self.posts: list[Post] = []
+        self.posts_missing = False
+        self.roster: dict[str, list[str]] = {}
+        self.books: list = []
+        self._book_labels: dict[str, int] = {}
+        self._activity_ready = False
         self._load_id = 0
+        self._activity_id = 0
+
+    def _build_composer(self, master) -> None:
+        """The teacher's own speech bubble, tail on the right like a sent message"""
+        self.composer = ctk.CTkFrame(
+            master, fg_color="transparent", corner_radius=config.RADIUS_CARD, border_width=0,
+            border_color=config.COLOR_ACCENT,
+        )
+        sketch(self.composer, width=1.8, tail=BUBBLE_TAIL * 0.8, tail_right=True,
+               color=config.COLOR_ACCENT)
+        self.composer.pack(fill="x", padx=(60, 0), pady=(0, 12))
+        top = ctk.CTkFrame(self.composer, fg_color="transparent")
+        top.pack(fill="x", padx=22, pady=(14, 0))
+        ui.body_label(top, "Post an update to").pack(side="left", padx=(0, 10))
+        self.post_course_var = tk.StringVar(value=NO_COURSES)
+        self.post_course_menu = ui.option_menu(top, self.post_course_var, [NO_COURSES])
+        self.post_course_menu.pack(side="left")
+        self.post_box = ctk.CTkTextbox(
+            self.composer, height=62, font=(config.FONT_SANS, 16),
+            fg_color=config.COLOR_SURFACE_ALT, corner_radius=12, border_width=0,
+            text_color=config.COLOR_TEXT, wrap="word",
+        )
+        self.post_box.pack(fill="x", padx=20, pady=(10, 10))
+        bottom = ctk.CTkFrame(self.composer, fg_color="transparent")
+        bottom.pack(fill="x", padx=22, pady=(0, 14 + BUBBLE_TAIL * 0.8))
+        self.post_btn = ui.primary_button(bottom, "Post", self._post_update, width=90)
+        self.post_btn.pack(side="right")
+        self.post_error = ui.error_label(bottom, font=config.FONT_SMALL, wraplength=420)
+        self.post_error.pack(side="left", fill="x")
+        self._post_courses: dict[str, Course] = {}
+
+    def build_course_actions(self, bar) -> None:
+        """Teacher dashboards put New course here"""
+
+    def _build_side(self) -> None:
+        title = ctk.CTkLabel(
+            self.side, text="[Calendar]:", font=config.FONT_TITLE, text_color=config.COLOR_TEXT,
+            cursor="hand2",
+        )
+        title.pack(anchor="w", padx=18, pady=(12, 0))
+        title.bind("<Button-1>", lambda _e: self._open_calendar())
+
+        self.side_calendar = MonthCalendar(
+            self.side, on_pick=lambda _d: self._fill_day(), cell_size=33,
+            title_font=config.FONT_CARD_TITLE,
+        )
+        self.side_calendar.pack(padx=8, pady=(2, 0))
+
+        self.calendar_btn = ui.link_button(self.side, "Open the full calendar", self._open_calendar)
+        self.calendar_btn.pack(side="bottom", anchor="w", padx=14, pady=(0, 12))
+        events = ui.scrollable(self.side)
+        events.pack(fill="both", expand=True, padx=(6, 4), pady=(4, 4))
+        self.day_heading = ctk.CTkLabel(
+            events, text="", font=config.FONT_CARD_TITLE, text_color=config.COLOR_TEXT, anchor="w",
+        )
+        self.day_heading.pack(anchor="w", padx=6)
+        self.day_list = ctk.CTkFrame(events, fg_color="transparent")
+        self.day_list.pack(fill="x")
+        self.overdue_heading = ctk.CTkLabel(
+            events, text="Overdue", font=config.FONT_CARD_TITLE, text_color=config.COLOR_ERROR,
+            anchor="w",
+        )
+        self.overdue_heading.pack(anchor="w", padx=6, pady=(8, 0))
+        self.overdue_list = ctk.CTkFrame(events, fg_color="transparent")
+        self.overdue_list.pack(fill="x")
+        self.assigned_icon = ui.assignment_icon(ROW_ICON)
+        self.overdue_icon = ui.assignment_icon(ROW_ICON, overdue=True)
+        self._calendar_message = ""
 
     def on_show(self) -> None:
         user = self.app.current_user or "Guest"
-        self.welcome_label.configure(text=f"Signed in as {user}")
         self.app.set_status(f"Signed in as {user}")
         self._load_courses()
+        self._load_activity()
+
+    def _on_tab(self, index: int) -> None:
+        for frame in self.tab_frames.values():
+            frame.pack_forget()
+        shown = self.tab_frames[TABS[index]]
+        shown.pack(fill="both", expand=True)
+        self.app.animator.play_entrance(shown)
+        self.app.set_status(TABS[index])
+
+    def _open_calendar(self) -> None:
+        self.app.views["CalendarView"].open_for(type(self).__name__, self.is_teacher)
 
     def _load_courses(self) -> None:
         self._load_id += 1
@@ -55,7 +247,7 @@ class CourseListView(BaseView):
     def _on_courses_loaded(
         self, load_id: int, rows: list[dict] | None, error: SupabaseError | None
     ) -> None:
-        if load_id != self._load_id:
+        if load_id != self._load_id:  # a newer load started since, this answer is stale
             return
         if error is not None:
             self._show_courses([], course_error_text(error))
@@ -63,20 +255,489 @@ class CourseListView(BaseView):
             return
         courses = [Course.from_row(row) for row in rows or []]
         self._show_courses(courses, "" if courses else self.empty_text)
+        if self._activity_ready:
+            self._fill_grades("")
 
     def _show_courses(self, courses: list[Course], message: str) -> None:
         self.courses = courses
         self.courses_message.configure(text=message)
         if message:
-            self.courses_message.pack(anchor="w", before=self.courses_frame, pady=(0, 8))
+            # a CTkScrollableFrame is packed through its outer frame, so that's what to go before
+            self.courses_message.pack(anchor="w", before=self.courses_frame._parent_frame, pady=(0, 8))
         else:
             self.courses_message.pack_forget()
         ui.fill_course_grid(self.courses_frame, courses, self._on_open_course)
+        if self.is_teacher:
+            self._sync_composer()
 
     def _on_open_course(self, course: Course) -> None:
         self.app.views["CourseView"].set_course(course, back_view=type(self).__name__)
         self.app.show_view("CourseView")
         self.app.set_status(f"Opened {course.title}")
+
+    def _load_activity(self) -> None:
+        self._activity_id += 1
+        load_id = self._activity_id
+        self.assignments, self.submissions, self.names = [], [], {}
+        self.posts, self.roster, self.posts_missing = [], {}, False
+        self._activity_ready = False
+        session = self.app.session
+        if not session or session.get("offline"):
+            text = OFFLINE_TEXT if session else "Log in again to see updates."
+            self._show_activity(text)
+            return
+        self._show_activity("Loading...")
+        token = session["access_token"]
+        is_teacher = self.is_teacher
+
+        def work() -> tuple:
+            url, key = config.SUPABASE_URL, config.SUPABASE_ANON_KEY
+            assignments = fetch_assignments(url, key, token)
+            submissions = fetch_all_submissions(url, key, token)
+            students = fetch_students(url, key, token) if is_teacher else []
+            enrollments = fetch_enrollments(url, key, token) if is_teacher else []
+            # no posts table yet shouldn't take the whole dashboard down with it
+            try:
+                posts = fetch_posts(url, key, token)
+            except SupabaseError as exc:
+                if exc.code not in MISSING_TABLE:
+                    raise
+                posts = None
+            return assignments, submissions, students, enrollments, posts
+
+        self.app.run_in_background(
+            work, lambda result, error: self._on_activity_loaded(load_id, result, error)
+        )
+
+    def _on_activity_loaded(self, load_id: int, result, error: SupabaseError | None) -> None:
+        if load_id != self._activity_id:
+            return
+        if error is not None or result is None:
+            self._show_activity(assignment_error_text(error, "see these updates"))
+            return
+        rows, submission_rows, students, enrollments, post_rows = result
+        self.assignments = [Assignment.from_row(row) for row in rows]
+        self.submissions = [Submission.from_row(row) for row in submission_rows]
+        self.names = {s["id"]: s["username"] for s in students}
+        self.roster = {}
+        for row in enrollments:
+            self.roster.setdefault(str(row["course_id"]), []).append(row["student_id"])
+        self.posts_missing = post_rows is None
+        self.posts = [Post.from_row(row) for row in post_rows or []]
+        self._activity_ready = True
+        self._show_activity("")
+        if self.is_teacher:
+            self._sync_composer()
+
+    def _show_activity(self, message: str) -> None:
+        self._fill_updates(message)
+        self._fill_grades(message)
+        self._fill_calendar(message)
+
+    def _fill_updates(self, message: str) -> None:
+        for child in self.updates_list.winfo_children():
+            child.destroy()
+        updates = [] if message else activity.build_updates(
+            self.assignments, self.submissions, self.names, self.is_teacher, self.posts
+        )
+        text = message or ("" if updates else self.no_updates_text)
+        self.updates_message.configure(text=text)
+        if text:
+            self.updates_message.pack(anchor="w", before=self.updates_list._parent_frame, pady=(0, 6))
+        else:
+            self.updates_message.pack_forget()
+        for index, update in enumerate(updates):
+            self._add_bubble(index, update)
+
+    def _add_bubble(self, index: int, update: activity.Update) -> None:
+        post = update.post
+        mine = post is not None and self.is_teacher
+        base = config.COLOR_ACCENT if post else config.COLOR_ACCENT_SOFT
+        color = mix(base, config.COLOR_BORDER, min(index / 5, 1) * 0.75)
+        bubble = ctk.CTkFrame(
+            self.updates_list, fg_color="transparent", corner_radius=config.RADIUS_CARD,
+            border_width=0, border_color=color,
+        )
+        sketch(bubble, width=2.0, tail=BUBBLE_TAIL, tail_right=mine, color=color, hover=True,
+               hover_color=config.COLOR_ACCENT)
+        bubble.pack(fill="x", anchor="w", padx=(60, 0) if mine else (0, 60), pady=(0, 8))
+        clickable = [bubble]
+        top_pad = 18
+        if post is not None:
+            course = post.course_title or "your course"
+            kicker = f"You posted to {course}" if mine else f"Your teacher posted in {course}"
+            label = ctk.CTkLabel(
+                bubble, text=kicker, font=(config.FONT_SANS_BOLD, 12, "bold"),
+                text_color=config.COLOR_ACCENT_SOFT, anchor="w",
+            )
+            label.pack(anchor="w", padx=26, pady=(14, 0))
+            clickable.append(label)
+            top_pad = 2
+        text = ctk.CTkLabel(
+            bubble, text=update.text, font=(config.FONT_SANS, 17), text_color=config.COLOR_TEXT,
+            justify="left", anchor="w", wraplength=520,
+        )
+        text.pack(anchor="w", padx=26, pady=(top_pad, 2))
+        foot = ctk.CTkFrame(bubble, fg_color="transparent")
+        foot.pack(fill="x", padx=26, pady=(0, 16 + BUBBLE_TAIL))
+        when = ctk.CTkLabel(
+            foot, text=format_due(update.when), font=config.FONT_SMALL,
+            text_color=config.COLOR_TEXT_MUTED, anchor="w",
+        )
+        when.pack(side="left")
+        clickable += [text, when, foot]
+        if mine:
+            # the command needs the button itself, so it gets set right after
+            delete = ui.link_button(foot, "Delete", lambda: None, font=config.FONT_SMALL)
+            delete.configure(command=lambda b=delete, p=post: self._ask_delete(b, p))
+            delete.pack(side="right")
+        if update.assignment is not None:
+            action = lambda _e, a=update.assignment: self._open_assignment(a)
+        else:
+            action = lambda _e, p=post: self._open_post_course(p)
+        for widget in clickable:
+            widget.configure(cursor="hand2")
+            widget.bind("<Button-1>", action)
+
+    def _open_post_course(self, post: Post) -> None:
+        course = next((c for c in self.courses if c.id == post.course_id), None)
+        if course is not None:
+            self._on_open_course(course)
+
+    def _sync_composer(self) -> None:
+        """Fill the course picker and say why posting is off, when it is"""
+        labels: dict[str, Course] = {}
+        for course in self.courses:
+            label = course.title
+            # the menu only knows text, so two courses with one title need telling apart somehow
+            while label in labels:
+                label += " "
+            labels[label] = course
+        self._post_courses = labels
+        values = list(labels) or [NO_COURSES]
+        self.post_course_menu.configure(values=values)
+        if self.post_course_var.get() not in labels:
+            self.post_course_var.set(values[0])
+        session = self.app.session or {}
+        if session.get("offline"):
+            reason = "Posting needs a real account."
+        elif self.posts_missing:
+            reason = "Posting is not set up yet. Run supabase/create_posts_table.sql in Supabase."
+        elif not labels:
+            reason = "Make a course first, then post updates to it."
+        else:
+            reason = ""
+        self.post_error.configure(text=reason)
+        ui.set_enabled(self.post_btn, not reason)
+
+    def _post_update(self) -> None:
+        body = self.post_box.get("1.0", "end").strip()
+        course = self._post_courses.get(self.post_course_var.get())
+        problem = post_problem(body, course.id if course else "")
+        if problem:
+            self.post_error.configure(text=problem)
+            self.composer._sketch.kick(1.0)
+            self.post_box.focus_set()
+            return
+        session = self.app.session
+        if not session or session.get("offline"):
+            return
+        self.post_error.configure(text="")
+        ui.set_enabled(self.post_btn, False)
+        self.app.set_status("Posting...")
+        token = session["access_token"]
+        self.app.run_in_background(
+            lambda: create_post(config.SUPABASE_URL, config.SUPABASE_ANON_KEY, token, course.id, body),
+            lambda row, error: self._on_posted(course, row, error),
+        )
+
+    def _on_posted(self, course: Course, row: dict | None, error: SupabaseError | None) -> None:
+        ui.set_enabled(self.post_btn, True)
+        if error is not None or row is None:
+            self.post_error.configure(text=post_error_text(error, "post to this course"))
+            self.app.set_status("Could not post")
+            return
+        post = Post.from_row(row)
+        post.course_title = post.course_title or course.title
+        self.posts.insert(0, post)
+        self.post_box.delete("1.0", "end")
+        self.app.set_status(f"Posted to {course.title}")
+        self._fill_updates("")
+
+    def _ask_delete(self, button, post: Post) -> None:
+        """First click arms the button, a second within a few seconds deletes"""
+        if not getattr(button, "_armed", False):
+            button._armed = True
+            button.configure(text="Click again to delete", text_color=config.COLOR_ERROR)
+
+            def disarm() -> None:
+                if button.winfo_exists():
+                    button._armed = False
+                    button.configure(text="Delete", text_color=config.COLOR_ACCENT_SOFT)
+
+            button.after(4000, disarm)
+            return
+        session = self.app.session
+        if not session or session.get("offline"):
+            return
+        ui.set_enabled(button, False)
+        token = session["access_token"]
+        self.app.run_in_background(
+            lambda: delete_post(config.SUPABASE_URL, config.SUPABASE_ANON_KEY, token, post.id),
+            lambda _r, error: self._on_post_deleted(post, error),
+        )
+
+    def _on_post_deleted(self, post: Post, error: SupabaseError | None) -> None:
+        if error is not None:
+            self.app.set_status(post_error_text(error, "delete this update"))
+            self._fill_updates("")
+            return
+        self.posts = [p for p in self.posts if p.id != post.id]
+        self.app.set_status("Update deleted")
+        self._fill_updates("")
+
+    def _fill_grades(self, message: str) -> None:
+        if not message and not self._activity_ready:
+            return
+        if message:
+            self.books = []
+        elif self.is_teacher:
+            self.books = activity.teacher_books(
+                [(c.id, c.title) for c in self.courses], self.assignments, self.submissions,
+                self.roster, self.names,
+            )
+        else:
+            user_id = (self.app.session or {}).get("user", {}).get("id", "")
+            self.books = activity.student_books(
+                self.assignments, self.submissions, user_id, [(c.id, c.title) for c in self.courses]
+            )
+        labels: dict[str, int] = {}
+        for index, book in enumerate(self.books):
+            label = book.title
+            while label in labels:
+                label += " "
+            labels[label] = index
+        self._book_labels = labels
+        values = list(labels) or [NO_COURSES]
+        self.grades_picker.configure(values=values)
+        if self.grades_course_var.get() not in labels:
+            self.grades_course_var.set(values[0])
+        ui.set_enabled(self.grades_picker, bool(labels))
+        self._show_book(message or ("" if self.books else "No courses yet."))
+
+    def current_book(self):
+        index = self._book_labels.get(self.grades_course_var.get())
+        return self.books[index] if index is not None else None
+
+    def _show_book(self, message: str = "") -> None:
+        book = self.current_book()
+        if not message and book is not None:
+            if self.is_teacher and not book.students:
+                message = "No students in this course yet. Add some from the course page."
+            elif not self.is_teacher and not book.marks:
+                message = "No assignments in this course yet."
+            elif self.is_teacher and not book.assignments:
+                message = "No assignments in this course yet."
+        if message or book is None:
+            self.grades_message.configure(text=message)
+            self.grades_message.pack(anchor="w", pady=(4, 0))
+            self.gradebook.pack_forget()
+            self.grades_summary.configure(text="")
+            return
+        self.grades_message.pack_forget()
+        self.gradebook.pack(fill="both", expand=True)
+        if self.is_teacher:
+            self._show_teacher_book(book)
+        else:
+            self._show_student_book(book)
+
+    def _show_teacher_book(self, book: activity.TeacherBook) -> None:
+        columns = [
+            Column(a.title, f"{short_date(a)} · {format_number(a.points)} pts", key=a.id)
+            for a in book.assignments
+        ]
+        columns.append(Column("Overall", "points earned", width=116, strong=True))
+        rows = [
+            Row(name, [teacher_cell(mark) for mark in marks] + [overall_cell(total)], key=student_id)
+            for (student_id, name), marks, total in zip(book.students, book.marks, book.totals)
+        ]
+        footer_cells = []
+        for index in range(len(book.assignments)):
+            mean = book.column_average(index)
+            footer_cells.append(Cell(f"{mean:.0f}%" if mean is not None else "", tone="muted"))
+        overall = book.class_average
+        footer_cells.append(Cell(
+            f"{overall:.1f}% {activity.letter(overall)}" if overall is not None else "not scored",
+            tone="" if overall is not None else "muted",
+        ))
+        self.gradebook.set_data(columns, rows, Row("Class average", footer_cells))
+        waiting, missing = book.count(activity.TURNED_IN), book.count(activity.MISSING)
+        count = len(book.students)
+        self.grades_summary.configure(text=(
+            f"{count} student{'s' if count != 1 else ''}  ·  "
+            f"{waiting} waiting for a score  ·  {missing} missing"
+        ))
+
+    def _show_student_book(self, book: activity.StudentBook) -> None:
+        columns = [
+            Column("Due", width=110), Column("Status", width=118),
+            Column("Score", width=104), Column("Percent", width=104, strong=True),
+        ]
+        rows = [Row(mark.assignment.title, student_cells(mark), key=mark.assignment.id)
+                for mark in book.marks]
+        standing = book.standing
+        possible = standing.possible
+        footer = Row("Course grade", [
+            Cell(""),
+            Cell(f"{book.count(activity.MISSING)} missing", tone="muted"),
+            Cell(f"{format_number(round(standing.earned, 2))}/{format_number(possible)}"
+                 if possible else "", tone="muted"),
+            overall_cell(standing),
+        ])
+        self.gradebook.set_data(columns, rows, footer)
+        self.grades_summary.configure(
+            text=f"Course grade {standing.text()}" if standing.text() else "No scores yet"
+        )
+
+    def _on_grade_edit(self, key, text: str):
+        """Called by the gradebook when a score is typed: a Cell to show while it saves, or
+        the reason it was refused"""
+        assignment_id, student_id = key
+        assignment = next((a for a in self.assignments if a.id == assignment_id), None)
+        submission = next(
+            (s for s in self.submissions
+             if s.assignment_id == assignment_id and s.student_id == student_id), None
+        )
+        session = self.app.session
+        if assignment is None or submission is None or not session or session.get("offline"):
+            return "That hand-in is gone. Reload the dashboard."
+        grade = None
+        if text:
+            grade = parse_grade(text, assignment.points)
+            if grade is None:
+                problem = f"Enter a score from 0 to {format_number(assignment.points)}."
+                self.grades_error.configure(text=problem)
+                return problem
+        self.grades_error.configure(text="")
+        self.app.set_status(f"Saving {assignment.title}...")
+        token = session["access_token"]
+        self.app.run_in_background(
+            lambda: save_grade(config.SUPABASE_URL, config.SUPABASE_ANON_KEY, token,
+                               assignment_id, student_id, grade),
+            lambda _row, error: self._on_grade_saved(submission, grade, error),
+        )
+        # shown straight away; _on_grade_saved redraws the book from what actually saved
+        late = "L" if submission.is_late(assignment) else ""
+        shown = format_number(grade) if grade is not None else "✓"
+        return Cell(shown, tone="muted", badge=late, key=key,
+                    edit_text=format_number(grade) if grade is not None else "")
+
+    def _on_grade_saved(self, submission: Submission, grade, error: SupabaseError | None) -> None:
+        if error is not None:
+            self.grades_error.configure(text=assignment_error_text(error, "grade this work"))
+            self.app.set_status("Could not save the score")
+        else:
+            submission.grade = grade
+            self.app.set_status("Score saved")
+        self._fill_grades("")
+
+    def _open_assignment_id(self, assignment_id) -> None:
+        assignment = next((a for a in self.assignments if a.id == assignment_id), None)
+        if assignment is not None:
+            self._open_assignment(assignment)
+
+    def _fill_calendar(self, message: str) -> None:
+        """Outline the days with work due, pink where some of it is overdue"""
+        self._calendar_message = message
+        if message:
+            self.side_calendar.set_marks([])
+        else:
+            marks = activity.calendar_marks(self.assignments, self.submissions, self.is_teacher)
+            self.side_calendar.set_marks(marks, {day: MARK_COLORS[state] for day, state in marks.items()})
+        if self.side_calendar.selected is None:
+            self.side_calendar.select(date.today())
+        self._fill_day()
+
+    def _fill_day(self) -> None:
+        for frame in (self.day_list, self.overdue_list):
+            for child in frame.winfo_children():
+                child.destroy()
+        day = self.side_calendar.selected or date.today()
+        when = "today" if day == date.today() else f"{day:%a %b} {day.day}"
+        self.day_heading.configure(text=f"Due {when}")
+        if self._calendar_message:
+            ui.body_label(self.day_list, "Nothing to show yet.", muted=True).pack(anchor="w", padx=6)
+            self._show_overdue(False)
+            return
+        items = activity.due_on(day, self.assignments, self.submissions, self.is_teacher)
+        if not items:
+            ui.body_label(self.day_list, "Nothing due.", muted=True).pack(anchor="w", padx=6)
+        for assignment, state in items:
+            self._add_calendar_row(self.day_list, assignment, state)
+        _assigned, overdue = activity.calendar_lists(
+            self.assignments, self.submissions, self.is_teacher
+        )
+        self._show_overdue(bool(overdue))
+        for assignment in overdue:
+            self._add_calendar_row(self.overdue_list, assignment, "overdue", with_date=True)
+
+    def _show_overdue(self, shown: bool) -> None:
+        # the list goes too, not just its heading: an empty CTkFrame still asks for its default
+        # 200px and pushes the side panel into scrolling over nothing
+        for widget in (self.overdue_heading, self.overdue_list):
+            widget.pack_forget()
+        if shown:
+            self.overdue_heading.pack(anchor="w", padx=6, pady=(8, 0))
+            self.overdue_list.pack(fill="x")
+
+    def _add_calendar_row(
+        self, frame, assignment: Assignment, state: str, with_date: bool = False
+    ) -> None:
+        """Icon, title, then the course in cyan and the time in grey on the line under it"""
+        late = state == "overdue"
+        row = ctk.CTkFrame(frame, fg_color="transparent", corner_radius=10)
+        row.pack(fill="x", pady=2)
+        icon = ctk.CTkLabel(row, text="", image=self.overdue_icon if late else self.assigned_icon)
+        icon.pack(side="left", padx=(4, 10))
+        texts = ctk.CTkFrame(row, fg_color="transparent")
+        texts.pack(side="left", fill="x", expand=True)
+        if late:
+            color = config.COLOR_ERROR
+        elif state == "due":
+            color = config.COLOR_TEXT
+        else:
+            color = config.COLOR_TEXT_MUTED
+        title = ctk.CTkLabel(
+            texts, text=("✓ " if not state else "") + assignment.title, font=config.FONT_BODY,
+            anchor="w", text_color=color, height=22,
+        )
+        title.pack(anchor="w")
+        line = ctk.CTkFrame(texts, fg_color="transparent")
+        line.pack(anchor="w")
+        parts = []
+        if assignment.course_title:
+            parts.append((assignment.course_title, config.COLOR_ACCENT_SOFT))
+        due = assignment.due_at.astimezone()
+        parts.append((f"{due:%b} {due.day}  {format_time(due)}" if with_date else format_time(due),
+                      config.COLOR_TEXT_MUTED))
+        labels = []
+        for index, (text, tone) in enumerate(parts):
+            label = ctk.CTkLabel(line, text=text, font=config.FONT_SMALL, text_color=tone, height=16)
+            label.pack(side="left", padx=(0 if index == 0 else 10, 0))
+            labels.append(label)
+        for widget in (row, icon, texts, title, line, *labels):
+            widget.configure(cursor="hand2")
+            widget.bind("<Button-1>", lambda _e, a=assignment: self._open_assignment(a))
+            widget.bind("<Enter>", lambda _e, r=row: r.configure(fg_color=config.COLOR_HOVER))
+            widget.bind("<Leave>", lambda _e, r=row: r.configure(fg_color="transparent"))
+
+    def _open_assignment(self, assignment: Assignment) -> None:
+        course = next((c for c in self.courses if c.id == assignment.course_id), None) or Course(
+            title=assignment.course_title, description="", id=assignment.course_id
+        )
+        self.app.views["AssignmentView"].open_for(
+            assignment, course, self.is_teacher, back_view=type(self).__name__
+        )
 
 
 OFFLINE_TEXT = "The testteach login is offline, so no courses load. Use a real account for data."
@@ -86,10 +747,60 @@ def course_error_text(error: SupabaseError) -> str:
     """Turn a failed courses request into a message for the user"""
     if error.status == 401:
         return "Your session has expired. Log out and sign in again."
-    # 42501 is Postgres refusing the row under row-level security
     if error.code == "42501" or error.status == 403:
         return "Only teacher accounts can create courses."
-    # PGRST205 means PostgREST has no courses table to talk to
     if error.code in ("PGRST205", "42P01"):
         return "The courses table is missing. Run supabase/create_courses_table.sql in Supabase."
     return str(error)
+
+
+def post_error_text(error: SupabaseError | None, action: str) -> str:
+    if error is not None and error.code in MISSING_TABLE:
+        return "Posting is not set up yet. Run supabase/create_posts_table.sql in Supabase."
+    return assignment_error_text(error, action)
+
+
+def short_date(assignment: Assignment) -> str:
+    local = assignment.due_at.astimezone()
+    return f"{local:%b} {local.day}"
+
+
+def teacher_cell(mark: activity.Mark) -> Cell:
+    """A gradebook cell: the score, ✓ for work waiting on one, M for missing"""
+    late = "L" if mark.late else ""
+    key = (mark.assignment.id, mark.student_id)
+    if mark.state == activity.GRADED:
+        score = format_number(mark.grade)
+        return Cell(score, badge=late, key=key, edit_text=score)
+    if mark.state == activity.TURNED_IN:
+        return Cell("✓", tone="accent", badge=late, key=key)
+    if mark.state == activity.MISSING:
+        return Cell("M", tone="error")
+    return Cell("·", tone="muted")
+
+
+def overall_cell(standing: activity.Standing) -> Cell:
+    text = standing.text()
+    return Cell(text, tone="") if text else Cell("not scored", tone="muted")
+
+
+def student_cells(mark: activity.Mark) -> list[Cell]:
+    assignment = mark.assignment
+    due = Cell(short_date(assignment), tone="muted")
+    late = "L" if mark.late else ""
+    points = format_number(assignment.points)
+    if mark.state == activity.GRADED:
+        percent = mark.submission.percent(assignment)
+        return [
+            due, Cell("Graded", badge=late),
+            Cell(f"{format_number(mark.grade)}/{points}"),
+            Cell(f"{percent:.1f}%" if percent is not None else ""),
+        ]
+    if mark.state == activity.TURNED_IN:
+        return [due, Cell("Turned in", tone="soft", badge=late),
+                Cell(f"out of {points}", tone="muted"), Cell("")]
+    if mark.state == activity.MISSING:
+        return [due, Cell("Missing", tone="error"), Cell(f"out of {points}", tone="muted"),
+                Cell("")]
+    return [due, Cell("Not due yet", tone="muted"), Cell(f"out of {points}", tone="muted"), Cell("")]
+

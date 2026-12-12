@@ -4,6 +4,7 @@ __pycache__/
 venv/
 .agents/skills/
 .claude/skills/
+.claude/settings.local.json
 AGENTS.md
 CLAUDE.md
 .env

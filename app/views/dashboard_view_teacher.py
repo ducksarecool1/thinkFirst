@@ -1,28 +1,15 @@
-import customtkinter as ctk
-
-from app import config
 from app.views.course_list_view import CourseListView
 from app.widgets import ui
 
 
 class TeacherDashboardView(CourseListView):
+    is_teacher = True
     empty_text = "No courses yet. Select New course to make your first one."
+    no_updates_text = "No hand-ins yet. They show up here as students submit work."
+    courses_heading = "Your courses"
 
-    def build(self) -> None:
-        self.heading_label = ui.title_label(self, "Teacher Dashboard")
-        self.heading_label.pack(anchor="w")
-
-        self.welcome_label = ui.body_label(self)
-        self.welcome_label.pack(anchor="w", pady=(4, config.PADDING))
-
-        courses_bar = ctk.CTkFrame(self, fg_color="transparent")
-        courses_bar.pack(fill="x", pady=(4, 8))
-        ui.body_label(courses_bar, "Your courses").pack(side="left")
+    def build_course_actions(self, bar) -> None:
         self.new_course_btn = ui.primary_button(
-            courses_bar, "New course", lambda: self.app.show_view("CreateCourseView")
+            bar, "New course", lambda: self.app.show_view("CreateCourseView")
         )
         self.new_course_btn.pack(side="right")
-
-        self.build_course_list()
-
-        ui.secondary_button(self, "Log out", self.app.log_out).pack(anchor="w")
