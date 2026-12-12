@@ -1,7 +1,7 @@
 import random
 
-import customtkinter as ctk  # type: ignore[import-not-found]
-from PIL import Image  # type: ignore[import-not-found]
+import customtkinter as ctk
+from PIL import Image
 
 from app import config
 from app.assignments import Assignment, format_due
@@ -10,6 +10,7 @@ from app.services import SupabaseError, create_folder, fetch_assignments, fetch_
 from app.views.assignment_view import assignment_error_text
 from app.views.base_view import BaseView
 from app.widgets import ui
+from app.widgets.sketch import sketch
 
 IMAGE_SIZE = (180, 180)
 FOLDER_ICON_SIZE = (32, 32)
@@ -30,14 +31,12 @@ def _tint_folder(image: Image.Image, rgb: tuple[int, int, int]) -> Image.Image:
     alpha = rgba.getchannel("A")
     gray = rgba.convert("L")
     max_l = max(1, gray.getextrema()[1])
-    # Scale each channel by relative brightness so the two-tone folder shading stays intact
     channels = [gray.point(lambda v, c=ch: int(c * v / max_l)) for ch in rgb]
     return Image.merge("RGBA", (*channels, alpha))
 
 
 class CourseView(BaseView):
     def build(self) -> None:
-        # Teachers and students reach this page from different dashboards
         self.back_view = "DashboardView"
         self.columnconfigure(1, weight=1)
         self.rowconfigure(2, weight=1)
@@ -47,9 +46,10 @@ class CourseView(BaseView):
             text="",
             width=IMAGE_SIZE[0],
             height=IMAGE_SIZE[1],
-            fg_color=config.COLOR_SURFACE_ALT,
-            corner_radius=8,
+            fg_color=config.COLOR_SURFACE,
+            corner_radius=config.RADIUS_CARD,
         )
+        sketch(self.image_label, width=1.3, color=config.COLOR_BORDER)
         self.image_label.grid(row=0, column=0, padx=(0, config.PADDING), sticky="n")
 
         right = ctk.CTkFrame(self, fg_color="transparent")
@@ -58,10 +58,9 @@ class CourseView(BaseView):
         self.title_label = ui.title_label(right)
         self.title_label.pack(anchor="w")
 
-        self.desc_label = ui.body_label(right, wraplength=400)
+        self.desc_label = ui.body_label(right, wraplength=420, muted=True)
         self.desc_label.pack(anchor="w", pady=(8, 0))
 
-        # Shown only when a teacher opens one of their own saved courses
         self.add_students_btn = ui.primary_button(
             self, "Add students", lambda: self.app.show_view("AddStudentView")
         )
@@ -77,37 +76,20 @@ class CourseView(BaseView):
         self.calendar_btn = ui.secondary_button(self, "Calendar", self._on_calendar)
         self.calendar_btn.grid(row=1, column=1, pady=config.PADDING, sticky="w")
 
-        self.left_contrast_box = ctk.CTkFrame(
-            self,
-            width=IMAGE_SIZE[0],
-            height=0,
-            fg_color=config.COLOR_SURFACE_ALT,
-            border_width=1,
-            border_color=config.COLOR_BORDER,
-            corner_radius=8,
-        )
+        self.left_contrast_box = ui.panel(self, width=IMAGE_SIZE[0], height=0)
         self.left_contrast_box.grid(row=2, column=0, padx=(0, config.PADDING), sticky="nsew")
-        # keep the sidebar at the image's width however long the assignment titles get
         self.left_contrast_box.pack_propagate(False)
 
-        upcoming_heading = ui.body_label(self.left_contrast_box, text="Due soon")
-        upcoming_heading.configure(font=config.FONT_HEADING)
-        upcoming_heading.pack(anchor="w", padx=12, pady=(10, 4))
+        upcoming_heading = ui.heading_label(self.left_contrast_box, text="Due soon")
+        upcoming_heading.pack(anchor="w", padx=16, pady=(12, 4))
         self.upcoming_list = ctk.CTkFrame(self.left_contrast_box, fg_color="transparent")
-        self.upcoming_list.pack(anchor="w", fill="x", padx=12, pady=(0, 10))
+        self.upcoming_list.pack(anchor="w", fill="x", padx=16, pady=(0, 12))
 
-        self.contrast_box = ctk.CTkFrame(
-            self,
-            fg_color=config.COLOR_SURFACE_ALT,
-            border_width=1,
-            border_color=config.COLOR_BORDER,
-            corner_radius=8,
-        )
+        self.contrast_box = ui.panel(self)
         self.contrast_box.grid(row=2, column=1, columnspan=2, sticky="nsew")
 
-        self.materials_label = ui.body_label(self.contrast_box, text="Materials")
-        self.materials_label.configure(font=config.FONT_HEADING)
-        self.materials_label.pack(anchor="w", padx=config.PADDING, pady=(config.PADDING, 12))
+        self.materials_label = ui.title_label(self.contrast_box, "Materials", font=config.FONT_HEADING)
+        self.materials_label.pack(anchor="w", padx=20, pady=(14, 8))
 
         self.getfolderf = "250px-Icons8_flat_folder.svg.png"
         self._folder_base_image = Image.open(config.ASSETS_DIR / self.getfolderf)
@@ -115,17 +97,15 @@ class CourseView(BaseView):
         self.foldericon = self._make_folder_icon(self.folder_color)
 
         self.can_edit = False
-        # parent for the next new folder (None = straight under Materials)
         self.selected_folder: Folder | None = None
-        # Counts loads so a slow reply for a course opened earlier cannot fill this one
         self._load_id = 0
         self.folders_message = ""
 
         self.folder_list = ctk.CTkFrame(self.contrast_box, fg_color="transparent")
-        self.folder_list.pack(anchor="w", fill="x", padx=config.PADDING)
+        self.folder_list.pack(anchor="w", fill="x", padx=20)
 
         self.folder_controls = ctk.CTkFrame(self.contrast_box, fg_color="transparent")
-        self.folder_controls.pack(anchor="w", padx=config.PADDING, pady=(8, config.PADDING))
+        self.folder_controls.pack(anchor="w", padx=20, pady=(8, 18))
         self.folder_name_var = ctk.StringVar()
         self.folder_entry = ui.entry(self.folder_controls, self.folder_name_var)
         self.folder_entry.pack(side="left")
@@ -146,7 +126,6 @@ class CourseView(BaseView):
         self.assignments_message = ""
 
     def on_show(self) -> None:
-        # Coming back from an assignment that was moved to another folder
         if hasattr(self, "course"):
             self._refresh_folders()
 
@@ -170,26 +149,23 @@ class CourseView(BaseView):
         self.selected_folder = None
         self.folder_name_var.set("")
         ui.set_enabled(self.add_folder_btn, True)
-        # assignments live in Supabase, so an unsaved course cannot have any
         ui.set_enabled(self.new_assignment_btn, bool(course.id))
         if self.can_edit:
-            self.folder_controls.pack(anchor="w", padx=config.PADDING, pady=(8, config.PADDING))
+            self.folder_controls.pack(anchor="w", padx=20, pady=(8, 18))
         else:
             self.folder_controls.pack_forget()
         self._load_folders()
 
-        # CTkLabel quietly ignores image=None. Only way to clear the last course's picture is a blank image
         if course.image_path:
             picture = Image.open(course.image_path)
         else:
-            picture = Image.new("RGB", IMAGE_SIZE, config.COLOR_SURFACE_ALT)
+            picture = Image.new("RGB", IMAGE_SIZE, config.COLOR_SURFACE)
         self.image_label.configure(image=ctk.CTkImage(light_image=picture, size=IMAGE_SIZE))
 
     def _load_folders(self) -> None:
         self._load_id += 1
         load_id = self._load_id
         self.folders_message = ""
-        # An unsaved course has nothing in Supabase, so its folders stay in memory
         self.assignments = []
         self.assignments_message = ""
         if not self.course.id or not self.app.session:
@@ -241,9 +217,7 @@ class CourseView(BaseView):
     def _refresh_folders(self) -> None:
         for child in self.folder_list.winfo_children():
             child.destroy()
-        # keyed by slash path so tests can click nested folders
         self.folder_buttons: dict[str, ctk.CTkButton] = {}
-        # keyed by the folder path plus the assignment title, e.g. "/Week 1/Essay"
         self.assignment_buttons: dict[str, ctk.CTkButton] = {}
 
         if self.folders_message:
@@ -259,7 +233,6 @@ class CourseView(BaseView):
                 self.folder_list, text=self.assignments_message, muted=True, wraplength=420
             ).pack(anchor="w")
         self._add_folder_rows(self.course.folders, depth=0, path="")
-        # an assignment whose folder is gone or not loaded shows at the top level
         known = {f.id for _, f in self.course.folder_paths() if f.id}
         loose = [a for a in self.assignments if a.folder_id not in known]
         self._add_assignment_rows(loose, depth=0, path="")
@@ -273,7 +246,6 @@ class CourseView(BaseView):
     def _add_folder_rows(self, folders: list[Folder], depth: int, path: str) -> None:
         for folder in folders:
             folder_path = f"{path}/{folder.name}"
-            # Compare by identity because folders in different parents can share a name
             selected = folder is self.selected_folder
             button = ctk.CTkButton(
                 self.folder_list,
@@ -378,7 +350,6 @@ class CourseView(BaseView):
 
         def on_done(row: dict | None, error: SupabaseError | None) -> None:
             ui.set_enabled(self.add_folder_btn, True)
-            # The teacher opened another course while the folder was being saved
             if load_id != self._load_id:
                 return
             if error is not None or row is None:
@@ -407,7 +378,6 @@ def folder_error_text(error: SupabaseError | None) -> str:
         return "Could not load the materials."
     if error.status == 401:
         return "Your session has expired. Log out and sign in again."
-    # PostgREST or Postgres finding no folders table
     if error.code in ("PGRST205", "42P01"):
         return "Folders are not set up yet. Run supabase/create_folders_table.sql in Supabase."
     if error.code == "42501" or error.status == 403:

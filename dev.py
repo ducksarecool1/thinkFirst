@@ -17,7 +17,6 @@ from pathlib import Path
 from app.dev_reload import RELOAD_EXIT_CODE, STATE_ENV_VAR, watched_files
 
 ROOT = Path(__file__).resolve().parent
-# Holds the Supabase session between reloads, so it is deleted when the runner stops
 STATE_FILE = Path(tempfile.gettempdir()) / "thinkfirst-dev-state.json"
 
 

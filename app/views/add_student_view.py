@@ -21,12 +21,11 @@ class AddStudentView(BaseView):
             anchor="w", pady=(4, 0)
         )
 
-        ui.separator(self).pack(fill="x", pady=(0, config.PADDING))
 
         self.message_label = ui.body_label(self, muted=True)
         self.message_label.pack(anchor="w", pady=(0, 8))
 
-        self.list_frame = ctk.CTkScrollableFrame(self, fg_color="transparent")
+        self.list_frame = ui.scrollable(self)
         self.list_frame.pack(fill="both", expand=True, pady=(0, config.PADDING))
         self.list_frame.columnconfigure(0, weight=1)
 
@@ -34,9 +33,7 @@ class AddStudentView(BaseView):
         self.done_btn.pack(anchor="w")
 
         self.course: Course | None = None
-        # student id -> Add button, so a finished request updates the right row
         self.add_buttons: dict[str, ctk.CTkButton] = {}
-        # Counts loads so a slow reply for a course opened earlier cannot fill this one
         self._load_id = 0
 
     def on_show(self) -> None:
@@ -127,9 +124,7 @@ class AddStudentView(BaseView):
     def _on_add_done(self, student: dict, error: SupabaseError | None) -> None:
         button = self.add_buttons.get(student["id"])
         if button is None:
-            # The list was reloaded while the request ran
             return
-        # 23505 means the student is in the course already, which is what the teacher wanted
         if error is not None and error.code != "23505":
             ui.set_enabled(button, True)
             button.configure(text="Add")
@@ -152,7 +147,6 @@ def enrollment_error_text(error: SupabaseError | None) -> str:
         return "Could not load the students."
     if error.status == 401:
         return "Your session has expired. Log out and sign in again."
-    # PGRST202 is PostgREST finding no list_students function to call
     if error.code in ("PGRST202", "PGRST205", "42P01", "42883"):
         return (
             "Adding students is not set up yet. "

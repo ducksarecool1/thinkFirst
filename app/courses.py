@@ -9,7 +9,6 @@ MAX_FOLDER_NAME_LENGTH = 60
 class Folder:
     name: str
     subfolders: list["Folder"] = field(default_factory=list)
-    # Supabase row id, empty for a folder that is not saved
     id: str = ""
 
 
@@ -18,7 +17,6 @@ class Course:
     title: str
     description: str
     image_path: str = ""
-    # Supabase row id, empty for a course that is not saved
     id: str = ""
     folders: list[Folder] = field(default_factory=list)
 
@@ -32,7 +30,6 @@ class Course:
         """Rebuild the folder tree from Supabase rows of id, parent_id and name"""
         self.folders = []
         by_id: dict[str, Folder] = {}
-        # A child can only be saved after its parent, so ordering by id puts parents first
         for row in sorted(rows, key=lambda r: int(r["id"])):
             parent_id = str(row["parent_id"]) if row.get("parent_id") is not None else ""
             parent = by_id.get(parent_id)
@@ -60,5 +57,4 @@ class Course:
 
     @classmethod
     def from_row(cls, row: dict) -> "Course":
-        # The table's id is a bigint, kept as text so an unsaved course can use ""
         return cls(title=row["title"], description=row.get("description") or "", id=str(row["id"]))

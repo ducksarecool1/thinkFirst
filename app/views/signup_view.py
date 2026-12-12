@@ -8,55 +8,49 @@ from app.views.base_view import BaseView
 from app.views.home_view import ROLE_VIEWS
 from app.widgets import ui
 
-# Supabase Auth rejects shorter passwords by default, checking here saves a round trip
 MIN_PASSWORD_LENGTH = 6
+FORM_WIDTH = 500
 
 
 class SignUpView(BaseView):
     def build(self) -> None:
-        header = ctk.CTkFrame(self, fg_color="transparent")
-        header.pack(fill="x", pady=(0, config.PADDING))
-
-        ui.title_label(header, "Create account").pack(anchor="w")
-        ui.body_label(header, "Pick whether you are a student or a teacher.").pack(
-            anchor="w", pady=(4, 0)
+        ui.title_label(self, "Create an Account", font=config.FONT_DISPLAY, align="center").pack(
+            pady=(0, 8)
         )
 
-        ui.separator(self).pack(fill="x", pady=(0, config.PADDING))
+        card = ui.panel(self, width=FORM_WIDTH)
+        card.pack()
+        form = ctk.CTkFrame(card, fg_color="transparent")
+        form.pack(fill="both", expand=True, padx=40, pady=(20, 22))
+        form.columnconfigure((0, 1), weight=1, uniform="half")
 
         self.role_var = tk.StringVar(value="student")
-        role_bar = ctk.CTkFrame(self, fg_color="transparent")
-        role_bar.pack(fill="x", pady=(0, 8))
-        self.student_radio = ctk.CTkRadioButton(
-            role_bar, text="Student", value="student", variable=self.role_var,
-            font=config.FONT_BODY, text_color=config.COLOR_TEXT,
-        )
-        self.student_radio.pack(side="left", padx=(0, 12))
-        self.teacher_radio = ctk.CTkRadioButton(
-            role_bar, text="Teacher", value="teacher", variable=self.role_var,
-            font=config.FONT_BODY, text_color=config.COLOR_TEXT,
-        )
+        role_bar = ctk.CTkFrame(form, fg_color="transparent")
+        role_bar.grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 10))
+        self.student_radio = ui.radio(role_bar, "I\u2019m a student", "student", self.role_var)
+        self.student_radio.pack(side="left", padx=(0, 18))
+        self.teacher_radio = ui.radio(role_bar, "I\u2019m a teacher", "teacher", self.role_var)
         self.teacher_radio.pack(side="left")
-
-        form = ctk.CTkFrame(self, fg_color="transparent")
-        form.pack(fill="x", pady=(0, config.PADDING))
-        form.columnconfigure(1, weight=1)
 
         self.username_var = tk.StringVar()
         self.email_var = tk.StringVar()
         self.password_var = tk.StringVar()
         self.confirm_var = tk.StringVar()
         fields = [
-            ("Username:", self.username_var, ""),
-            ("Email:", self.email_var, ""),
-            ("Password:", self.password_var, "*"),
-            ("Confirm password:", self.confirm_var, "*"),
+            ("Username", self.username_var, "", 1, 0, 2),
+            ("Email", self.email_var, "", 3, 0, 2),
+            ("Password", self.password_var, "*", 5, 0, 1),
+            ("Confirm password", self.confirm_var, "*", 5, 1, 1),
         ]
         self.entries: list[ctk.CTkEntry] = []
-        for row, (label, var, show) in enumerate(fields):
-            ui.body_label(form, label).grid(row=row, column=0, sticky="w", padx=(0, 8), pady=(0, 8))
+        for label, var, show, row, column, span in fields:
+            gap = (0, 10) if column == 0 and span == 1 else (0, 0)
+            ui.body_label(form, label, font=config.FONT_HEADING).grid(
+                row=row, column=column, columnspan=span, sticky="w", padx=gap
+            )
             field = ui.entry(form, var, show=show)
-            field.grid(row=row, column=1, sticky="ew", pady=(0, 8))
+            field.grid(row=row + 1, column=column, columnspan=span, sticky="ew", padx=gap,
+                       pady=(2, 10))
             self.entries.append(field)
         self.fields: dict[str, ctk.CTkEntry] = dict(zip(("username", "email", "password", "confirm"), self.entries))
 
@@ -65,16 +59,16 @@ class SignUpView(BaseView):
         self.entries[-1].bind("<Return>", lambda _e: self._on_submit())
 
         buttons = ctk.CTkFrame(form, fg_color="transparent")
-        buttons.grid(row=len(fields), column=1, sticky="e")
-        self.back_btn = ui.secondary_button(
-            buttons, "Back to login", lambda: self.app.show_view("HomeView")
-        )
-        self.back_btn.pack(side="left", padx=(0, 8))
+        buttons.grid(row=7, column=0, columnspan=2, sticky="ew", pady=(8, 0))
         self.submit_btn = ui.primary_button(buttons, "Create account", self._on_submit)
-        self.submit_btn.pack(side="left")
+        self.submit_btn.pack(side="right")
+        self.back_btn = ui.link_button(
+            buttons, "Back to sign in", lambda: self.app.show_view("HomeView")
+        )
+        self.back_btn.pack(side="left")
 
-        self.feedback_label = ui.body_label(self)
-        self.feedback_label.pack(anchor="w", pady=(config.PADDING, 0))
+        self.feedback_label = ui.error_label(self)
+        self.feedback_label.pack(pady=(10, 0))
 
     def on_show(self) -> None:
         self.feedback_label.configure(text="")
@@ -83,7 +77,6 @@ class SignUpView(BaseView):
         self.entries[0].focus_set()
 
     def _on_submit(self) -> None:
-        # Enter on the last field can double-submit
         if ui.is_disabled(self.submit_btn):
             return
 
@@ -137,7 +130,6 @@ class SignUpView(BaseView):
         ui.mark_invalid(*(self.fields[name] for name in field_names))
 
 
-# Each problem comes with the names of the fields it is about, so they can be highlighted
 Problem = tuple[str, list[str]]
 
 
@@ -163,7 +155,6 @@ def _sign_up_with_profile(
     session = sign_up(
         config.SUPABASE_URL, config.SUPABASE_ANON_KEY, email, password, username, role
     )
-    # No token means the project requires email confirmation before the first sign-in
     if "access_token" not in session:
         return session, None
     profile = fetch_profile(
@@ -178,7 +169,6 @@ def _sign_up_with_profile(
 def _signup_error(error: SupabaseError) -> Problem:
     if error.code in ("user_already_exists", "email_exists"):
         return "An account with this email already exists.", ["email"]
-    # second check catches two people grabbing the same name at once
     if error.code == "username_taken" or "profiles_username_key" in str(error):
         return "That username is taken. Pick another one.", ["username"]
     if error.code == "weak_password":

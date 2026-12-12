@@ -3,7 +3,7 @@ from datetime import date, datetime
 import customtkinter as ctk
 
 from app import config
-from app.assignments import Assignment, format_due
+from app.assignments import Assignment, format_due, format_time
 from app.courses import Course
 from app.services import SupabaseError, fetch_assignments
 from app.views.assignment_view import assignment_error_text
@@ -20,7 +20,6 @@ class CalendarView(BaseView):
     def build(self) -> None:
         self.back_view = "DashboardView"
         self.is_teacher = False
-        # None means every course
         self.course: Course | None = None
         self.assignments: list[Assignment] = []
         self._load_id = 0
@@ -39,34 +38,27 @@ class CalendarView(BaseView):
         body.columnconfigure(1, weight=1)
         body.rowconfigure(0, weight=1)
 
-        month_panel = ctk.CTkFrame(
-            body, fg_color=config.COLOR_SURFACE_ALT, border_width=1,
-            border_color=config.COLOR_BORDER, corner_radius=8,
-        )
+        month_panel = ui.panel(body)
         month_panel.grid(row=0, column=0, sticky="n", padx=(0, config.PADDING))
         self.calendar = MonthCalendar(month_panel, on_pick=lambda _d: self._refresh_lists(),
                                       cell_size=44)
-        self.calendar.pack(padx=12, pady=12)
+        self.calendar.pack(padx=18, pady=(16, 10))
         self.message_label = ui.body_label(month_panel, muted=True, wraplength=320)
-        self.message_label.pack(anchor="w", padx=12, pady=(0, 12))
+        self.message_label.pack(anchor="w", padx=18, pady=(0, 16))
 
-        lists = ctk.CTkScrollableFrame(
-            body, fg_color=config.COLOR_SURFACE_ALT, border_width=1,
-            border_color=config.COLOR_BORDER, corner_radius=8,
-        )
-        lists.grid(row=0, column=1, sticky="nsew")
-        self.day_heading = ui.body_label(lists)
-        self.day_heading.configure(font=config.FONT_HEADING)
+        lists_panel = ui.panel(body)
+        lists_panel.grid(row=0, column=1, sticky="nsew")
+        lists = ui.scrollable(lists_panel)
+        lists.pack(fill="both", expand=True, padx=12, pady=12)
+        self.day_heading = ui.heading_label(lists)
         self.day_heading.pack(anchor="w", padx=8, pady=(4, 0))
         self.day_list = ctk.CTkFrame(lists, fg_color="transparent")
         self.day_list.pack(fill="x", padx=8)
-        upcoming_heading = ui.body_label(lists, "Coming up")
-        upcoming_heading.configure(font=config.FONT_HEADING)
+        upcoming_heading = ui.heading_label(lists, "Coming up")
         upcoming_heading.pack(anchor="w", padx=8, pady=(12, 0))
         self.upcoming_list = ctk.CTkFrame(lists, fg_color="transparent")
         self.upcoming_list.pack(fill="x", padx=8, pady=(0, 8))
 
-        # keyed by assignment id, both lists, so tests can open one
         self.assignment_buttons: dict[str, ctk.CTkButton] = {}
         self.icon = ui.assignment_icon((22, 22))
 
@@ -140,13 +132,16 @@ class CalendarView(BaseView):
         if not upcoming:
             ui.body_label(self.upcoming_list, "Nothing coming up.", muted=True).pack(anchor="w")
         for assignment in upcoming:
-            self._add_row(self.upcoming_list, assignment)
+            self._add_row(self.upcoming_list, assignment, show_day=True)
 
-    def _add_row(self, frame, assignment: Assignment) -> None:
+    def _add_row(self, frame, assignment: Assignment, show_day: bool = False) -> None:
+        """The title as a button, then when it is due in grey beside it"""
         course = f"{assignment.course_title}: " if assignment.course_title and not self.course else ""
+        row = ctk.CTkFrame(frame, fg_color="transparent")
+        row.pack(anchor="w", fill="x", pady=2)
         button = ctk.CTkButton(
-            frame,
-            text=f"{course}{assignment.title}  –  {format_due(assignment.due_at)}",
+            row,
+            text=f"{course}{assignment.title}",
             image=self.icon,
             compound="left",
             anchor="w",
@@ -154,9 +149,12 @@ class CalendarView(BaseView):
             text_color=config.COLOR_TEXT,
             fg_color="transparent",
             hover_color=config.COLOR_SURFACE,
+            width=10,
             command=lambda a=assignment: self._open(a),
         )
-        button.pack(anchor="w", pady=2)
+        button.pack(side="left")
+        when = format_due(assignment.due_at) if show_day else format_time(assignment.due_at.astimezone())
+        ui.body_label(row, when, muted=True, font=config.FONT_SMALL).pack(side="left", padx=(12, 0))
         self.assignment_buttons.setdefault(assignment.id, button)
 
     def _open(self, assignment: Assignment) -> None:

@@ -5,7 +5,7 @@ from typing import Any
 
 import customtkinter as ctk
 
-from app import __version__, config, saved_session
+from app import __version__, config, saved_session, settings
 from app.menu import MenuBar
 from app.services import SupabaseError
 from app.views import (
@@ -22,14 +22,16 @@ from app.views import (
     VerifyEmailView,
 )
 from app.views.base_view import BaseView
-from app.widgets import StatusBar
+from app.widgets import StatusBar, ui
+from app.widgets.coach import Coach
+from app.widgets.sketch import Animator, LogoMark
 
+LOGO_HEIGHT = 54
 TASK_POLL_MS = 50
 
 
 class Application(ctk.CTk):
     def __init__(self) -> None:
-        # palette in config is dark only, so ignore the OS light mode
         ctk.set_appearance_mode("dark")
         ctk.set_default_color_theme("blue")
         super().__init__(fg_color=config.COLOR_BG)
@@ -38,14 +40,22 @@ class Application(ctk.CTk):
         self.minsize(*config.MIN_SIZE)
         self.protocol("WM_DELETE_WINDOW", self.on_close)
 
-        self.configure(menu=MenuBar(self))
+        self.current_view: str | None = None
+        self.animator = Animator.of(self)
+        self.animator.visible = self._on_screen
 
-        # Lives on the window rather than in BaseView so every screen shows it without
-        # each view's layout having to leave room
-        self.logo = ctk.CTkLabel(
-            self, text=config.APP_NAME, font=config.FONT_LOGO, text_color=config.COLOR_LOGO
-        )
-        self.logo.pack(side="top", anchor="w", padx=config.PADDING, pady=(config.PADDING // 2, 0))
+        self.menu_bar = MenuBar(self)
+        self.configure(menu=self.menu_bar)
+
+        self.header = ctk.CTkFrame(self, fg_color="transparent")
+        self.header.pack(side="top", fill="x", padx=config.PADDING * 2, pady=(12, 0))
+        self.logo = LogoMark(self.header, height=LOGO_HEIGHT)
+        self.logo.pack(side="left")
+        self.account_bar = ctk.CTkFrame(self.header, fg_color="transparent")
+        self.logout_btn = ui.secondary_button(self.account_bar, "Log out", self.log_out, width=90)
+        self.logout_btn.pack(side="right")
+        self.account_label = ui.body_label(self.account_bar, muted=True)
+        self.account_label.pack(side="right", padx=(0, 12))
 
         self.container = ctk.CTkFrame(self, fg_color="transparent")
         self.container.pack(fill="both", expand=True)
@@ -56,11 +66,8 @@ class Application(ctk.CTk):
         self.status_bar.pack(fill="x", side="bottom")
 
         self.current_user: str | None = None
-        # from sign_in: access_token + user id
         self.session: dict | None = None
-        self.current_view: str | None = None
 
-        # built once, then just raised
         self.views: dict[str, BaseView] = {}
         self._register_views(
             HomeView,
@@ -76,6 +83,7 @@ class Application(ctk.CTk):
             CalendarView,
         )
 
+        self.coach = Coach(self)
         self.show_view("HomeView")
         self.set_status("Ready")
         self.views["HomeView"].restore_saved_session()
@@ -91,6 +99,47 @@ class Application(ctk.CTk):
         self.current_view = name
         view.on_show()
         view.tkraise()
+        self.refresh_chrome()
+        self.animator.play_entrance(view)
+
+    def refresh_chrome(self) -> None:
+        """Show the header logo and account bar where the current screen wants them"""
+        view = self.views.get(self.current_view or "")
+        wants_header = view is None or view.show_header()
+        if wants_header and not self.header.winfo_manager():
+            self.header.pack(side="top", fill="x", padx=config.PADDING * 2, pady=(12, 0),
+                             before=self.container)
+            self.logo.draw_on()
+        elif not wants_header and self.header.winfo_manager():
+            self.header.pack_forget()
+        if self.session and self.current_user:
+            self.account_label.configure(text=f"Signed in as {self.current_user}")
+            if not self.account_bar.winfo_manager():
+                self.account_bar.pack(side="right", anchor="n", pady=(8, 0))
+        elif self.account_bar.winfo_manager():
+            self.account_bar.pack_forget()
+        self.coach.show_for(view.coach_key() if view is not None else "")
+
+    def _on_screen(self, widget) -> bool:
+        path = str(widget)
+        if path.startswith(str(self.header) + "."):
+            return bool(self.header.winfo_manager())
+        if path.startswith(str(self.container) + "."):
+            view = self.views.get(self.current_view or "")
+            return view is not None and path.startswith(str(view) + ".")
+        return True
+
+    def set_setting(self, name: str, value: bool) -> None:
+        setattr(settings.current, name, value)
+        settings.save(settings.current)
+        self.menu_bar.sync()
+        self.animator.refresh_all()
+        home = self.views.get("HomeView")
+        if home is not None and hasattr(home, "walkthrough_var"):
+            home.walkthrough_var.set(settings.current.walkthrough)
+        if name == "walkthrough":
+            view = self.views.get(self.current_view or "")
+            self.coach.show_for(view.coach_key() if view is not None else "")
 
     def set_status(self, text: str) -> None:
         self.status_bar.set(text)
@@ -99,6 +148,7 @@ class Application(ctk.CTk):
         self.current_user = None
         self.session = None
         saved_session.clear()
+        self.views["HomeView"].show_step("choose")
         self.show_view("HomeView")
 
     def run_in_background(
@@ -112,13 +162,12 @@ class Application(ctk.CTk):
         def target() -> None:
             try:
                 outcome["result"] = work()
-            except Exception as exc:  # noqa: BLE001 - unexpected worker errors are re-raised on the Tk thread
+            except Exception as exc:
                 outcome["error"] = exc
 
         worker = threading.Thread(target=target, daemon=True)
         worker.start()
 
-        # Tk isn't thread safe. The worker must never touch a widget, the Tk thread polls for the result
         def poll() -> None:
             if worker.is_alive():
                 self.after(TASK_POLL_MS, poll)
@@ -139,11 +188,6 @@ class Application(ctk.CTk):
         self.destroy()
 
     def destroy(self) -> None:
-        # CustomTkinter leaves after() callbacks queued (the title bar icon, for one) and they
-        # error if they fire once the window is gone, so cancel them all first.
-        # Has to be the raw Tcl call. after_cancel also deletes each callback's Tcl command,
-        # then the widget that scheduled it (CTkTextbox, e.g.) deletes it again on destroy,
-        # and Tk 9 errors on that
         for after_id in self.tk.eval("after info").split():
             self.tk.call("after", "cancel", after_id)
         super().destroy()
