@@ -27,6 +27,7 @@ FOLDER_COLORS = {
 
 
 def _tint_folder(image: Image.Image, rgb: tuple[int, int, int]) -> Image.Image:
+    # recolour by brightness, alpha untouched
     rgba = image.convert("RGBA")
     alpha = rgba.getchannel("A")
     gray = rgba.convert("L")
@@ -145,6 +146,8 @@ class CourseView(BaseView):
 
         self.folder_color = random.choice(list(FOLDER_COLORS))
         self.foldericon = self._make_folder_icon(self.folder_color)
+        # the role isn't kept on this view: coming from the teacher dashboard is what makes you
+        # the teacher here. Row-level security checks for real on every write anyway
         self.can_edit = back_view == "TeacherDashboardView"
         self.selected_folder = None
         self.folder_name_var.set("")
@@ -234,6 +237,7 @@ class CourseView(BaseView):
             ).pack(anchor="w")
         self._add_folder_rows(self.course.folders, depth=0, path="")
         known = {f.id for _, f in self.course.folder_paths() if f.id}
+        # folder we don't know about -> show it under Materials instead of losing it
         loose = [a for a in self.assignments if a.folder_id not in known]
         self._add_assignment_rows(loose, depth=0, path="")
         self._refresh_upcoming()
@@ -335,7 +339,7 @@ class CourseView(BaseView):
 
         course = self.course
         parent = self.selected_folder
-        if not course.id:
+        if not course.id:  # never saved, so nothing to save the folder to either
             course.add_folder(name, parent)
             self._on_folder_added(name)
             return

@@ -87,7 +87,7 @@ def parse_grade(text: str, points: float) -> float | None:
         value = float(text.strip())
     except ValueError:
         return None
-    if value != value or value < 0 or value > points:
+    if value != value or value < 0 or value > points:  # value != value catches NaN
         return None
     return round(value, 2)
 
@@ -117,6 +117,7 @@ def grade_summary(submissions: list[Submission], assignment: Assignment) -> str:
 
 def parse_timestamp(text: str) -> datetime:
     """Postgres timestamptz as a local, timezone-aware datetime"""
+    # fromisoformat only reads a trailing Z from Python 3.11 on
     value = datetime.fromisoformat(text.replace("Z", "+00:00"))
     if value.tzinfo is None:
         value = value.astimezone()
@@ -140,6 +141,7 @@ def local_due_at(day: date, at: time) -> datetime:
 
 def format_time(value: datetime) -> str:
     """'9:05 PM' in the value's own time zone"""
+    # no %-I on Windows, so the leading zero comes off by hand
     hour = value.strftime("%I").lstrip("0") or "12"
     return f"{hour}:{value:%M %p}"
 

@@ -30,7 +30,7 @@ class MonthCalendar(ctk.CTkFrame):
         self.marks: set[date] = set()
         self.mark_colors: dict[date, str] = {}
         self.year, self.month = self.today.year, self.today.month
-        self._calendar = calendar.Calendar(firstweekday=6)
+        self._calendar = calendar.Calendar(firstweekday=6)  # Sunday first, like WEEKDAY_NAMES
 
         header = ctk.CTkFrame(self, fg_color="transparent")
         header.pack(fill="x", pady=(0, 6))

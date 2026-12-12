@@ -30,10 +30,11 @@ class Course:
         """Rebuild the folder tree from Supabase rows of id, parent_id and name"""
         self.folders = []
         by_id: dict[str, Folder] = {}
+        # ids only go up and a parent exists before its subfolders, so parents sort first
         for row in sorted(rows, key=lambda r: int(r["id"])):
             parent_id = str(row["parent_id"]) if row.get("parent_id") is not None else ""
             parent = by_id.get(parent_id)
-            if parent_id and parent is None:
+            if parent_id and parent is None:  # orphan, nowhere to put it
                 continue
             by_id[str(row["id"])] = self.add_folder(row["name"], parent, str(row["id"]))
 

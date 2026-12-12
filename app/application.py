@@ -63,7 +63,9 @@ class Application(ctk.CTk):
         self.container.columnconfigure(0, weight=1)
 
         self.status_bar = StatusBar(self)
-        self.status_bar.pack(fill="x", side="bottom")
+        # pack hands out space in packing order, so this has to go in ahead of the container.
+        # Packed after it, a tall screen squeezes the status bar off the bottom of the window
+        self.status_bar.pack(fill="x", side="bottom", before=self.container)
 
         self.current_user: str | None = None
         self.session: dict | None = None
@@ -121,6 +123,8 @@ class Application(ctk.CTk):
         self.coach.show_for(view.coach_key() if view is not None else "")
 
     def _on_screen(self, widget) -> bool:
+        # every view sits in the same grid cell and is only raised over the others, so they
+        # all count as mapped. Going by the widget path is the only way to tell
         path = str(widget)
         if path.startswith(str(self.header) + "."):
             return bool(self.header.winfo_manager())
@@ -168,11 +172,13 @@ class Application(ctk.CTk):
         worker = threading.Thread(target=target, daemon=True)
         worker.start()
 
+        # Tk is not thread-safe: the worker never touches widgets, the Tk side polls for it
         def poll() -> None:
             if worker.is_alive():
                 self.after(TASK_POLL_MS, poll)
                 return
             error = outcome.get("error")
+            # anything but a SupabaseError is a bug. Let it blow up, not turn into a status line
             if error is not None and not isinstance(error, SupabaseError):
                 raise error
             on_done(outcome.get("result"), error)
@@ -188,6 +194,7 @@ class Application(ctk.CTk):
         self.destroy()
 
     def destroy(self) -> None:
+        # animator ticks and background polls are still queued, drop them before the window goes
         for after_id in self.tk.eval("after info").split():
             self.tk.call("after", "cancel", after_id)
         super().destroy()

@@ -80,14 +80,22 @@ alter table public.submissions add constraint submissions_not_empty
 
 create index if not exists submissions_assignment_id_idx on public.submissions (assignment_id);
 
--- The client's clock decides nothing about lateness: the database stamps every save
+-- The client's clock decides nothing about lateness: the database stamps every save a student
+-- makes. A teacher saving a grade is an update too, and must leave the hand-in time alone, or
+-- grading after the due date turns on-time work late. assignment_course is defined further
+-- down, which is fine: plpgsql looks functions up when the trigger runs
 create or replace function public.stamp_submission()
 returns trigger
 language plpgsql
 set search_path = ''
 as $$
 begin
-  new.submitted_at := now();
+  if tg_op = 'UPDATE'
+     and public.teaches_course(public.assignment_course(new.assignment_id)) then
+    new.submitted_at := old.submitted_at;
+  else
+    new.submitted_at := now();
+  end if;
   return new;
 end;
 $$;

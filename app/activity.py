@@ -118,7 +118,7 @@ def calendar_marks(
     now = now or datetime.now().astimezone()
     handed_in = {s.assignment_id for s in submissions}
     marks: dict[date, str] = {}
-    rank = {"done": 0, "due": 1, "overdue": 2}
+    rank = {"done": 0, "due": 1, "overdue": 2}  # worst state on a day wins
     for assignment in assignments:
         state = is_open(assignment, handed_in, is_teacher, now) or "done"
         day = assignment.due_at.astimezone().date()
@@ -241,6 +241,7 @@ def teacher_books(
     """One gradebook per course. Anyone who handed in work shows up, even if since unenrolled"""
     now = now or datetime.now().astimezone()
     books = {course_id: TeacherBook(course_id, title) for course_id, title in courses}
+    # work from a course missing from `courses` still gets a book of its own
     for assignment in sorted(assignments, key=lambda a: (a.due_at, a.id)):
         books.setdefault(
             assignment.course_id, TeacherBook(assignment.course_id, assignment.course_title or "Course")

@@ -10,6 +10,10 @@ from app.widgets.sketch import SketchHeading, Squiggle, sketch
 
 COURSE_GRID_COLUMNS = 3
 COURSE_CARD_SIZE = (210, 118)
+# fields pass this as border_width. CTk never draws that border (sketch() hides it), but the real
+# Entry/Text widget sits that far in, on top of the canvas, and anything under it is covered.
+# The sketched outline reaches about 7px in at rest and 9 at a full kick, so 5 lost bits of it
+FIELD_INSET = 8
 
 
 def title_label(
@@ -59,6 +63,7 @@ def _button(master, text: str, command, color: str, hover: str, **kwargs) -> ctk
         hover_color=hover,
         text_color=color if color != config.COLOR_BORDER else config.COLOR_TEXT,
         text_color_disabled=config.COLOR_TEXT_MUTED,
+        # no CTk border. sketch() draws the outline and takes its colour from border_color
         border_width=0,
         border_color=color,
         **kwargs,
@@ -97,7 +102,7 @@ def entry(master, variable, show: str = "", **kwargs) -> ctk.CTkEntry:
         show=show,
         fg_color=config.COLOR_SURFACE,
         border_color=config.COLOR_BORDER,
-        border_width=5,
+        border_width=FIELD_INSET,
         text_color=config.COLOR_TEXT,
         **kwargs,
     )
@@ -113,7 +118,7 @@ def textbox(master, height: int) -> ctk.CTkTextbox:
         font=config.FONT_BODY,
         fg_color=config.COLOR_SURFACE,
         border_color=config.COLOR_BORDER,
-        border_width=5,
+        border_width=FIELD_INSET,
         corner_radius=config.RADIUS_FIELD,
         text_color=config.COLOR_TEXT,
         wrap="word",
@@ -170,13 +175,44 @@ def panel(master, strokes: int = 1, radius: int = config.RADIUS_CARD, **kwargs) 
 
 
 def scrollable(master, **kwargs) -> ctk.CTkScrollableFrame:
-    return ctk.CTkScrollableFrame(
+    frame = ctk.CTkScrollableFrame(
         master,
         fg_color="transparent",
         scrollbar_button_color=config.COLOR_SCROLLBAR,
         scrollbar_button_hover_color=config.COLOR_ACCENT,
         **kwargs,
     )
+    _hide_idle_scrollbar(frame)
+    return frame
+
+
+def _hide_idle_scrollbar(frame: ctk.CTkScrollableFrame) -> None:
+    # CTk shows the scrollbar even when everything fits, a big pale bar down half-empty panels.
+    # Hide it until the content outgrows the canvas. Both sides can change that: the content
+    # (inner frame) and the canvas itself (window resize)
+    canvas, bar = frame._parent_canvas, frame._scrollbar
+    pending = False
+
+    def sync() -> None:
+        nonlocal pending
+        pending = False
+        if not bar.winfo_exists():
+            return
+        first, last = canvas.yview()
+        needed = first > 0.0 or last < 1.0
+        if needed and not bar.winfo_manager():
+            frame._create_grid()  # CTk's own layout call puts the bar back where it belongs
+        elif not needed and bar.winfo_manager():
+            bar.grid_remove()
+
+    def later(_event=None) -> None:
+        nonlocal pending
+        if not pending:
+            pending = True
+            frame.after_idle(sync)  # yview is only right once the scrollregion caught up
+
+    frame.bind("<Configure>", later, add="+")
+    canvas.bind("<Configure>", later, add="+")
 
 
 def mark_invalid(*widgets) -> None:

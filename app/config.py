@@ -33,13 +33,37 @@ def read_env_file(path: Path) -> dict[str, str]:
 
 
 _env_file = read_env_file(BASE_DIR / ".env")
+# a real environment variable beats .env
 SUPABASE_URL = os.environ.get("SUPABASE_URL", _env_file.get("SUPABASE_URL", ""))
 SUPABASE_ANON_KEY = os.environ.get("SUPABASE_ANON_KEY", _env_file.get("SUPABASE_ANON_KEY", ""))
 
 DEBUG_LOGIN = os.environ.get("THINKFIRST_DEBUG_LOGIN") == "1"
 
+FONTS_DIR = ASSETS_DIR / "fonts"
+BUNDLED_FONTS = ("DMSans-Medium.ttf", "DMSans-Bold.ttf")
+
+
+def load_bundled_fonts() -> None:
+    # Tk only sees fonts Windows knows about. FR_PRIVATE registers these for this process
+    # alone: nothing gets installed, and they go away when the app closes
+    if os.name != "nt":
+        return
+    import ctypes
+
+    fr_private = 0x10
+    for name in BUNDLED_FONTS:
+        path = FONTS_DIR / name
+        if path.is_file():
+            ctypes.windll.gdi32.AddFontResourceExW(str(path), fr_private, 0)
+
+
+load_bundled_fonts()
+
 FONT_HANDWRITTEN = "Ink Free"
-FONT_SANS = "Segoe UI"
+# Tk can only ask for normal or bold, so Medium has to come in as a family of its own.
+# Bold text uses the real DM Sans Bold: "DM Sans Medium" + bold is a smeared fake bold
+FONT_SANS = "DM Sans Medium"
+FONT_SANS_BOLD = "DM Sans"
 FONT_SANS_LIGHT = "Segoe UI Semilight"
 
 FONT_DISPLAY = (FONT_HANDWRITTEN, 46)

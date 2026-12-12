@@ -30,11 +30,11 @@ TONES = {
     "error": config.COLOR_ERROR,
 }
 
-HEAD_FONT = (config.FONT_SANS, 12, "bold")
+HEAD_FONT = (config.FONT_SANS_BOLD, 12, "bold")
 DETAIL_FONT = (config.FONT_SANS, 11)
 CELL_FONT = (config.FONT_SANS, 14)
-STRONG_FONT = (config.FONT_SANS, 14, "bold")
-BADGE_FONT = (config.FONT_SANS, 9, "bold")
+STRONG_FONT = (config.FONT_SANS_BOLD, 14, "bold")
+BADGE_FONT = (config.FONT_SANS_BOLD, 9, "bold")
 CORNER_FONT = (config.FONT_HANDWRITTEN, 20)
 
 
@@ -285,7 +285,7 @@ class Gradebook(ctk.CTkFrame):
         self.side.configure(scrollregion=(0, 0, side_w, content_h))
         self.foot.configure(scrollregion=(0, 0, content_w, self.row_h))
         self._sync_bars()
-        self.after_idle(self._sync_bars)
+        self.after_idle(self._sync_bars)  # again once Tk has laid the canvases out for real
 
     def _draw_cell(self, canvas: tk.Canvas, index: int, middle: float, cell: Cell) -> tuple[int, int]:
         column = self.columns[index]
@@ -338,6 +338,7 @@ class Gradebook(ctk.CTkFrame):
                 bar.grid()
 
     def _wheel(self, event, horizontal: bool = False) -> str:
+        # Windows hands out wheel deltas in multiples of 120
         steps = -1 if event.delta > 0 else 1
         steps *= max(1, abs(event.delta) // 120)
         (self._xview if horizontal else self._yview)("scroll", steps, "units")
@@ -441,6 +442,7 @@ class Gradebook(ctk.CTkFrame):
         cell = self.rows[row].cells[column]
         width = self.columns[column].width
         self._edit_var = tk.StringVar(value=cell.edit_text)
+        # CTk scales width and height itself, so these stay unscaled. The canvas coords below don't
         editor = ctk.CTkEntry(
             self.body, textvariable=self._edit_var, width=width - 10, height=ROW_HEIGHT - 8,
             justify="center", font=CELL_FONT, fg_color=config.COLOR_SURFACE,
@@ -460,6 +462,7 @@ class Gradebook(ctk.CTkFrame):
         editor.bind("<Tab>", lambda _e: self._commit_and_move(0, 1))
         editor.bind("<Shift-Tab>", lambda _e: self._commit_and_move(0, -1))
         editor.bind("<Escape>", lambda _e: self.close_editor() or "break")
+        # destroying the editor fires FocusOut as well. _closing stops that from committing twice
         editor.bind("<FocusOut>", lambda _e: self._closing or self.commit_edit())
         editor.focus_set()
         editor._entry.select_range(0, "end")

@@ -125,6 +125,7 @@ class AddStudentView(BaseView):
         button = self.add_buttons.get(student["id"])
         if button is None:
             return
+        # 23505 = unique violation, they were already in the course. Fine by us
         if error is not None and error.code != "23505":
             ui.set_enabled(button, True)
             button.configure(text="Add")
@@ -147,6 +148,7 @@ def enrollment_error_text(error: SupabaseError | None) -> str:
         return "Could not load the students."
     if error.status == 401:
         return "Your session has expired. Log out and sign in again."
+    # missing function or table, i.e. create_enrollment_policies.sql never ran
     if error.code in ("PGRST202", "PGRST205", "42P01", "42883"):
         return (
             "Adding students is not set up yet. "

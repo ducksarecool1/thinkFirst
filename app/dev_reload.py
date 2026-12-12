@@ -76,6 +76,7 @@ def restore(app: "Application", state: dict) -> None:
     from app.courses import Course
 
     view = state.get("view")
+    # these need an assignment or form state the snapshot doesn't keep. Land on the course
     if view in ("CreateAssignmentView", "AssignmentView", "CalendarView"):
         view = "CourseView" if (state.get("course") or {}).get("id") else state.get(
             "course_back_view", "DashboardView"
@@ -133,16 +134,18 @@ def reload_order() -> list[str]:
 def hot_reload(app: "Application") -> None:
     """Re-import the app's modules and rebuild every view in the open window"""
     state = snapshot(app)
-    state.pop("geometry")
+    state.pop("geometry")  # same window, no need to move it
 
+    # dependencies first, or a from-import picks up the old class
     for name in reload_order():
         importlib.reload(sys.modules[name])
 
     application = sys.modules["app.application"]
     views = sys.modules["app.views"]
     widgets = sys.modules["app.widgets"]
-    app.__class__ = application.Application
+    app.__class__ = application.Application  # the window stays, its methods get swapped
 
+    # build every new view before touching the old ones, so a broken edit leaves the window alone
     new_views = {}
     try:
         for name in app.views:
@@ -160,7 +163,7 @@ def hot_reload(app: "Application") -> None:
 
     app.status_bar.destroy()
     app.status_bar = widgets.StatusBar(app)
-    app.status_bar.pack(fill="x", side="bottom")
+    app.status_bar.pack(fill="x", side="bottom", before=app.container)
     app.configure(fg_color=config.COLOR_BG)
 
     restore(app, state)

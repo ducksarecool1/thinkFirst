@@ -6,12 +6,14 @@ from app import config, saved_session, settings
 from app.services import SupabaseError, fetch_profile, refresh_session, sign_in
 from app.views.base_view import BaseView
 from app.widgets import ui
-from app.widgets.sketch import LogoMark, RichText, WavyDivider, hop, sketch
+from app.widgets.sketch import ArrowNote, LogoMark, RichText, WavyDivider, hop, sketch
 
 ROLE_VIEWS = {
     "student": "DashboardView",
     "teacher": "TeacherDashboardView",
 }
+# offline teacher for clicking around without Supabase. Only works with
+# THINKFIRST_DEBUG_LOGIN=1, which dev.py sets
 DEBUG_TEACHER_LOGIN = ("testteach", "testteach")
 DEBUG_TEACHER_SESSION = {
     "access_token": "debug-testteach", "user": {"id": "debug-testteach"}, "offline": True,
@@ -20,7 +22,8 @@ DEBUG_TEACHER_PROFILE = {"username": "testteach", "role": "teacher"}
 
 ROLE_CARD_SIZE = (360, 172)
 ICON_SIZES = {"student": (128, 106), "teacher": (132, 134)}
-ICON_ROW_HEIGHT = 140
+HOP_ROOM = 10  # the hover bounce rises about half its 9px height; the frame clips anything above
+ICON_ROW_HEIGHT = 140 + HOP_ROOM
 FORM_WIDTH = 440
 
 
@@ -64,15 +67,16 @@ class RoleCard(ctk.CTkFrame):
         if self.border.hovered:
             return
         self.border._set_hover(True)
-        hop(self.icon, base_y=0)
+        hop(self.icon, base_y=HOP_ROOM)
 
     def _on_leave(self, _event=None) -> None:
+        # moving onto the text fires <Leave> on the card underneath, so ask where the pointer is
         if not self._pointer_inside():
             self.border._set_hover(False)
 
     def _on_click(self, _event=None) -> None:
         self.border.kick(1.0)
-        self.after(140, self.invoke)
+        self.after(140, self.invoke)  # let the wobble start before the screen changes
 
 
 class HomeView(BaseView):
@@ -96,10 +100,18 @@ class HomeView(BaseView):
             command=lambda: self.app.set_setting("walkthrough", self.walkthrough_var.get()),
         )
         self.walkthrough_switch.pack(anchor="w")
-        ctk.CTkLabel(
+        self.walkthrough_label = ctk.CTkLabel(
             guide, text="I want a guided walkthrough", font=config.FONT_SMALL,
             text_color=config.COLOR_TEXT,
-        ).pack(anchor="w", pady=(4, 0))
+        )
+
+        # parented to `top`, not `guide`: guide is only as wide as its label and would clip it
+        self.tutorial_note = ArrowNote(
+            top, ["First time?", "Click here for a tutorial"], self._start_tutorial,
+            tip_y=15,
+        )
+        self.walkthrough_var.trace_add("write", lambda *_a: self._sync_tutorial_note())
+        self._sync_tutorial_note()
 
         self.big_logo = LogoMark(top, height=150)
         self.big_logo.grid(row=0, column=1, pady=(4, 10))
@@ -114,7 +126,7 @@ class HomeView(BaseView):
             holder.grid(row=0, column=column, sticky="ew")
             holder.grid_propagate(False)
             icon = ctk.CTkLabel(holder, text="", image=ui.image(picture, ICON_SIZES[role]))
-            icon.place(relx=0.5, y=0, anchor="n")
+            icon.place(relx=0.5, y=HOP_ROOM, anchor="n")
             card = RoleCard(roles, role, lambda r=role: self._set_role(r), icon)
             card.grid(row=1, column=column, pady=(4, 0))
             self.role_cards[role] = card
@@ -178,6 +190,22 @@ class HomeView(BaseView):
         if step == "login":
             self.email_entry.focus_set()
 
+    def _start_tutorial(self) -> None:
+        self.walkthrough_var.set(True)
+        self.app.set_setting("walkthrough", True)
+
+    def _sync_tutorial_note(self) -> None:
+        # the note hangs down over where the label goes, so it's one or the other. The note is
+        # only there to get people to turn the walkthrough on; once it's on, the plain label
+        # says what the switch is
+        if self.walkthrough_var.get():
+            self.tutorial_note.place_forget()
+            self.walkthrough_label.pack(anchor="w", pady=(4, 0))
+        else:
+            self.walkthrough_label.pack_forget()
+            self.tutorial_note.place(in_=self.walkthrough_switch, relx=1.0, x=2, y=0,
+                                     anchor="nw")
+
     def show_header(self) -> bool:
         return self.step == "login"
 
@@ -216,12 +244,15 @@ class HomeView(BaseView):
     def _on_restore_done(self, result: tuple[dict, dict] | None, error: SupabaseError | None) -> None:
         ui.set_enabled(self.login_btn, True)
         if error is not None:
+            # Supabase answered and said no, so the token is dead. No status means no
+            # network, and the token is worth keeping for next time
             if error.status is not None:
                 saved_session.clear()
                 self._show_login_error("Your saved sign-in has expired. Log in again.")
             else:
                 self._show_login_error(str(error))
             return
+        # they may have logged in by hand while this was running
         if result is None or self.app.current_view != "HomeView":
             return
 

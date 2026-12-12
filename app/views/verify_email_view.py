@@ -85,6 +85,7 @@ class VerifyEmailView(BaseView):
 
     def _spread_code(self) -> None:
         """code_var to the boxes: when it is set in one go, by a paste or by the app"""
+        # code_var and the digit vars trace each other, this flag stops the ping-pong
         if self._syncing:
             return
         self._syncing = True
@@ -99,6 +100,7 @@ class VerifyEmailView(BaseView):
         value = self.digit_vars[index].get()
         digits = "".join(ch for ch in value if ch.isdigit())
         self._syncing = True
+        # a pasted code lands whole in the first box
         if len(digits) > 1 and index == 0 and len(digits) >= CODE_LENGTH:
             for i, var in enumerate(self.digit_vars):
                 var.set(digits[i])

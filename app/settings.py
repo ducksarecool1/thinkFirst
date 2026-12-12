@@ -25,7 +25,7 @@ def system_animations() -> bool:
         import ctypes
 
         enabled = ctypes.c_bool(True)
-        spi_get_client_area_animation = 0x1042
+        spi_get_client_area_animation = 0x1042  # "Animation effects" in Windows settings
         ok = ctypes.windll.user32.SystemParametersInfoW(
             spi_get_client_area_animation, 0, ctypes.byref(enabled), 0
         )

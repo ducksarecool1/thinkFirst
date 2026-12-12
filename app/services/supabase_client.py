@@ -81,7 +81,8 @@ def fetch_profile(url: str, key: str, access_token: str, user_id: str) -> dict:
 
 
 def fetch_courses(url: str, key: str, access_token: str) -> list[dict]:
-    """Courses the signed-in user can see, which row-level security limits to a teacher's own"""
+    """Courses the signed-in user can see: row-level security gives a teacher the ones they own
+    and a student the ones they are enrolled in"""
     return _request(
         url, key, "GET", "/rest/v1/courses?select=id,title,description&order=title",
         access_token=access_token,
@@ -202,6 +203,8 @@ def move_assignment(
         access_token=access_token,
         extra_headers={"Prefer": "return=representation"},
     )
+    # row-level security never 403s an update it filters out. It just matches zero rows, so
+    # an empty answer is the only sign the caller was not allowed
     if not rows:
         raise SupabaseError("Only the course's teacher can move this assignment.", 403, "42501")
     return rows[0]
@@ -243,6 +246,7 @@ def download_submission_file(
 ) -> bytes:
     return _request(
         url, key, "GET",
+        # private bucket: the authenticated route with the user's token, never /public/
         f"/storage/v1/object/authenticated/{bucket}/{urllib.parse.quote(path)}",
         access_token=access_token,
         raw_response=True,
@@ -286,7 +290,7 @@ def save_grade(
         access_token=access_token,
         extra_headers={"Prefer": "return=representation"},
     )
-    if not rows:
+    if not rows:  # zero rows = not allowed, same as move_assignment
         raise SupabaseError("Only the course's teacher can grade this work.", 403, "42501")
     return rows[0]
 
@@ -376,6 +380,7 @@ def _http_error(exc: urllib.error.HTTPError) -> SupabaseError:
         return SupabaseError(fallback, exc.code)
     if not isinstance(payload, dict):
         return SupabaseError(fallback, exc.code)
+    # auth errors come as msg / error_description, PostgREST ones as message
     message = payload.get("msg") or payload.get("error_description") or payload.get("message")
     code = payload.get("error_code") or payload.get("code")
     return SupabaseError(message or fallback, exc.code, code)

@@ -158,6 +158,7 @@ class CreateAssignmentView(BaseView):
             return
 
         assert day is not None
+        # local wall time with its UTC offset attached; timestamptz stores the instant
         due_at = local_due_at(day, parse_due_time(self.time_var.get()))
         folder = self.folder_choices.get(self.folder_var.get())
         token = self.app.session["access_token"]

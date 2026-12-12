@@ -1153,6 +1153,33 @@ class TestApplication(unittest.TestCase):
                  if isinstance(w, ctk.CTkLabel)]
         self.assertTrue(any(t.endswith("LATE") for t in texts))
 
+    def test_grade_saved_after_dropbox_reload_is_ignored(self) -> None:
+        course_view = self._open_teacher_course()
+        course_id = course_view.course.id
+        ENROLLMENTS.add((course_id, "student-id"))
+        row = self._seed_assignment(course_id, "Lab", days=1)
+        SUBMISSION_ROWS.append({
+            "assignment_id": row["id"], "student_id": "student-id", "file_path": "",
+            "file_name": "", "comment": "Done",
+            "submitted_at": datetime.now(timezone.utc).isoformat(),
+        })
+        course_view.back_btn.invoke()
+        self.app.views["TeacherDashboardView"].courses_frame.winfo_children()[0].invoke()
+        course_view.assignment_buttons["/Lab"].invoke()
+        view = self.app.views["AssignmentView"]
+        view.grade_entries["student-id"].variable.set("8")
+
+        pending = []
+        self.app.run_in_background = lambda work, on_done: pending.append((work, on_done))
+        with mock.patch("app.views.assignment_view.save_grade", fake_save_grade):
+            view._on_grade("student-id", "testuser")
+            work, on_done = pending.pop()
+            self.app.run_in_background = run_now
+            view._load()
+            on_done(work(), None)
+
+        self.assertTrue(view.grade_buttons["student-id"].winfo_exists())
+
     def test_grade_helpers_and_summary(self) -> None:
         from app.assignments import Assignment, Submission, format_grade, grade_summary, parse_grade
         due = datetime.now(timezone.utc)
@@ -1388,6 +1415,24 @@ class TestApplication(unittest.TestCase):
             self.assertTrue(self.app.coach.winfo_manager())
             self.app.coach.turn_off()
             self.assertFalse(settings.current.walkthrough)
+
+    def test_tutorial_note_turns_walkthrough_on(self) -> None:
+        with mock.patch.object(settings, "current", settings.Settings()):
+            home = self.app.views["HomeView"]
+            self.app.set_setting("walkthrough", False)
+            self.app.update()
+            self.assertIn("tutorial", home.tutorial_note.cget("text"))
+            self.assertEqual(home.tutorial_note.winfo_manager(), "place")
+            self.assertEqual(home.walkthrough_label.winfo_manager(), "")
+
+            home.tutorial_note.invoke()
+            self.assertTrue(settings.current.walkthrough)
+            self.assertTrue(home.walkthrough_var.get())
+            self.assertEqual(home.tutorial_note.winfo_manager(), "")
+            self.assertEqual(home.walkthrough_label.winfo_manager(), "pack")
+
+            self.app.coach.turn_off()
+            self.assertEqual(home.tutorial_note.winfo_manager(), "place")
 
     def test_calendar_marks_due_dates_across_courses(self) -> None:
         self._enroll_test_student()

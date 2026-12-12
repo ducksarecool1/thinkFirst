@@ -35,6 +35,7 @@ ROW_ICON = (30, 34)
 MARK_COLORS = {
     "overdue": config.COLOR_ERROR, "due": config.COLOR_ACCENT, "done": config.COLOR_BORDER,
 }
+# PostgREST "not in the schema cache" / Postgres "undefined table": the script was never run
 MISSING_TABLE = ("PGRST205", "42P01")
 NO_COURSES = "No courses yet"
 TEACHER_LEGEND = (
@@ -246,7 +247,7 @@ class CourseListView(BaseView):
     def _on_courses_loaded(
         self, load_id: int, rows: list[dict] | None, error: SupabaseError | None
     ) -> None:
-        if load_id != self._load_id:
+        if load_id != self._load_id:  # a newer load started since, this answer is stale
             return
         if error is not None:
             self._show_courses([], course_error_text(error))
@@ -261,6 +262,7 @@ class CourseListView(BaseView):
         self.courses = courses
         self.courses_message.configure(text=message)
         if message:
+            # a CTkScrollableFrame is packed through its outer frame, so that's what to go before
             self.courses_message.pack(anchor="w", before=self.courses_frame._parent_frame, pady=(0, 8))
         else:
             self.courses_message.pack_forget()
@@ -294,6 +296,7 @@ class CourseListView(BaseView):
             submissions = fetch_all_submissions(url, key, token)
             students = fetch_students(url, key, token) if is_teacher else []
             enrollments = fetch_enrollments(url, key, token) if is_teacher else []
+            # no posts table yet shouldn't take the whole dashboard down with it
             try:
                 posts = fetch_posts(url, key, token)
             except SupabaseError as exc:
@@ -364,7 +367,7 @@ class CourseListView(BaseView):
             course = post.course_title or "your course"
             kicker = f"You posted to {course}" if mine else f"Your teacher posted in {course}"
             label = ctk.CTkLabel(
-                bubble, text=kicker, font=(config.FONT_SANS, 12, "bold"),
+                bubble, text=kicker, font=(config.FONT_SANS_BOLD, 12, "bold"),
                 text_color=config.COLOR_ACCENT_SOFT, anchor="w",
             )
             label.pack(anchor="w", padx=26, pady=(14, 0))
@@ -384,6 +387,7 @@ class CourseListView(BaseView):
         when.pack(side="left")
         clickable += [text, when, foot]
         if mine:
+            # the command needs the button itself, so it gets set right after
             delete = ui.link_button(foot, "Delete", lambda: None, font=config.FONT_SMALL)
             delete.configure(command=lambda b=delete, p=post: self._ask_delete(b, p))
             delete.pack(side="right")
@@ -405,6 +409,7 @@ class CourseListView(BaseView):
         labels: dict[str, Course] = {}
         for course in self.courses:
             label = course.title
+            # the menu only knows text, so two courses with one title need telling apart somehow
             while label in labels:
                 label += " "
             labels[label] = course
@@ -621,6 +626,7 @@ class CourseListView(BaseView):
                                assignment_id, student_id, grade),
             lambda _row, error: self._on_grade_saved(submission, grade, error),
         )
+        # shown straight away; _on_grade_saved redraws the book from what actually saved
         late = "L" if submission.is_late(assignment) else ""
         shown = format_number(grade) if grade is not None else "✓"
         return Cell(shown, tone="muted", badge=late, key=key,
@@ -661,7 +667,7 @@ class CourseListView(BaseView):
         self.day_heading.configure(text=f"Due {when}")
         if self._calendar_message:
             ui.body_label(self.day_list, "Nothing to show yet.", muted=True).pack(anchor="w", padx=6)
-            self.overdue_heading.pack_forget()
+            self._show_overdue(False)
             return
         items = activity.due_on(day, self.assignments, self.submissions, self.is_teacher)
         if not items:
@@ -671,12 +677,18 @@ class CourseListView(BaseView):
         _assigned, overdue = activity.calendar_lists(
             self.assignments, self.submissions, self.is_teacher
         )
-        if overdue:
-            self.overdue_heading.pack(anchor="w", padx=6, pady=(8, 0), before=self.overdue_list)
-        else:
-            self.overdue_heading.pack_forget()
+        self._show_overdue(bool(overdue))
         for assignment in overdue:
             self._add_calendar_row(self.overdue_list, assignment, "overdue", with_date=True)
+
+    def _show_overdue(self, shown: bool) -> None:
+        # the list goes too, not just its heading: an empty CTkFrame still asks for its default
+        # 200px and pushes the side panel into scrolling over nothing
+        for widget in (self.overdue_heading, self.overdue_list):
+            widget.pack_forget()
+        if shown:
+            self.overdue_heading.pack(anchor="w", padx=6, pady=(8, 0))
+            self.overdue_list.pack(fill="x")
 
     def _add_calendar_row(
         self, frame, assignment: Assignment, state: str, with_date: bool = False
