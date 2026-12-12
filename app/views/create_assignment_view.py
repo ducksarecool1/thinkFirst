@@ -18,7 +18,7 @@ from app.views.base_view import BaseView
 from app.widgets import ui
 from app.widgets.calendar import MonthCalendar
 
-INSTRUCTIONS_HEIGHT = 110
+INSTRUCTIONS_HEIGHT = 110  # the least it gets; it grows with the window
 NO_FOLDER = "Materials (no folder)"
 
 
@@ -32,10 +32,12 @@ class CreateAssignmentView(BaseView):
         body = ctk.CTkFrame(self, fg_color="transparent")
         body.pack(fill="both", expand=True)
         body.columnconfigure(0, weight=1)
+        body.rowconfigure(0, weight=1)
 
         form = ctk.CTkFrame(body, fg_color="transparent")
         form.grid(row=0, column=0, sticky="nsew", padx=(0, config.PADDING))
         form.columnconfigure(1, weight=1)
+        form.rowconfigure(1, weight=1)  # spare height goes to the instructions box
 
         self.title_var = tk.StringVar()
         ui.body_label(form, "Title").grid(row=0, column=0, sticky="w", padx=(0, 8), pady=(0, 8))
@@ -46,7 +48,7 @@ class CreateAssignmentView(BaseView):
             row=1, column=0, sticky="nw", padx=(0, 8), pady=(0, 8)
         )
         self.instructions_box = ui.textbox(form, INSTRUCTIONS_HEIGHT)
-        self.instructions_box.grid(row=1, column=1, sticky="ew", pady=(0, 8))
+        self.instructions_box.grid(row=1, column=1, sticky="nsew", pady=(0, 8))
         self.instructions_box.bind("<Key>", lambda _e: ui.clear_invalid(self.instructions_box))
 
         ui.body_label(form, "Folder").grid(row=2, column=0, sticky="w", padx=(0, 8), pady=(0, 8))

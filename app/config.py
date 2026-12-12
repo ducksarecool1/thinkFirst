@@ -40,7 +40,7 @@ SUPABASE_ANON_KEY = os.environ.get("SUPABASE_ANON_KEY", _env_file.get("SUPABASE_
 DEBUG_LOGIN = os.environ.get("THINKFIRST_DEBUG_LOGIN") == "1"
 
 FONTS_DIR = ASSETS_DIR / "fonts"
-BUNDLED_FONTS = ("DMSans-Medium.ttf", "DMSans-Bold.ttf")
+BUNDLED_FONTS = ("DMSans-Medium.ttf", "DMSans-MediumItalic.ttf", "DMSans-Bold.ttf")
 
 
 def load_bundled_fonts() -> None:
@@ -61,10 +61,11 @@ load_bundled_fonts()
 
 FONT_HANDWRITTEN = "Ink Free"
 # Tk can only ask for normal or bold, so Medium has to come in as a family of its own.
-# Bold text uses the real DM Sans Bold: "DM Sans Medium" + bold is a smeared fake bold
+# Bold text uses the real DM Sans Bold: "DM Sans Medium" + bold is a smeared fake bold.
+# The italic file shows up in Tk as its own family too, so ask for it by that name
 FONT_SANS = "DM Sans Medium"
 FONT_SANS_BOLD = "DM Sans"
-FONT_SANS_LIGHT = "Segoe UI Semilight"
+FONT_SANS_ITALIC = "DM Sans Medium Italic"
 
 FONT_DISPLAY = (FONT_HANDWRITTEN, 46)
 FONT_TITLE = (FONT_HANDWRITTEN, 36)
@@ -72,9 +73,9 @@ FONT_HEADING = (FONT_HANDWRITTEN, 26)
 FONT_CARD_TITLE = (FONT_HANDWRITTEN, 22)
 FONT_BODY = (FONT_SANS, 14)
 FONT_SMALL = (FONT_SANS, 12)
-FONT_NOTE = (FONT_SANS, 13, "italic")
-FONT_ROLE = (FONT_SANS_LIGHT, 34)
-FONT_CODE = (FONT_SANS_LIGHT, 56)
+FONT_NOTE = (FONT_SANS_ITALIC, 13)
+FONT_ROLE = (FONT_SANS, 34)
+FONT_CODE = (FONT_SANS, 56)
 PADDING = 16
 
 COLOR_BG = "#1c2120"

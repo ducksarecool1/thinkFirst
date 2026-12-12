@@ -38,6 +38,7 @@ STROKE_SPREAD = 0.8  # each extra stroke of a border wobbles this much more than
 SUPERSAMPLE = 4  # smooth lines are drawn this many times bigger, then scaled down
 RENDER_BUDGET_MS = 10  # smooth-line rendering per animator tick, so a busy screen never stalls
 RENDER_TILE = 120  # px; smooth lines are rendered in pieces about this size (see render_stroke)
+CURVED_JOINTS_UP_TO = 150  # spline points in a whole line; see _render_piece
 
 LOGO_CROP = (40, 12, 562, 196)
 # traced off logo_text.png in the image's own pixels, LOGO_CROP gets taken off later
@@ -510,6 +511,7 @@ def render_stroke(coords: Sequence[float], color: str, width: float):
     both have round ends there, so the seam doesn't show
     """
     points = bspline(list(zip(coords[0::2], coords[1::2])))
+    curved = len(points) <= CURVED_JOINTS_UP_TO
     pieces, run = [], [points[0]]
     left = right = points[0][0]
     top = bottom = points[0][1]
@@ -518,16 +520,16 @@ def render_stroke(coords: Sequence[float], color: str, width: float):
         left, right = min(left, point[0]), max(right, point[0])
         top, bottom = min(top, point[1]), max(bottom, point[1])
         if right - left > RENDER_TILE or bottom - top > RENDER_TILE:
-            pieces.append(_render_piece(run, color, width))
+            pieces.append(_render_piece(run, color, width, curved))
             run = [point]
             left = right = point[0]
             top = bottom = point[1]
     if len(run) > 1:
-        pieces.append(_render_piece(run, color, width))
+        pieces.append(_render_piece(run, color, width, curved))
     return pieces
 
 
-def _render_piece(points: list[tuple[float, float]], color: str, width: float):
+def _render_piece(points: list[tuple[float, float]], color: str, width: float, curved: bool):
     # drawn as a coverage mask at SUPERSAMPLE times the size and averaged back down, then used
     # as the alpha of a solid colour. Drawing the colour onto a transparent image and shrinking
     # that would average in the transparent black and leave a dark fringe
@@ -542,9 +544,11 @@ def _render_piece(points: list[tuple[float, float]], color: str, width: float):
     draw = ImageDraw.Draw(mask)
     scaled = [((x - x0) * ss, (y - y0) * ss) for x, y in points]
     line_width = max(1, round(width * ss))
-    # no joint="curve": it draws a pie slice per vertex in Python and tripled the render time.
-    # the spline points sit close enough together that plain joints leave no visible notch
-    draw.line(scaled, fill=255, width=line_width)
+    # joint="curve" draws a pie slice per vertex in Python, which tripled the render time of a
+    # panel outline. Long gentle lines don't need it, the spline points are close enough that
+    # plain joints leave no notch. Short fat ones do: the switch knob is a tight little loop
+    # and came out spiky without it
+    draw.line(scaled, fill=255, width=line_width, joint="curve" if curved else None)
     radius = line_width / 2
     for x, y in (scaled[0], scaled[-1]):  # PIL has no round caps
         draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill=255)
@@ -577,6 +581,10 @@ class Stroke:
         self._wanted: tuple | None = None
         self._wanted_still = False
         self._cache: OrderedDict = OrderedDict()
+        # the images the canvas items point at right now. The cache can drop an entry while
+        # it's still on screen, and a PhotoImage nobody holds is deleted from Tk, after which
+        # touching the item that used it fails with "image doesn't exist"
+        self._shown: list = []
 
     def draw(self, coords: Sequence[float], color: str, width: float, still: bool) -> None:
         if len(coords) < 4:
@@ -632,7 +640,8 @@ class Stroke:
             self.canvas.coords(item, x0, y0)
             self.canvas.itemconfigure(item, image=photo, state="normal")
         for item in self.images[len(entry):]:
-            self.canvas.itemconfigure(item, state="hidden")
+            self.canvas.itemconfigure(item, image="", state="hidden")
+        self._shown = entry
         self.canvas.itemconfigure(self.line, state="hidden")
 
     def _hide_images(self) -> None:
@@ -1073,6 +1082,114 @@ class ArrowNote(tk.Canvas):
             head = stroke_points(self._head_samples, self._head_jitter, amplitude * 0.5, frame,
                                  head_reveal)
         self._head.draw(head, self.color, width, still)
+
+
+class SketchSwitch(tk.Canvas):
+    """An on/off switch drawn like the rest: a wobbly pill with a scribbled-in knob
+
+    Tied to a BooleanVar both ways. Setting the variable from elsewhere (the View menu) slides
+    the knob over too
+    """
+
+    SLIDE_MS = 260
+
+    def __init__(
+        self,
+        master,
+        variable: tk.BooleanVar,
+        command: Callable[[], None] | None = None,
+        width: float = 66,
+        height: float = 30,
+    ) -> None:
+        scale = self.scale = scaling(master)
+        self.variable = variable
+        self.command = command
+        self.size = (width, height)
+        self.progress = 1.0 if variable.get() else 0.0
+        super().__init__(master, width=width * scale, height=height * scale,
+                         bg=background_of(master), highlightthickness=0, bd=0, cursor="hand2")
+        # stacking order is creation order: fill under outline under knob
+        self._fill = Stroke(self)
+        self._outline = Stroke(self)
+        self._knob = Stroke(self)
+        self._track_samples = self._make_track()
+        self._knob_jitter = Jitter()
+        self.drawable = _CanvasDrawable(self, self._redraw, amplitude=0.6)
+        self.drawable.safe_redraw()
+        variable.trace_add("write", lambda *_a: self._slide())
+        self.bind("<Button-1>", lambda _e: self.toggle(), add="+")
+        self.bind("<Enter>", lambda _e: self.drawable.kick(0.4), add="+")
+
+    def get(self) -> bool:
+        return bool(self.variable.get())
+
+    def select(self) -> None:
+        self.variable.set(True)
+
+    def deselect(self) -> None:
+        self.variable.set(False)
+
+    def toggle(self) -> None:
+        self.variable.set(not self.get())
+        if self.command is not None:
+            self.command()
+
+    def _make_track(self) -> list:
+        width, height = (v * self.scale for v in self.size)
+        inset = 2.5 * self.scale
+        outline = rounded_outline(inset, inset, width - inset, height - inset, height)
+        # walk on a little past the start so the pen overlaps itself where it closes
+        return resample(outline, 4 * self.scale, extra=8 * self.scale)
+
+    def _slide(self) -> None:
+        start, target = self.progress, 1.0 if self.get() else 0.0
+        if start == target:
+            return
+
+        def step(t: float) -> None:
+            self.progress = start + (target - start) * t
+            self.drawable.safe_redraw()
+
+        self.drawable.animator.tween(self.SLIDE_MS, step, ease_out_expo, key=(id(self), "slide"))
+
+    def _redraw(self) -> None:
+        drawable = self.drawable
+        scale = self.scale
+        width, height = (v * scale for v in self.size)
+        p = self.progress
+        frame = drawable.frame()
+        # a frame mid-slide is a one-off, so only a resting switch gets the smooth render
+        still = drawable.settled() and p in (0.0, 1.0)
+        amplitude = drawable.amplitude(0.6 * scale)
+        middle = height / 2
+        knob_radius = middle - 6 * scale
+        left, right = middle, width - middle
+        knob_x = left + (right - left) * p
+
+        # the filled part of the track is one fat stroke from the left end to the knob
+        fill_width = height - 9 * scale
+        if p > 0.02:
+            self._fill.draw([left, middle, max(left + 1, knob_x), middle],
+                            mix(background_of(self), config.COLOR_ACCENT, 0.32 * p),
+                            fill_width, still)
+        else:
+            self._fill.draw([], "", 1, still)
+
+        outline = stroke_points(self._track_samples, drawable.jitter, amplitude, frame,
+                                drawable.reveal)
+        self._outline.draw(outline, mix(config.COLOR_BORDER, config.COLOR_ACCENT, p),
+                           1.6 * scale, still)
+
+        # a ring as wide as its own radius is a solid disc, and Stroke draws that smoothly
+        ring = []
+        for i in range(19):
+            angle = 2 * math.pi * i / 16  # 18 steps over 16ths: goes round once and a bit
+            ring.append((knob_x + knob_radius / 2 * math.cos(angle),
+                         middle + knob_radius / 2 * math.sin(angle)))
+        knob = stroke_points(resample(ring, 2 * scale), self._knob_jitter, amplitude * 0.5,
+                             frame, drawable.reveal)
+        self._knob.draw(knob, mix(config.COLOR_TEXT_MUTED, config.COLOR_ACCENT, p),
+                        knob_radius, still)
 
 
 class RichText(tk.Canvas):

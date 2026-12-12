@@ -21,9 +21,11 @@ class MonthCalendar(ctk.CTkFrame):
         cell_size: int = 36,
         today: date | None = None,
         title_font: tuple = config.FONT_HEADING,
+        on_month: Callable[[int, int], None] | None = None,
     ) -> None:
         super().__init__(master, fg_color="transparent")
         self.on_pick = on_pick
+        self.on_month = on_month  # (year, month) whenever the arrows change the month shown
         self.cell_size = cell_size
         self.today = today or date.today()
         self.selected: date | None = None
@@ -71,6 +73,8 @@ class MonthCalendar(ctk.CTkFrame):
     def step_month(self, delta: int) -> None:
         index = self.year * 12 + (self.month - 1) + delta
         self.show_month(index // 12, index % 12 + 1)
+        if self.on_month:
+            self.on_month(self.year, self.month)
 
     def set_marks(self, days: Iterable[date], colors: dict[date, str] | None = None) -> None:
         self.marks = set(days)
@@ -108,14 +112,14 @@ class MonthCalendar(ctk.CTkFrame):
             fg, text_color = config.COLOR_ACCENT, config.COLOR_ON_ACCENT
         else:
             fg, text_color = "transparent", config.COLOR_TEXT
-        weight = "bold" if is_today or marked else "normal"
+        strong = is_today or marked
         button = ctk.CTkButton(
             self.grid_frame,
             text=str(day.day),
             width=self.cell_size,
             height=self.cell_size - 6,
             corner_radius=12,
-            font=(config.FONT_SANS, 13, weight),
+            font=(config.FONT_SANS_BOLD, 13, "bold") if strong else (config.FONT_SANS, 13),
             fg_color=fg,
             hover_color=config.COLOR_ACCENT_SOFT if picked else config.COLOR_HOVER,
             text_color=text_color,

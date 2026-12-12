@@ -1,3 +1,4 @@
+import calendar
 from datetime import date, datetime
 
 import customtkinter as ctk
@@ -38,15 +39,43 @@ class CalendarView(BaseView):
         body.columnconfigure(1, weight=1)
         body.rowconfigure(0, weight=1)
 
-        month_panel = ui.panel(body)
-        month_panel.grid(row=0, column=0, sticky="n", padx=(0, config.PADDING))
+        left = ctk.CTkFrame(body, fg_color="transparent")
+        left.grid(row=0, column=0, sticky="ns", padx=(0, config.PADDING))
+        month_panel = ui.panel(left)
+        month_panel.pack(fill="x")
         self.calendar = MonthCalendar(month_panel, on_pick=lambda _d: self._refresh_lists(),
-                                      cell_size=44)
+                                      cell_size=44, on_month=lambda _y, _m: self._refresh_summary())
         self.calendar.pack(padx=18, pady=(16, 10))
         self.message_label = ui.body_label(month_panel, muted=True, wraplength=320)
         self.message_label.pack(anchor="w", padx=18, pady=(0, 16))
 
-        lists_panel = ui.panel(body)
+        # the month in numbers, in the space under the grid
+        summary = self.summary_panel = ui.panel(left)
+        summary.pack(fill="both", expand=True, pady=(config.PADDING, 0))
+        self.summary_heading = ctk.CTkLabel(
+            summary, text="", font=config.FONT_CARD_TITLE, text_color=config.COLOR_TEXT
+        )
+        self.summary_heading.pack(anchor="w", padx=18, pady=(10, 2))
+        counts = ctk.CTkFrame(summary, fg_color="transparent")
+        counts.pack(fill="x", padx=18)
+        self.summary_counts = {}
+        for column, (key, label, color) in enumerate((
+            ("total", "due", config.COLOR_TEXT),
+            ("ahead", "still to come", config.COLOR_ACCENT_SOFT),
+            ("past", "past due date", config.COLOR_TEXT_MUTED),
+        )):
+            counts.columnconfigure(column, weight=1)
+            number = ctk.CTkLabel(counts, text="0", font=config.FONT_HEADING, text_color=color,
+                                  height=30)
+            number.grid(row=0, column=column, sticky="w")
+            ui.body_label(counts, label, muted=True, font=config.FONT_SMALL).grid(
+                row=1, column=column, sticky="nw"
+            )
+            self.summary_counts[key] = number
+        self.summary_next = ui.body_label(summary, muted=True, wraplength=320)
+        self.summary_next.pack(anchor="w", padx=18, pady=(6, 12))
+
+        lists_panel = self.lists_panel = ui.panel(body)
         lists_panel.grid(row=0, column=1, sticky="nsew")
         lists = ui.scrollable(lists_panel)
         lists.pack(fill="both", expand=True, padx=12, pady=12)
@@ -133,6 +162,25 @@ class CalendarView(BaseView):
             ui.body_label(self.upcoming_list, "Nothing coming up.", muted=True).pack(anchor="w")
         for assignment in upcoming:
             self._add_row(self.upcoming_list, assignment, show_day=True)
+        self._refresh_summary()
+
+    def _refresh_summary(self) -> None:
+        year, month = self.calendar.year, self.calendar.month
+        self.summary_heading.configure(text=f"{calendar.month_name[month]} at a glance")
+        now = datetime.now().astimezone()
+        in_month = [a for a in self.assignments
+                    if (a.due_date.year, a.due_date.month) == (year, month)]
+        ahead = [a for a in in_month if a.due_at >= now]
+        self.summary_counts["total"].configure(text=str(len(in_month)))
+        self.summary_counts["ahead"].configure(text=str(len(ahead)))
+        self.summary_counts["past"].configure(text=str(len(in_month) - len(ahead)))
+        if ahead:
+            first = min(ahead, key=lambda a: a.due_at)
+            self.summary_next.configure(text=f"Next up: {first.title}, {format_due(first.due_at)}")
+        elif in_month:
+            self.summary_next.configure(text="Everything this month is past its due date.")
+        else:
+            self.summary_next.configure(text="Nothing is due this month.")
 
     def _add_row(self, frame, assignment: Assignment, show_day: bool = False) -> None:
         """The title as a button, then when it is due in grey beside it"""

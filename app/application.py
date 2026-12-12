@@ -34,6 +34,9 @@ class Application(ctk.CTk):
     def __init__(self) -> None:
         ctk.set_appearance_mode("dark")
         ctk.set_default_color_theme("blue")
+        # anything built without a font of its own (dropdown lists, the CTk dialogs) would
+        # otherwise come out in Roboto, or whatever Windows swaps in when that's missing
+        ctk.ThemeManager.theme["CTkFont"]["family"] = config.FONT_SANS
         super().__init__(fg_color=config.COLOR_BG)
         self.title(config.APP_NAME)
         self.geometry(config.WINDOW_SIZE)
@@ -142,6 +145,8 @@ class Application(ctk.CTk):
         if home is not None and hasattr(home, "walkthrough_var"):
             home.walkthrough_var.set(settings.current.walkthrough)
         if name == "walkthrough":
+            if value:
+                self.coach.reset()  # switched back on: every screen's tour plays again
             view = self.views.get(self.current_view or "")
             self.coach.show_for(view.coach_key() if view is not None else "")
 

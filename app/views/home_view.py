@@ -6,7 +6,9 @@ from app import config, saved_session, settings
 from app.services import SupabaseError, fetch_profile, refresh_session, sign_in
 from app.views.base_view import BaseView
 from app.widgets import ui
-from app.widgets.sketch import ArrowNote, LogoMark, RichText, WavyDivider, hop, sketch
+from app.widgets.sketch import (
+    ArrowNote, LogoMark, RichText, SketchSwitch, WavyDivider, hop, sketch,
+)
 
 ROLE_VIEWS = {
     "student": "DashboardView",
@@ -92,11 +94,8 @@ class HomeView(BaseView):
         guide = ctk.CTkFrame(top, fg_color="transparent")
         guide.grid(row=0, column=0, sticky="nw", padx=(8, 0), pady=(6, 0))
         self.walkthrough_var = tk.BooleanVar(value=settings.current.walkthrough)
-        self.walkthrough_switch = ctk.CTkSwitch(
-            guide, text="", variable=self.walkthrough_var, width=70,
-            switch_width=66, switch_height=30, corner_radius=15, border_width=2,
-            fg_color=config.COLOR_BORDER, progress_color=config.COLOR_ACCENT,
-            button_color="#050606", button_hover_color="#000000",
+        self.walkthrough_switch = SketchSwitch(
+            guide, self.walkthrough_var,
             command=lambda: self.app.set_setting("walkthrough", self.walkthrough_var.get()),
         )
         self.walkthrough_switch.pack(anchor="w")

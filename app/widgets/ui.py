@@ -215,6 +215,70 @@ def _hide_idle_scrollbar(frame: ctk.CTkScrollableFrame) -> None:
     canvas.bind("<Configure>", later, add="+")
 
 
+EMPTY_PICTURES = {
+    config.GRAD_CAP_FILE: (112, 92),
+    config.CLASSROOM_FILE: (110, 111),
+    config.ASSIGNMENT_ICON_FILE: (70, 80),
+}
+
+
+class EmptyState(ctk.CTkFrame):
+    """What an empty list shows instead of a blank panel: a picture, the message, and the
+    button for the obvious next step when there is one
+
+    The message's first sentence becomes the handwritten title and the rest goes underneath,
+    so existing one-line messages work as they are
+    """
+
+    def __init__(self, master, picture: str, action_text: str = "", action=None) -> None:
+        super().__init__(master, fg_color="transparent")
+        self.picture = ctk.CTkLabel(self, text="", image=image(picture, EMPTY_PICTURES[picture]))
+        self.picture.pack(pady=(0, 10))
+        self.title = ctk.CTkLabel(self, text="", font=config.FONT_HEADING,
+                                  text_color=config.COLOR_TEXT, wraplength=480)
+        self.title.pack()
+        self.detail = ctk.CTkLabel(self, text="", font=config.FONT_BODY, justify="center",
+                                   text_color=config.COLOR_TEXT_MUTED, wraplength=420)
+        self.button = primary_button(self, action_text, action) if action else None
+
+    def set_text(self, text: str) -> None:
+        first, _, rest = text.partition(". ")
+        self.title.configure(text=first.rstrip("."))
+        self.detail.configure(text=rest)
+        self.detail.pack_forget()
+        if self.button is not None:
+            self.button.pack_forget()
+        if rest:
+            self.detail.pack(pady=(4, 0))
+        if self.button is not None:
+            self.button.pack(pady=(16, 0))
+
+    def cget(self, key):
+        if key == "text":
+            return " ".join(t for t in (self.title.cget("text"), self.detail.cget("text")) if t)
+        return super().cget(key)
+
+
+def show_body(content, empty: EmptyState, text: str, label=None, label_pad: int = 8) -> None:
+    """One area of a list screen: the content, with a status line above it while there is
+    one, or the empty state in its place when the list has nothing to show
+
+    `text` is the empty-state message; pass "" to show the content (and the label, if it has
+    text in it)
+    """
+    for widget in (label, content, empty):
+        if widget is not None:
+            widget.pack_forget()
+    if text:
+        empty.set_text(text)
+        # pady pulls it up a bit: dead centre reads as sitting low
+        empty.pack(expand=True, pady=(0, 48))
+        return
+    if label is not None and label.cget("text"):
+        label.pack(anchor="w", pady=(0, label_pad))
+    content.pack(fill="both", expand=True)
+
+
 def mark_invalid(*widgets) -> None:
     """Outline each field the error is about in pink, shake it and focus the first one"""
     for widget in widgets:
@@ -255,27 +319,33 @@ def fill_course_grid(frame, courses: list[Course], on_open: Callable[[Course], N
     for child in frame.winfo_children():
         child.destroy()
 
-    width, height = COURSE_CARD_SIZE
     for index, course in enumerate(courses):
         row, col = divmod(index, COURSE_GRID_COLUMNS)
-        card = ctk.CTkButton(
-            frame,
-            text=course.title,
-            command=lambda c=course: on_open(c),
-            width=width,
-            height=height,
-            corner_radius=config.RADIUS_CARD,
-            font=config.FONT_CARD_TITLE,
-            fg_color="transparent",
-            hover_color=config.COLOR_HOVER,
-            text_color=config.COLOR_TEXT,
-            border_width=0,
-            border_color=config.COLOR_BORDER,
-        )
-        sketch(card, width=1.4, hover=True, hover_color=config.COLOR_ACCENT)
+        card = course_card(frame, course.title, lambda c=course: on_open(c))
         card.grid(
             row=row, column=col, padx=(0, config.PADDING), pady=(0, config.PADDING), sticky="nw"
         )
+
+
+def course_card(master, title: str, command=None) -> ctk.CTkButton:
+    """A course as it appears in the course grid"""
+    width, height = COURSE_CARD_SIZE
+    card = ctk.CTkButton(
+        master,
+        text=title,
+        command=command,
+        width=width,
+        height=height,
+        corner_radius=config.RADIUS_CARD,
+        font=config.FONT_CARD_TITLE,
+        fg_color="transparent",
+        hover_color=config.COLOR_HOVER,
+        text_color=config.COLOR_TEXT,
+        border_width=0,
+        border_color=config.COLOR_BORDER,
+    )
+    sketch(card, width=1.4, hover=True, hover_color=config.COLOR_ACCENT)
+    return card
 
 
 def _load(path) -> Image.Image:

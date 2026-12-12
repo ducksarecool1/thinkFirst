@@ -17,6 +17,7 @@ from app.application import Application
 from app.courses import MAX_TITLE_LENGTH, Course
 from app.services import SupabaseError, supabase_client
 from app.widgets import ui
+from app.widgets.sketch import SketchSwitch
 
 ACCOUNTS = {
     "student@example.com": ("testpass", "student-id", {"username": "testuser", "role": "student"}),
@@ -352,6 +353,11 @@ class TestApplication(unittest.TestCase):
         for patch in patches:
             patch.start()
             self.addCleanup(patch.stop)
+        # settings.current was read at import from this machine's real settings file. Start
+        # every test from the defaults instead (SETTINGS_FILE now points at an empty folder)
+        defaults = mock.patch.object(settings, "current", settings.load())
+        defaults.start()
+        self.addCleanup(defaults.stop)
 
         self.app = Application()
         self.app.withdraw()
@@ -1412,7 +1418,7 @@ class TestApplication(unittest.TestCase):
 
             self.app.set_setting("walkthrough", True)
             self.assertTrue(self.app.views["HomeView"].walkthrough_var.get())
-            self.assertTrue(self.app.coach.winfo_manager())
+            self.assertTrue(self.app.coach.active)
             self.app.coach.turn_off()
             self.assertFalse(settings.current.walkthrough)
 
@@ -1433,6 +1439,120 @@ class TestApplication(unittest.TestCase):
 
             self.app.coach.turn_off()
             self.assertEqual(home.tutorial_note.winfo_manager(), "place")
+
+    def test_walkthrough_switch_follows_the_setting_both_ways(self) -> None:
+        # animations off, so the knob lands straight away instead of sliding over frames
+        with mock.patch.object(settings, "current", settings.Settings(animations=False)):
+            switch = self.app.views["HomeView"].walkthrough_switch
+            self.assertIsInstance(switch, SketchSwitch)
+            switch.toggle()
+            self.assertTrue(settings.current.walkthrough)
+            self.assertEqual(switch.progress, 1.0)
+
+            self.app.set_setting("walkthrough", False)  # the View menu does this
+            self.assertFalse(switch.get())
+            self.assertEqual(switch.progress, 0.0)
+
+    def test_guided_tour_steps_through_each_screen(self) -> None:
+        with mock.patch.object(settings, "current", settings.Settings(animations=False)):
+            home = self.app.views["HomeView"]
+            coach = self.app.coach
+            self.app.set_setting("walkthrough", True)
+            self.assertTrue(coach.active)
+            self.assertIs(coach.target(), home.student_btn)
+
+            titles = []
+            while coach.active:
+                titles.append(coach.step_title)
+                coach.next()
+            self.assertEqual(titles, ["I'm a student", "I'm a teacher", "This tour"])
+            self.assertIn("HomeView:choose", coach.dismissed)
+
+            # the next screen has its own tour
+            home.student_btn.invoke()
+            self.assertEqual(coach.key, "HomeView:login")
+            self.assertIs(coach.target(), home.email_entry)
+            coach.next()
+            coach.next()
+            coach.back()
+            self.assertEqual(coach.step_title, "Password")
+            coach.skip()
+            self.assertFalse(coach.active)
+
+            # once seen, a screen's tour stays away, until the walkthrough is switched back on
+            home.show_step("choose")
+            self.assertFalse(coach.active)
+            self.app.set_setting("walkthrough", False)
+            self.app.set_setting("walkthrough", True)
+            self.assertTrue(coach.active)
+            self.assertEqual(coach.key, "HomeView:choose")
+
+    def test_tour_leaves_out_what_this_user_cannot_see(self) -> None:
+        self._enroll_test_student()
+        self._login("student", "student@example.com", "testpass")
+        self.app.views["DashboardView"].courses_frame.winfo_children()[0].invoke()
+        course_view = self.app.views["CourseView"]
+        with mock.patch.object(settings, "current", settings.Settings(animations=False)):
+            self.app.set_setting("walkthrough", True)
+            targets = [widget for widget, _title, _text in self.app.coach.steps]
+        self.assertIn(course_view.contrast_box, targets)
+        self.assertNotIn(course_view.add_students_btn, targets)  # teacher only
+        self.assertNotIn(course_view.folder_controls, targets)
+
+    def test_empty_course_list_shows_picture_and_next_step(self) -> None:
+        self._login("teacher", "teacher@example.com", "teacherpass")
+        dashboard = self.app.views["TeacherDashboardView"]
+        self.assertEqual(dashboard.courses_empty.winfo_manager(), "pack")
+        self.assertEqual(dashboard.courses_frame._parent_frame.winfo_manager(), "")
+        self.assertIn("No courses yet", dashboard.courses_empty.cget("text"))
+
+        dashboard.courses_empty.button.invoke()
+        self.assertEqual(self.app.current_view, "CreateCourseView")
+        form = self.app.views["CreateCourseView"]
+        form.title_var.set("Physics")
+        self.assertEqual(form.preview_card.cget("text"), "Physics")
+        form.submit_btn.invoke()
+        self.assertEqual(dashboard.courses_empty.winfo_manager(), "")
+        self.assertEqual(dashboard.courses_frame._parent_frame.winfo_manager(), "pack")
+
+    def test_side_panel_lists_work_coming_up(self) -> None:
+        self._enroll_test_student()
+        row = self._seed_assignment("seed-1", "Sketch", days=3)
+        self._login("student", "student@example.com", "testpass")
+        dashboard = self.app.views["DashboardView"]
+        self.assertEqual(dashboard.upcoming_heading.winfo_manager(), "pack")
+        self.assertIn("Sketch", _label_texts(dashboard.upcoming_list))
+
+        # picking its own day lists it at the top instead, so it leaves Coming up
+        due = datetime.fromisoformat(row["due_at"]).astimezone().date()
+        dashboard.side_calendar.select(due, notify=True)
+        self.assertIn("Sketch", _label_texts(dashboard.day_list))
+        self.assertEqual(dashboard.upcoming_heading.winfo_manager(), "")
+
+    def test_course_page_sums_up_the_course(self) -> None:
+        course_view = self._open_teacher_course()
+        self.assertEqual(course_view.stats_label.cget("text"), "0 assignments  ·  0 folders")
+        self.assertEqual(course_view.image_label.cget("text"), "C")
+        self._add_folder(course_view, "Week 1")
+        self.assertEqual(course_view.stats_label.cget("text"), "0 assignments  ·  1 folder")
+
+    def test_calendar_page_counts_the_month(self) -> None:
+        self._enroll_test_student()
+        row = self._seed_assignment("seed-1", "Sketch", days=2)
+        self._seed_assignment("seed-2", "Leaf study", days=2)
+        self._login("student", "student@example.com", "testpass")
+        self.app.views["DashboardView"].calendar_btn.invoke()
+        page = self.app.views["CalendarView"]
+        due = datetime.fromisoformat(row["due_at"]).astimezone().date()
+        page.calendar.select(due, notify=True)
+
+        counts = {key: label.cget("text") for key, label in page.summary_counts.items()}
+        self.assertEqual(counts, {"total": "2", "ahead": "2", "past": "0"})
+        self.assertTrue(page.summary_next.cget("text").startswith("Next up: "))
+
+        page.calendar.step_month(1)
+        self.assertEqual(page.summary_counts["total"].cget("text"), "0")
+        self.assertEqual(page.summary_next.cget("text"), "Nothing is due this month.")
 
     def test_calendar_marks_due_dates_across_courses(self) -> None:
         self._enroll_test_student()
@@ -1802,6 +1922,17 @@ class TestConfig(unittest.TestCase):
 
     def test_missing_env_file_is_empty(self) -> None:
         self.assertEqual(config.read_env_file(Path("does-not-exist.env")), {})
+
+
+def _label_texts(widget) -> list[str]:
+    """Text of every CTkLabel inside a widget, however deep"""
+    found, stack = [], [widget]
+    while stack:
+        current = stack.pop()
+        stack.extend(current.winfo_children())
+        if isinstance(current, ctk.CTkLabel):
+            found.append(current.cget("text"))
+    return found
 
 
 if __name__ == "__main__":

@@ -30,6 +30,7 @@ from app.widgets.sketch import TabBar, mix, sketch
 
 TABS = ("Updates", "Courses", "Grades", "Study")
 SIDE_WIDTH = 312
+SIDE_UPCOMING = 4  # the side panel has room for about this many before it has to scroll
 BUBBLE_TAIL = 22
 ROW_ICON = (30, 34)
 MARK_COLORS = {
@@ -56,6 +57,7 @@ class CourseListView(BaseView):
     empty_text = "No courses yet."
     no_updates_text = "Nothing new yet."
     courses_heading = "Courses"
+    empty_picture = config.GRAD_CAP_FILE
 
     def build(self) -> None:
         self.columnconfigure(0, weight=1)
@@ -83,6 +85,7 @@ class CourseListView(BaseView):
         self.updates_message.pack(anchor="w")
         self.updates_list = ui.scrollable(updates)
         self.updates_list.pack(fill="both", expand=True)
+        self.updates_empty = ui.EmptyState(updates, self.empty_picture)
 
         courses_tab = self.tab_frames["Courses"]
         courses_bar = ctk.CTkFrame(courses_tab, fg_color="transparent")
@@ -93,6 +96,7 @@ class CourseListView(BaseView):
         self.courses_message = ui.body_label(courses_tab, muted=True)
         self.courses_frame = ui.scrollable(courses_tab)
         self.courses_frame.pack(fill="both", expand=True)
+        self.courses_empty = ui.EmptyState(courses_tab, self.empty_picture, *self.empty_action())
 
         grades = self.tab_frames["Grades"]
         grades_bar = ctk.CTkFrame(grades, fg_color="transparent")
@@ -105,6 +109,7 @@ class CourseListView(BaseView):
         self.grades_summary = ui.body_label(grades_bar, muted=True)
         self.grades_summary.pack(side="left", padx=(14, 0))
         self.grades_message = ui.body_label(grades, muted=True)
+        self.grades_empty = ui.EmptyState(grades, config.ASSIGNMENT_ICON_FILE)
         self.gradebook = Gradebook(
             grades,
             corner="Student" if self.is_teacher else "Assignment",
@@ -123,9 +128,9 @@ class CourseListView(BaseView):
         ).pack(anchor="w")
 
         study = self.tab_frames["Study"]
-        ui.body_label(
-            study, "Study tools are not part of ThinkFirst yet.", muted=True
-        ).pack(anchor="w")
+        study_empty = ui.EmptyState(study, self.empty_picture)
+        study_empty.set_text("Study tools are not part of ThinkFirst yet.")
+        study_empty.pack(expand=True, pady=(0, 48))
 
         self._build_side()
         self.tab_frames["Updates"].pack(fill="both", expand=True)
@@ -175,6 +180,10 @@ class CourseListView(BaseView):
     def build_course_actions(self, bar) -> None:
         """Teacher dashboards put New course here"""
 
+    def empty_action(self) -> tuple:
+        """(button text, command) for the empty course list, or () for no button"""
+        return ()
+
     def _build_side(self) -> None:
         title = ctk.CTkLabel(
             self.side, text="[Calendar]:", font=config.FONT_TITLE, text_color=config.COLOR_TEXT,
@@ -206,6 +215,11 @@ class CourseListView(BaseView):
         self.overdue_heading.pack(anchor="w", padx=6, pady=(8, 0))
         self.overdue_list = ctk.CTkFrame(events, fg_color="transparent")
         self.overdue_list.pack(fill="x")
+        self.upcoming_heading = ctk.CTkLabel(
+            events, text="Coming up", font=config.FONT_CARD_TITLE, text_color=config.COLOR_TEXT,
+            anchor="w",
+        )
+        self.upcoming_list = ctk.CTkFrame(events, fg_color="transparent")
         self.assigned_icon = ui.assignment_icon(ROW_ICON)
         self.overdue_icon = ui.assignment_icon(ROW_ICON, overdue=True)
         self._calendar_message = ""
@@ -261,11 +275,9 @@ class CourseListView(BaseView):
     def _show_courses(self, courses: list[Course], message: str) -> None:
         self.courses = courses
         self.courses_message.configure(text=message)
-        if message:
-            # a CTkScrollableFrame is packed through its outer frame, so that's what to go before
-            self.courses_message.pack(anchor="w", before=self.courses_frame._parent_frame, pady=(0, 8))
-        else:
-            self.courses_message.pack_forget()
+        # a CTkScrollableFrame is packed through its outer frame, so that's what gets swapped
+        ui.show_body(self.courses_frame._parent_frame, self.courses_empty,
+                     message if message == self.empty_text else "", self.courses_message)
         ui.fill_course_grid(self.courses_frame, courses, self._on_open_course)
         if self.is_teacher:
             self._sync_composer()
@@ -340,12 +352,10 @@ class CourseListView(BaseView):
         updates = [] if message else activity.build_updates(
             self.assignments, self.submissions, self.names, self.is_teacher, self.posts
         )
-        text = message or ("" if updates else self.no_updates_text)
-        self.updates_message.configure(text=text)
-        if text:
-            self.updates_message.pack(anchor="w", before=self.updates_list._parent_frame, pady=(0, 6))
-        else:
-            self.updates_message.pack_forget()
+        empty = "" if message or updates else self.no_updates_text
+        self.updates_message.configure(text=message or empty)
+        ui.show_body(self.updates_list._parent_frame, self.updates_empty, empty,
+                     self.updates_message, label_pad=6)
         for index, update in enumerate(updates):
             self._add_bubble(index, update)
 
@@ -523,29 +533,31 @@ class CourseListView(BaseView):
         if self.grades_course_var.get() not in labels:
             self.grades_course_var.set(values[0])
         ui.set_enabled(self.grades_picker, bool(labels))
-        self._show_book(message or ("" if self.books else "No courses yet."))
+        self._show_book(message)
 
     def current_book(self):
         index = self._book_labels.get(self.grades_course_var.get())
         return self.books[index] if index is not None else None
 
     def _show_book(self, message: str = "") -> None:
+        """`message` is a loading or error line; an empty course gets the empty state instead"""
         book = self.current_book()
-        if not message and book is not None:
-            if self.is_teacher and not book.students:
-                message = "No students in this course yet. Add some from the course page."
+        empty = ""
+        if not message:
+            if book is None:
+                empty = "No courses yet."
+            elif self.is_teacher and not book.students:
+                empty = "No students in this course yet. Add some from the course page."
             elif not self.is_teacher and not book.marks:
-                message = "No assignments in this course yet."
+                empty = "No assignments in this course yet."
             elif self.is_teacher and not book.assignments:
-                message = "No assignments in this course yet."
-        if message or book is None:
-            self.grades_message.configure(text=message)
-            self.grades_message.pack(anchor="w", pady=(4, 0))
+                empty = "No assignments in this course yet."
+        self.grades_message.configure(text=message or empty)
+        ui.show_body(self.gradebook, self.grades_empty, empty, self.grades_message, label_pad=4)
+        if message or empty:
             self.gradebook.pack_forget()
             self.grades_summary.configure(text="")
             return
-        self.grades_message.pack_forget()
-        self.gradebook.pack(fill="both", expand=True)
         if self.is_teacher:
             self._show_teacher_book(book)
         else:
@@ -659,7 +671,7 @@ class CourseListView(BaseView):
         self._fill_day()
 
     def _fill_day(self) -> None:
-        for frame in (self.day_list, self.overdue_list):
+        for frame in (self.day_list, self.overdue_list, self.upcoming_list):
             for child in frame.winfo_children():
                 child.destroy()
         day = self.side_calendar.selected or date.today()
@@ -667,28 +679,35 @@ class CourseListView(BaseView):
         self.day_heading.configure(text=f"Due {when}")
         if self._calendar_message:
             ui.body_label(self.day_list, "Nothing to show yet.", muted=True).pack(anchor="w", padx=6)
-            self._show_overdue(False)
+            self._show_section(self.overdue_heading, self.overdue_list, False)
+            self._show_section(self.upcoming_heading, self.upcoming_list, False)
             return
         items = activity.due_on(day, self.assignments, self.submissions, self.is_teacher)
         if not items:
             ui.body_label(self.day_list, "Nothing due.", muted=True).pack(anchor="w", padx=6)
         for assignment, state in items:
             self._add_calendar_row(self.day_list, assignment, state)
-        _assigned, overdue = activity.calendar_lists(
+        assigned, overdue = activity.calendar_lists(
             self.assignments, self.submissions, self.is_teacher
         )
-        self._show_overdue(bool(overdue))
+        self._show_section(self.overdue_heading, self.overdue_list, bool(overdue))
         for assignment in overdue:
             self._add_calendar_row(self.overdue_list, assignment, "overdue", with_date=True)
+        # the picked day's work is already listed at the top
+        upcoming = [a for a in assigned if a.due_at.astimezone().date() != day][:SIDE_UPCOMING]
+        self._show_section(self.upcoming_heading, self.upcoming_list, bool(upcoming))
+        for assignment in upcoming:
+            self._add_calendar_row(self.upcoming_list, assignment, "due", with_date=True)
 
-    def _show_overdue(self, shown: bool) -> None:
+    @staticmethod
+    def _show_section(heading, rows, shown: bool) -> None:
         # the list goes too, not just its heading: an empty CTkFrame still asks for its default
         # 200px and pushes the side panel into scrolling over nothing
-        for widget in (self.overdue_heading, self.overdue_list):
+        for widget in (heading, rows):
             widget.pack_forget()
         if shown:
-            self.overdue_heading.pack(anchor="w", padx=6, pady=(8, 0))
-            self.overdue_list.pack(fill="x")
+            heading.pack(anchor="w", padx=6, pady=(8, 0))
+            rows.pack(fill="x")
 
     def _add_calendar_row(
         self, frame, assignment: Assignment, state: str, with_date: bool = False
