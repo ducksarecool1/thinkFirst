@@ -4,14 +4,16 @@ Reference for running ThinkFirst and locating its system components, data, and f
 
 ## Run and test
 
-Create a `.env` file in the repo root with your Supabase project settings (it is gitignored):
+The app connects to the team's Supabase project out of the box: its URL and publishable key are the defaults in `app/config.py`. The publishable key is safe to commit, since row-level security protects the data. Never commit the secret (`service_role`) key.
+
+To use a different project, create a `.env` file in the repo root (it is gitignored):
 
 ```
 SUPABASE_URL=https://<project>.supabase.co
 SUPABASE_ANON_KEY=sb_publishable_...
 ```
 
-Environment variables with the same names override the file.
+Environment variables with the same names override the file, and the file overrides the defaults. An empty value is ignored.
 
 ```powershell
 python -m pip install -r requirements.txt

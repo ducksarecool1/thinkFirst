@@ -32,10 +32,23 @@ def read_env_file(path: Path) -> dict[str, str]:
     return values
 
 
+# The team project, so a fresh clone runs with no setup. The publishable key is meant to ship
+# inside apps: row-level security is what guards the data, not this key. Never put the
+# service_role / secret key here
+DEFAULT_SUPABASE_URL = "https://wewmxxpatckfwudifgsh.supabase.co"
+DEFAULT_SUPABASE_ANON_KEY = "sb_publishable_iFVAk_JZ9HxMBy_n1dcZsw_4yfee0P_"
+
 _env_file = read_env_file(BASE_DIR / ".env")
-# a real environment variable beats .env
-SUPABASE_URL = os.environ.get("SUPABASE_URL", _env_file.get("SUPABASE_URL", ""))
-SUPABASE_ANON_KEY = os.environ.get("SUPABASE_ANON_KEY", _env_file.get("SUPABASE_ANON_KEY", ""))
+# environment variable, then .env, then the defaults. `or` rather than a get() default so an
+# empty value (a blank system variable, a half-filled .env) falls through instead of winning
+SUPABASE_URL = (
+    os.environ.get("SUPABASE_URL") or _env_file.get("SUPABASE_URL") or DEFAULT_SUPABASE_URL
+)
+SUPABASE_ANON_KEY = (
+    os.environ.get("SUPABASE_ANON_KEY")
+    or _env_file.get("SUPABASE_ANON_KEY")
+    or DEFAULT_SUPABASE_ANON_KEY
+)
 
 DEBUG_LOGIN = os.environ.get("THINKFIRST_DEBUG_LOGIN") == "1"
 
