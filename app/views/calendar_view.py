@@ -48,6 +48,7 @@ class CalendarView(BaseView):
         self.calendar.pack(padx=18, pady=(16, 10))
         self.message_label = ui.body_label(month_panel, muted=True, wraplength=320)
         self.message_label.pack(anchor="w", padx=18, pady=(0, 16))
+        self.pencil = ui.loader(month_panel, "Finding due dates", small=True)
 
         # the month in numbers, in the space under the grid
         summary = self.summary_panel = ui.panel(left)
@@ -112,10 +113,12 @@ class CalendarView(BaseView):
         self.assignments = []
         self.calendar.set_marks([])
         self._refresh_lists()
+        self.pencil.hide()
         if not self.app.session or self.app.session.get("offline"):
             self.message_label.configure(text="Log in with a real account to see due dates.")
             return
-        self.message_label.configure(text="Loading due dates...")
+        self.message_label.configure(text="")
+        self.pencil.show(before=self.message_label, anchor="w", padx=12, pady=(0, 8))
         token = self.app.session["access_token"]
         course_id = self.course.id if self.course else ""
         self.app.run_in_background(
@@ -128,6 +131,7 @@ class CalendarView(BaseView):
     def _on_loaded(self, load_id: int, rows: list[dict] | None, error: SupabaseError | None) -> None:
         if load_id != self._load_id:
             return
+        self.pencil.hide()
         if error is not None or rows is None:
             self.message_label.configure(text=assignment_error_text(error, "see these assignments"))
             return

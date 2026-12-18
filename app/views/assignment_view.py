@@ -83,6 +83,7 @@ class AssignmentView(BaseView):
         self.panel_heading.pack(anchor="w", padx=22, pady=(12, 0))
         self.panel_message = ui.body_label(self.panel, muted=True, wraplength=680)
         self.panel_message.pack(anchor="w", padx=22, pady=(0, 6))
+        self.pencil = ui.loader(self.panel, "Opening the dropbox", small=True)
 
         self.dropbox_list = ui.scrollable(self.panel)
         self.dropbox_list.columnconfigure(1, weight=1)
@@ -157,10 +158,12 @@ class AssignmentView(BaseView):
         self.grade_entries = {}
         self.grade_buttons = {}
         self.dropbox_submissions = {}
+        self.pencil.hide()
         if not self.app.session or self.app.session.get("offline") or self.assignment is None:
             self.panel_message.configure(text="Log in with a real account to see submissions.")
             return
-        self.panel_message.configure(text="Loading...")
+        self.panel_message.configure(text="")
+        self.pencil.show(after=self.panel_message, anchor="w", padx=16, pady=(0, 6))
         token = self.app.session["access_token"]
         assignment = self.assignment
         course = self.course
@@ -191,6 +194,7 @@ class AssignmentView(BaseView):
     def _on_dropbox_loaded(self, load_id: int, result, error: SupabaseError | None) -> None:
         if load_id != self._load_id:
             return
+        self.pencil.hide()
         if error is not None or result is None:
             self.panel_message.configure(text=assignment_error_text(error, "see this dropbox"))
             return
@@ -335,6 +339,7 @@ class AssignmentView(BaseView):
     ) -> None:
         if load_id != self._load_id:
             return
+        self.pencil.hide()
         if error is not None or rows is None:
             self.panel_message.configure(text=assignment_error_text(error, "see your submission"))
             return

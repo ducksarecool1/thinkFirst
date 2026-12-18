@@ -24,6 +24,7 @@ class AddStudentView(BaseView):
 
         self.message_label = ui.body_label(self, muted=True)
         self.message_label.pack(anchor="w", pady=(0, 8))
+        self.pencil = ui.loader(self, "Loading students", small=True)
 
         self.list_frame = ui.scrollable(self)
         self.list_frame.pack(fill="both", expand=True, pady=(0, config.PADDING))
@@ -46,7 +47,7 @@ class AddStudentView(BaseView):
     def _load_students(self) -> None:
         self._load_id += 1
         load_id = self._load_id
-        self._show_students([], set(), "Loading students...")
+        self._show_students([], set(), "", loading=True)
         if not self.app.session:
             self.message_label.configure(text="Log in again to add students.")
             return
@@ -83,8 +84,14 @@ class AddStudentView(BaseView):
         students, enrolled = result
         self._show_students(students, enrolled, "" if students else NO_STUDENTS_TEXT)
 
-    def _show_students(self, students: list[dict], enrolled: set[str], message: str) -> None:
+    def _show_students(
+        self, students: list[dict], enrolled: set[str], message: str, loading: bool = False
+    ) -> None:
         self.message_label.configure(text=message)
+        if loading:
+            self.pencil.show(after=self.message_label, anchor="w", pady=(0, 8))
+        else:
+            self.pencil.hide()
         for child in self.list_frame.winfo_children():
             child.destroy()
         self.add_buttons = {}

@@ -17,6 +17,8 @@ _appdata = os.environ.get("APPDATA")
 DATA_DIR = Path(_appdata) / APP_NAME if _appdata else Path.home() / f".{APP_NAME.lower()}"
 SESSION_FILE = DATA_DIR / "session.json"
 SETTINGS_FILE = DATA_DIR / "settings.json"
+STUDY_NOTES_FILE = DATA_DIR / "study_notes.json"  # the old single notes box, read once
+NOTES_FILE = DATA_DIR / "notes.json"
 
 
 def read_env_file(path: Path) -> dict[str, str]:

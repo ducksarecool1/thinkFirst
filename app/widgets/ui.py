@@ -6,7 +6,7 @@ from PIL import Image, ImageDraw
 
 from app import config
 from app.courses import Course
-from app.widgets.sketch import SketchHeading, Squiggle, sketch
+from app.widgets.sketch import PencilLoader, SketchHeading, Squiggle, sketch
 
 COURSE_GRID_COLUMNS = 3
 COURSE_CARD_SIZE = (210, 118)
@@ -259,16 +259,31 @@ class EmptyState(ctk.CTkFrame):
         return super().cget(key)
 
 
-def show_body(content, empty: EmptyState, text: str, label=None, label_pad: int = 8) -> None:
+def loader(master, text: str = "Loading", small: bool = False) -> PencilLoader:
+    """The pencil that writes while something loads. Small ones sit inline in a panel"""
+    if small:
+        return PencilLoader(master, text, font=(config.FONT_HANDWRITTEN, 18), line_width=2.6)
+    return PencilLoader(master, text)
+
+
+def show_body(
+    content, empty: EmptyState, text: str, label=None, label_pad: int = 8,
+    pencil: PencilLoader | None = None, loading: bool = False,
+) -> None:
     """One area of a list screen: the content, with a status line above it while there is
     one, or the empty state in its place when the list has nothing to show
 
     `text` is the empty-state message; pass "" to show the content (and the label, if it has
-    text in it)
+    text in it). With `loading`, `pencil` takes the whole area until the next call
     """
     for widget in (label, content, empty):
         if widget is not None:
             widget.pack_forget()
+    if pencil is not None:
+        if loading:
+            pencil.show(expand=True, pady=(0, 48))
+            return
+        pencil.hide()
     if text:
         empty.set_text(text)
         # pady pulls it up a bit: dead centre reads as sitting low

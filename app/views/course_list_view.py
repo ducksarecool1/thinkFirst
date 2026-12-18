@@ -28,7 +28,8 @@ from app.widgets.calendar import MonthCalendar
 from app.widgets.gradebook import Cell, Column, Gradebook, Row
 from app.widgets.sketch import TabBar, mix, sketch
 
-TABS = ("Updates", "Courses", "Grades", "Study")
+STUDY_TAB = "Study"
+TABS = ("Updates", "Courses", "Grades", STUDY_TAB)
 SIDE_WIDTH = 312
 SIDE_UPCOMING = 4  # the side panel has room for about this many before it has to scroll
 BUBBLE_TAIL = 22
@@ -76,7 +77,12 @@ class CourseListView(BaseView):
 
         self.tab_area = ctk.CTkFrame(self.main, fg_color="transparent")
         self.tab_area.pack(fill="both", expand=True, padx=(20, 14), pady=(0, 16))
-        self.tab_frames = {name: ctk.CTkFrame(self.tab_area, fg_color="transparent") for name in TABS}
+        # Study isn't a tab of its own: it opens the study screen (see _on_tab)
+        self.tab_frames = {
+            name: ctk.CTkFrame(self.tab_area, fg_color="transparent")
+            for name in TABS if name != STUDY_TAB
+        }
+        self._tab_index = 0
 
         updates = self.tab_frames["Updates"]
         if self.is_teacher:
@@ -86,6 +92,7 @@ class CourseListView(BaseView):
         self.updates_list = ui.scrollable(updates)
         self.updates_list.pack(fill="both", expand=True)
         self.updates_empty = ui.EmptyState(updates, self.empty_picture)
+        self.updates_pencil = ui.loader(updates, "Catching up")
 
         courses_tab = self.tab_frames["Courses"]
         courses_bar = ctk.CTkFrame(courses_tab, fg_color="transparent")
@@ -97,6 +104,7 @@ class CourseListView(BaseView):
         self.courses_frame = ui.scrollable(courses_tab)
         self.courses_frame.pack(fill="both", expand=True)
         self.courses_empty = ui.EmptyState(courses_tab, self.empty_picture, *self.empty_action())
+        self.courses_pencil = ui.loader(courses_tab, "Loading courses")
 
         grades = self.tab_frames["Grades"]
         grades_bar = ctk.CTkFrame(grades, fg_color="transparent")
@@ -110,6 +118,7 @@ class CourseListView(BaseView):
         self.grades_summary.pack(side="left", padx=(14, 0))
         self.grades_message = ui.body_label(grades, muted=True)
         self.grades_empty = ui.EmptyState(grades, config.ASSIGNMENT_ICON_FILE)
+        self.grades_pencil = ui.loader(grades, "Adding up grades")
         self.gradebook = Gradebook(
             grades,
             corner="Student" if self.is_teacher else "Assignment",
@@ -126,11 +135,6 @@ class CourseListView(BaseView):
             self.grades_footer, TEACHER_LEGEND if self.is_teacher else STUDENT_LEGEND,
             muted=True, font=config.FONT_SMALL,
         ).pack(anchor="w")
-
-        study = self.tab_frames["Study"]
-        study_empty = ui.EmptyState(study, self.empty_picture)
-        study_empty.set_text("Study tools are not part of ThinkFirst yet.")
-        study_empty.pack(expand=True, pady=(0, 48))
 
         self._build_side()
         self.tab_frames["Updates"].pack(fill="both", expand=True)
@@ -225,12 +229,19 @@ class CourseListView(BaseView):
         self._calendar_message = ""
 
     def on_show(self) -> None:
+        self.app.home_dashboard = type(self).__name__
         user = self.app.current_user or "Guest"
         self.app.set_status(f"Signed in as {user}")
         self._load_courses()
         self._load_activity()
 
     def _on_tab(self, index: int) -> None:
+        if TABS[index] == STUDY_TAB:
+            # slide the underline back first, so the dashboard is as it was on the way back
+            self.tab_bar.select(self._tab_index, notify=False)
+            self.app.views["StudyView"].open_for(type(self).__name__, self.is_teacher)
+            return
+        self._tab_index = index
         for frame in self.tab_frames.values():
             frame.pack_forget()
         shown = self.tab_frames[TABS[index]]
@@ -244,7 +255,7 @@ class CourseListView(BaseView):
     def _load_courses(self) -> None:
         self._load_id += 1
         load_id = self._load_id
-        self._show_courses([], "Loading courses...")
+        self._show_courses([], "", loading=True)
         if not self.app.session:
             self.courses_message.configure(text="Log in again to see your courses.")
             return
@@ -272,12 +283,13 @@ class CourseListView(BaseView):
         if self._activity_ready:
             self._fill_grades("")
 
-    def _show_courses(self, courses: list[Course], message: str) -> None:
+    def _show_courses(self, courses: list[Course], message: str, loading: bool = False) -> None:
         self.courses = courses
         self.courses_message.configure(text=message)
         # a CTkScrollableFrame is packed through its outer frame, so that's what gets swapped
         ui.show_body(self.courses_frame._parent_frame, self.courses_empty,
-                     message if message == self.empty_text else "", self.courses_message)
+                     message if message == self.empty_text else "", self.courses_message,
+                     pencil=self.courses_pencil, loading=loading)
         ui.fill_course_grid(self.courses_frame, courses, self._on_open_course)
         if self.is_teacher:
             self._sync_composer()
@@ -298,7 +310,7 @@ class CourseListView(BaseView):
             text = OFFLINE_TEXT if session else "Log in again to see updates."
             self._show_activity(text)
             return
-        self._show_activity("Loading...")
+        self._show_activity(LOADING)
         token = session["access_token"]
         is_teacher = self.is_teacher
 
@@ -353,9 +365,11 @@ class CourseListView(BaseView):
             self.assignments, self.submissions, self.names, self.is_teacher, self.posts
         )
         empty = "" if message or updates else self.no_updates_text
-        self.updates_message.configure(text=message or empty)
+        loading = message == LOADING
+        self.updates_message.configure(text="" if loading else message or empty)
         ui.show_body(self.updates_list._parent_frame, self.updates_empty, empty,
-                     self.updates_message, label_pad=6)
+                     self.updates_message, label_pad=6, pencil=self.updates_pencil,
+                     loading=loading)
         for index, update in enumerate(updates):
             self._add_bubble(index, update)
 
@@ -552,8 +566,10 @@ class CourseListView(BaseView):
                 empty = "No assignments in this course yet."
             elif self.is_teacher and not book.assignments:
                 empty = "No assignments in this course yet."
-        self.grades_message.configure(text=message or empty)
-        ui.show_body(self.gradebook, self.grades_empty, empty, self.grades_message, label_pad=4)
+        loading = message == LOADING
+        self.grades_message.configure(text="" if loading else message or empty)
+        ui.show_body(self.gradebook, self.grades_empty, empty, self.grades_message, label_pad=4,
+                     pencil=self.grades_pencil, loading=loading)
         if message or empty:
             self.gradebook.pack_forget()
             self.grades_summary.configure(text="")
@@ -759,6 +775,7 @@ class CourseListView(BaseView):
         )
 
 
+LOADING = "Loading..."  # stands for the pencil, never shown as text
 OFFLINE_TEXT = "The testteach login is offline, so no courses load. Use a real account for data."
 
 

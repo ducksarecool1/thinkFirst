@@ -1419,3 +1419,241 @@ def hop(widget, base_y: float, height: float = 9) -> None:
         widget.place(y=base_y - height * wobble(t, damping=4.5, frequency=1.4))
 
     Animator.of(widget).tween(700, step, lambda t: t, key=(id(widget), "hop"))
+
+
+class PencilLoader(tk.Canvas):
+    """The loading indicator: a pencil writes the message out, underlines it in cyan the way the
+    logo is underlined, then the ink fades and it starts over
+
+    show() packs it and starts the loop, hide() takes it away again. While it sits on a screen
+    that isn't showing it only checks back now and then. With motion off it's drawn once,
+    finished, with the pencil resting at the end of the line
+    """
+
+    # one lap, as shares of CYCLE_MS: write the words, hop down, underline, hold, fade
+    WRITE_END = 0.42
+    HOP_END = 0.5
+    LINE_END = 0.74
+    FADE_START = 0.86
+    CYCLE_MS = 2600
+    WORDLESS_CYCLE_MS = 1500
+    IDLE_MS = 250  # how often a loader on a hidden screen checks whether it's back
+    PENCIL = 44  # logical px from the lead tip to the end of the eraser
+    PENCIL_HALF = 4.2
+    PENCIL_ANGLE = 58  # degrees up from the line, leaning right like a right hand holds it
+
+    def __init__(
+        self,
+        master,
+        text: str = "Loading",
+        font: tuple = (config.FONT_HANDWRITTEN, 26),
+        text_color: str = config.COLOR_TEXT,
+        line_color: str = config.COLOR_ACCENT,
+        line_width: float = 3.4,
+    ) -> None:
+        scale = self.scale = scaling(master)
+        self.text = text
+        self.font_spec = font
+        self.text_color = text_color
+        self.line_color = line_color
+        self.line_width = line_width
+        # the fade mixes toward this, and mix() only reads #rrggbb, not names like gray86
+        red, green, blue = (v // 256 for v in master.winfo_rgb(background_of(master)))
+        self.bg = f"#{red:02x}{green:02x}{blue:02x}"
+        text_font = font_for(master, font)
+        self.text_width = text_font.measure(text) if text else 0
+        self.text_height = text_font.metrics("linespace") if text else 0
+
+        pencil_x = self.PENCIL * math.cos(math.radians(self.PENCIL_ANGLE)) * scale
+        pencil_y = self.PENCIL * math.sin(math.radians(self.PENCIL_ANGLE)) * scale
+        self.left = 8 * scale
+        self.top = pencil_y + 4 * scale  # the pencil sticks up this far above the words
+        self.line_y = self.top + self.text_height + (6 if text else 0) * scale
+        self.line_length = max(self.text_width + 10 * scale, 70 * scale)
+        width = self.left + self.line_length + pencil_x + 10 * scale
+        height = self.line_y + 12 * scale
+        super().__init__(master, width=width, height=height, bg=self.bg, highlightthickness=0,
+                         bd=0)
+
+        self._text = self.create_text(self.left, self.top, text=text, anchor="nw",
+                                      font=text_font, fill=text_color)
+        # the words are always all there; this sheet of background slides off them to the
+        # right, which is what makes them look written
+        self._cover = self.create_rectangle(0, 0, 0, 0, fill=self.bg, outline="")
+        self._stroke = Stroke(self)
+        self._pencil = [self.create_polygon(0, 0, 0, 0, 0, 0, outline=config.COLOR_LINE,
+                                            width=1.3 * scale, joinstyle="round")
+                        for _ in range(5)]
+        fills = (config.COLOR_ACCENT, mix(config.COLOR_TEXT_MUTED, config.COLOR_TEXT, 0.4),
+                 config.COLOR_SURFACE_ALT, config.COLOR_TEXT_MUTED, config.COLOR_ERROR)
+        for item, fill in zip(self._pencil, fills):
+            self.itemconfigure(item, fill=fill)
+
+        self.seed = random.randrange(1 << 30)
+        self.jitter = Jitter()
+        self._samples: list = []
+        self.animator = Animator.of(self)
+        self._after: str | None = None
+        self._started = 0.0
+        self.bind("<Map>", lambda _e: self._kick_off(), add="+")
+        self._draw(self.FADE_START, still=True)
+
+    def cget(self, key):
+        if key == "text":
+            return self.text
+        return super().cget(key)
+
+    def set_text(self, text: str) -> None:
+        """Change the message, for a long wait that goes through steps"""
+        if text == self.text:
+            return
+        scale = self.scale
+        text_font = font_for(self, self.font_spec)
+        self.text = text
+        self.text_width = text_font.measure(text) if text else 0
+        self.line_length = max(self.text_width + 10 * scale, 70 * scale)
+        self._samples = []
+        pencil_x = self.PENCIL * math.cos(math.radians(self.PENCIL_ANGLE)) * scale
+        self.configure(width=self.left + self.line_length + pencil_x + 10 * scale)
+        self.itemconfigure(self._text, text=text)
+        self._started = time.monotonic()  # write the new words from the start
+        if not self.running:
+            self._draw(self.FADE_START, still=True)
+
+    @property
+    def running(self) -> bool:
+        return self._after is not None
+
+    def show(self, **pack_options) -> None:
+        pack_options.setdefault("pady", 8)
+        self.pack(**pack_options)
+        self._started = time.monotonic()
+        self._kick_off()
+
+    def hide(self) -> None:
+        self.pack_forget()
+        self._stop()
+
+    def destroy(self) -> None:
+        self._stop()
+        super().destroy()
+
+    def _kick_off(self) -> None:
+        if not settings.current.animations:
+            self._stop()
+            self._draw(self.FADE_START, still=True)
+            return
+        if self._after is None and self.winfo_manager():
+            self._tick()
+
+    def _stop(self) -> None:
+        if self._after is not None:
+            try:
+                self.after_cancel(self._after)
+            except tk.TclError:
+                pass
+            self._after = None
+
+    def _tick(self) -> None:
+        self._after = None
+        try:
+            if not self.winfo_exists() or not self.winfo_manager():
+                return
+            if not settings.current.animations:
+                self._draw(self.FADE_START, still=True)
+                return
+            showing = self.winfo_ismapped() and self.animator.visible(self)
+            if showing:
+                cycle = self.CYCLE_MS if self.text else self.WORDLESS_CYCLE_MS
+                elapsed = (time.monotonic() - self._started) * 1000
+                phase = (elapsed % cycle) / cycle
+                if not self.text:  # nothing to write, so a lap is just the underline
+                    phase = self.HOP_END + phase * (1 - self.HOP_END)
+                self._draw(phase, still=False)
+            self._after = self.after(FRAME_MS if showing else self.IDLE_MS, self._tick)
+        except tk.TclError:  # torn down mid-frame
+            self._after = None
+
+    def _line_samples(self) -> list:
+        if not self._samples:
+            wave = 2.4 if settings.current.squiggles else 0
+            points = wave_points(self.line_length, 0, wave, self.seed, True, self.scale)
+            self._samples = resample(
+                [(self.left + x, self.line_y + y) for x, y in points], 4 * self.scale
+            )
+        return self._samples
+
+    def _draw(self, phase: float, still: bool) -> None:
+        """One frame. `phase` runs 0 to 1 over a lap"""
+        scale = self.scale
+        samples = self._line_samples()
+        written = min(1.0, phase / self.WRITE_END)
+        line = min(1.0, max(0.0, (phase - self.HOP_END) / (self.LINE_END - self.HOP_END)))
+        fade = max(0.0, (phase - self.FADE_START) / (1 - self.FADE_START))
+        ink = ease_out_expo(fade) if fade else 0.0
+
+        reveal_x = self.left + self.text_width * written
+        self.coords(self._cover, reveal_x, self.top - 2 * scale,
+                    self.left + self.text_width + 4 * scale, self.line_y - 4 * scale)
+        self.itemconfigure(self._text, fill=mix(self.text_color, self.bg, ink))
+
+        frame = int(time.monotonic() * 1000 / BOIL_MS) % BOIL_FRAMES if not still else 0
+        amplitude = 0.7 * scale if settings.current.squiggles else 0.0
+        if line > 0:
+            coords = stroke_points(samples, self.jitter, amplitude, frame, ease_out_expo(line)
+                                   if line < 1 else 1.0)
+        else:
+            coords = []
+        self._stroke.draw(coords, mix(self.line_color, self.bg, ink),
+                          self.line_width * scale, still)
+
+        # where the lead touches the paper
+        end_x, end_y = (coords[-2], coords[-1]) if coords else (samples[0][0], samples[0][1])
+        lift = 0.0
+        if phase < self.WRITE_END and self.text:
+            # small up-and-down loops across the letters, about one per letter
+            loops = max(3, len(self.text))
+            wiggle = math.sin(2 * math.pi * loops * written)
+            tip = (reveal_x, self.top + self.text_height * (0.48 + 0.2 * wiggle))
+        elif phase < self.HOP_END and self.text:
+            # a quick hop from the end of the words back to the start of the line
+            t = (phase - self.WRITE_END) / (self.HOP_END - self.WRITE_END)
+            t = t * t * (3 - 2 * t)
+            start = (self.left + self.text_width, self.top + self.text_height * 0.48)
+            tip = (start[0] + (end_x - start[0]) * t, start[1] + (end_y - start[1]) * t)
+            lift = math.sin(math.pi * t) * 12 * scale
+        elif phase < self.FADE_START or not self.text:
+            tip = (end_x, end_y)
+        else:
+            # the ink fades while the pencil drifts back to where the words start
+            t = ease_out_expo(fade)
+            home = (self.left, self.top + self.text_height * 0.48)
+            tip = (end_x + (home[0] - end_x) * t, end_y + (home[1] - end_y) * t)
+            lift = math.sin(math.pi * t) * 16 * scale
+        if still:
+            lift = 0.0
+        tilt = 0.0 if still else 4 * math.sin(phase * 2 * math.pi * 9)
+        self._place_pencil(tip[0], tip[1] - lift, self.PENCIL_ANGLE + tilt)
+
+    def _place_pencil(self, x: float, y: float, angle: float) -> None:
+        scale = self.scale
+        radians = math.radians(angle)
+        ux, uy = math.cos(radians), -math.sin(radians)  # along the pencil, tip to eraser
+        vx, vy = -uy, ux  # across it
+        half = self.PENCIL_HALF
+
+        def at(along: float, across: float) -> tuple[float, float]:
+            return (x + (ux * along + vx * across) * scale, y + (uy * along + vy * across) * scale)
+
+        lead, cone, body, band = 5, 12, 35, 39
+        end = self.PENCIL
+        shapes = (
+            [at(0, 0), at(lead, -1.6), at(lead, 1.6)],
+            [at(lead, -1.6), at(cone, -half), at(cone, half), at(lead, 1.6)],
+            [at(cone, -half), at(body, -half), at(body, half), at(cone, half)],
+            [at(body, -half), at(band, -half), at(band, half), at(body, half)],
+            [at(band, -half), at(end - 1.5, -half), at(end, -half * 0.5), at(end, half * 0.5),
+             at(end - 1.5, half), at(band, half)],
+        )
+        for item, points in zip(self._pencil, shapes):
+            self.coords(item, *[c for point in points for c in point])

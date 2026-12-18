@@ -223,6 +223,59 @@ def fake_fetch_all_submissions(url, key, access_token):
     return sorted((dict(r) for r in visible), key=lambda r: r["submitted_at"], reverse=True)
 
 
+STUDY_ROWS: list[dict] = []
+ENGINE_REQUESTS: list[dict] = []
+PROGRESS_SAVED: list[tuple] = []
+
+
+def fake_generate_study_materials(url, key, access_token, request):
+    ENGINE_REQUESTS.append(request)
+    count = len(request["session_dates"])
+    return {
+        "summary": f"Focus on {request['topic']}.",
+        "sessions": [
+            {"title": f"Day {i + 1}", "focus": "Build the basics", "mode": "learn",
+             "tasks": ["Read the notes", "Make a list"]}
+            for i in range(count)
+        ],
+        "flashcards": [
+            {"front": "Mitosis", "back": "Cell division into two identical cells"},
+            {"front": "Meiosis", "back": "Cell division that makes gametes"},
+            {"front": "Chromosome", "back": "DNA wound around proteins"},
+            {"front": "Gamete", "back": "A sex cell"},
+        ],
+        "practice_test": [
+            {"question": "How many cells does mitosis make?", "choices": ["1", "2", "4", "8"],
+             "answer": 1, "explanation": "Two identical daughter cells."},
+            {"question": "Which makes gametes?", "choices": ["Mitosis", "Meiosis"],
+             "answer": 1, "explanation": "Meiosis halves the chromosomes."},
+            {"question": "Broken", "choices": ["only one"], "answer": 0},
+        ],
+    }
+
+
+def fake_create_study_plan(url, key, access_token, row):
+    saved = dict(row, id=len(STUDY_ROWS) + 1, user=access_token, courses=None)
+    STUDY_ROWS.append(saved)
+    return {k: v for k, v in saved.items() if k != "user"}
+
+
+def fake_fetch_study_plans(url, key, access_token):
+    return [{k: v for k, v in r.items() if k != "user"}
+            for r in STUDY_ROWS if r["user"] == access_token]
+
+
+def fake_save_study_progress(url, key, access_token, plan_id, progress):
+    PROGRESS_SAVED.append((plan_id, progress))
+    for row in STUDY_ROWS:
+        if str(row["id"]) == str(plan_id):
+            row["progress"] = progress
+
+
+def fake_delete_study_plan(url, key, access_token, plan_id):
+    STUDY_ROWS[:] = [r for r in STUDY_ROWS if str(r["id"]) != str(plan_id)]
+
+
 POST_ROWS: list[dict] = []
 GRADES_SAVED: list[tuple] = []
 
@@ -292,10 +345,31 @@ class TestApplication(unittest.TestCase):
         STORED_FILES.clear()
         POST_ROWS.clear()
         GRADES_SAVED.clear()
+        STUDY_ROWS.clear()
+        ENGINE_REQUESTS.clear()
+        PROGRESS_SAVED.clear()
 
         patches = [
             mock.patch.object(config, "SESSION_FILE", self.session_file),
             mock.patch.object(config, "SETTINGS_FILE", Path(temp_dir.name) / "settings.json"),
+            mock.patch.object(
+                config, "STUDY_NOTES_FILE", Path(temp_dir.name) / "study_notes.json"
+            ),
+            mock.patch("app.views.study_view.fetch_assignments", fake_fetch_assignments),
+            mock.patch(
+                "app.views.study_view.fetch_all_submissions", fake_fetch_all_submissions
+            ),
+            mock.patch("app.views.study_view.MIN_LOADING_MS", 0),
+            mock.patch.object(config, "NOTES_FILE", Path(temp_dir.name) / "notes.json"),
+            mock.patch("app.views.study_view.fetch_courses", fake_fetch_courses),
+            mock.patch("app.views.study_view.fetch_study_plans", fake_fetch_study_plans),
+            mock.patch("app.views.create_study_plan_view.generate_study_materials",
+                       fake_generate_study_materials),
+            mock.patch("app.views.create_study_plan_view.create_study_plan",
+                       fake_create_study_plan),
+            mock.patch("app.views.study_plan_view.save_study_progress",
+                       fake_save_study_progress),
+            mock.patch("app.views.study_plan_view.delete_study_plan", fake_delete_study_plan),
             mock.patch("app.views.course_list_view.fetch_assignments", fake_fetch_assignments),
             mock.patch(
                 "app.views.course_list_view.fetch_all_submissions", fake_fetch_all_submissions
@@ -1252,6 +1326,500 @@ class TestApplication(unittest.TestCase):
         self.assertIn("Art", texts(dashboard.day_list))
         self.assertIn(late["title"], texts(dashboard.overdue_list))
         self.assertNotIn("Sketch", texts(dashboard.overdue_list))
+
+    def _open_study(self, role: str = "student"):
+        if role == "teacher":
+            self._login("teacher", "teacher@example.com", "teacherpass")
+            dashboard = self.app.views["TeacherDashboardView"]
+        else:
+            self._login("student", "student@example.com", "testpass")
+            dashboard = self.app.views["DashboardView"]
+        dashboard.tab_bar.select(3)
+        return dashboard, self.app.views["StudyView"]
+
+    def test_study_tab_opens_its_own_screen_and_back_returns(self) -> None:
+        dashboard, study = self._open_study("teacher")
+
+        self.assertEqual(self.app.current_view, "StudyView")
+        self.assertEqual(study.back_view, "TeacherDashboardView")
+        self.assertTrue(study.is_teacher)
+        self.assertTrue(study.desk.winfo_manager())
+        self.assertFalse(study.pencil.winfo_manager())
+        # the dashboard is left on the tab it was showing, not on a blank Study tab
+        self.assertEqual(dashboard.tab_bar.selected, 0)
+        self.assertTrue(dashboard.tab_frames["Updates"].winfo_manager())
+        self.assertNotIn("Study", dashboard.tab_frames)
+
+        study.back_btn.invoke()
+        self.assertEqual(self.app.current_view, "TeacherDashboardView")
+
+    def test_study_shows_pencil_until_work_loads(self) -> None:
+        self._login("student", "student@example.com", "testpass")
+        pending = []
+        self.app.run_in_background = lambda work, on_done: pending.append((work, on_done))
+        study = self.app.views["StudyView"]
+        study.open_for("DashboardView", is_teacher=False)
+
+        self.assertTrue(study.pencil.winfo_manager())
+        self.assertFalse(study.desk.winfo_manager())
+        self.assertEqual(study.coach_key(), "")
+        work, on_done = pending.pop()
+        on_done(work(), None)
+        self.assertFalse(study.pencil.winfo_manager())
+        self.assertFalse(study.pencil.running)
+        self.assertTrue(study.desk.winfo_manager())
+        self.assertEqual(study.coach_key(), "StudyView")
+
+    def test_study_lists_open_work_late_first(self) -> None:
+        self._enroll_test_student()
+        soon = self._seed_assignment("seed-1", "Sketch", days=2)
+        later = self._seed_assignment("seed-2", "Leaf study", days=9)
+        late = self._seed_assignment("seed-3", "Bonds quiz", days=-1)
+        done = self._seed_assignment("seed-1", "Handed in", days=1)
+        SUBMISSION_ROWS.append({
+            "assignment_id": done["id"], "student_id": "student-id", "file_path": "",
+            "file_name": "", "comment": "Done",
+            "submitted_at": datetime.now(timezone.utc).isoformat(),
+        })
+        _dashboard, study = self._open_study()
+
+        self.assertEqual(list(study.up_next_buttons),
+                         [str(late["id"]), str(soon["id"]), str(later["id"])])
+        self.assertIn("1 due this week", study.stats_label.cget("text"))
+        self.assertIn("1 overdue", study.stats_label.cget("text"))
+
+        self.assertIn(str(soon["id"]), study.up_next_buttons)
+        study._open_assignment(next(a for a in study.assignments if a.id == str(soon["id"])))
+        self.assertEqual(self.app.current_view, "AssignmentView")
+        self.assertEqual(self.app.views["AssignmentView"].back_view, "StudyView")
+
+    def test_study_offline_login_shows_message_without_pencil(self) -> None:
+        self.app.session = {"offline": True}
+        self.app.current_user = "testteach"
+        study = self.app.views["StudyView"]
+        study.open_for("TeacherDashboardView", is_teacher=True)
+
+        self.assertFalse(study.pencil.winfo_manager())
+        self.assertIn("real account", study.up_next_message.cget("text"))
+        self.assertIn("real account", study.plans_message.cget("text"))
+
+    def test_study_timer_counts_down_and_finishes_a_session(self) -> None:
+        _dashboard, study = self._open_study()
+        self.assertEqual(study.ring.cget("text"), "25:00")
+
+        study.start_btn.invoke()
+        self.assertEqual(study.start_btn.cget("text"), "Pause")
+        study._deadline -= 60  # a minute goes by
+        study._tick()
+        self.assertEqual(study.ring.cget("text"), "24:00")
+        study.start_btn.invoke()
+        self.assertEqual(study.start_btn.cget("text"), "Start")
+        self.assertEqual(study.ring.cget("text"), "24:00")
+
+        study.start_btn.invoke()
+        study._deadline = time.monotonic() - 1
+        with mock.patch.object(study, "bell"):
+            study._tick()
+        self.assertEqual(study.mode, "Break")
+        self.assertEqual(study.ring.cget("text"), "05:00")
+        self.assertIn("1 focus session today", study.sessions_label.cget("text"))
+        self.assertIn("1 focus session done", study.stats_label.cget("text"))
+
+        study.set_mode("Focus")
+        study.reset_btn.invoke()
+        self.assertEqual(study.ring.cget("text"), "25:00")
+
+    # study plans
+
+    def _make_plan(self, study, title="Cells test", topic="Mitosis and meiosis", days=6,
+                   pace="steady"):
+        study.new_plan_btn.invoke()
+        form = self.app.views["CreateStudyPlanView"]
+        self.assertEqual(self.app.current_view, "CreateStudyPlanView")
+        form.title_var.set(title)
+        form.topic_box.insert("1.0", topic)
+        form.pace_var.set(pace)
+        form.calendar.select(date.today() + timedelta(days=days), notify=True)
+        form.submit_btn.invoke()
+        return form
+
+    def test_study_plan_is_made_by_the_engine_and_opened(self) -> None:
+        _dashboard, study = self._open_study()
+        self.assertIn("No study plans yet", study.plans_empty.cget("text"))
+
+        form = self._make_plan(study)
+        self.assertEqual(self.app.current_view, "StudyPlanView")
+        request = ENGINE_REQUESTS[-1]
+        self.assertEqual(request["topic"], "Mitosis and meiosis")
+        self.assertIsNone(request["course_id"])
+        self.assertEqual(len(request["session_dates"]), 4)  # 6 days at 4 a week
+        self.assertEqual(request["session_dates"][0], date.today().isoformat())
+        for provider in ("openai", "openrouter", "gpt", "gemini"):
+            self.assertNotIn(provider, json.dumps(request).lower())
+
+        page = self.app.views["StudyPlanView"]
+        plan = page.plan
+        self.assertEqual(plan.title, "Cells test")
+        self.assertEqual(len(plan.sessions), 4)
+        self.assertEqual(len(plan.flashcards), 4)
+        self.assertEqual(len(plan.questions), 2)  # the broken question is dropped
+        self.assertEqual(page.mode_names, ["flashcards", "test", "learn"])
+        self.assertIn(plan, study.plans)
+        self.assertFalse(form.working)
+
+        page.set_session_done(0, True)
+        page.save_progress()
+        self.assertEqual(PROGRESS_SAVED[-1][1]["done"], [0])
+        self.assertIn("1 of 4 sessions done", page.roadmap_label.cget("text"))
+
+        page.back_btn.invoke()
+        self.assertEqual(self.app.current_view, "StudyView")
+        self.assertEqual(len(study.plan_cards), 1)
+
+    def test_study_plan_sessions_today_show_on_the_side(self) -> None:
+        _dashboard, study = self._open_study()
+        self._make_plan(study, days=1)
+        self.app.views["StudyPlanView"].back_btn.invoke()
+        plan = study.plans[0]
+        self.assertEqual(plan.sessions[0].day, date.today())
+        self.assertIn((plan.id, 0), study.session_boxes)
+        study.set_session_done(plan, 0, True)
+        self.assertIn(0, plan.done_sessions)
+        self.assertEqual(PROGRESS_SAVED[-1][1]["done"], [0])
+
+    def test_study_plans_load_from_the_server(self) -> None:
+        dashboard, study = self._open_study()
+        self._make_plan(study)
+        self.app.views["StudyPlanView"].back_btn.invoke()
+        study.back_btn.invoke()
+        study.plans = []
+        dashboard.tab_bar.select(3)
+        self.assertEqual([p.title for p in study.plans], ["Cells test"])
+
+    def test_study_plan_form_checks_before_calling_the_engine(self) -> None:
+        _dashboard, study = self._open_study()
+        study.new_plan_btn.invoke()
+        form = self.app.views["CreateStudyPlanView"]
+        form.submit_btn.invoke()
+        self.assertIn("name", form.feedback_label.cget("text"))
+        form.title_var.set("Quiz")
+        form.submit_btn.invoke()
+        self.assertIn("covers", form.feedback_label.cget("text"))
+        form.topic_box.insert("1.0", "Fractions")
+        form.submit_btn.invoke()
+        self.assertIn("date", form.feedback_label.cget("text"))
+        for var in form.mode_vars.values():
+            var.set(False)
+        form.calendar.select(date.today() + timedelta(days=2), notify=True)
+        form.submit_btn.invoke()
+        self.assertIn("at least one", form.feedback_label.cget("text"))
+        self.assertEqual(ENGINE_REQUESTS, [])
+
+    def test_study_plan_start_date_can_be_moved(self) -> None:
+        _dashboard, study = self._open_study()
+        study.new_plan_btn.invoke()
+        form = self.app.views["CreateStudyPlanView"]
+        form.pick_var.set("Start date")
+        start = date.today() + timedelta(days=2)
+        form.calendar.select(start, notify=True)
+        self.assertEqual(form.start_date, start)
+        self.assertEqual(form.pick_var.get(), "Test date")  # straight on to the test date
+        form.kind_radios["project"].invoke()
+        self.assertEqual(form.pick_var.get(), "Due date")
+
+    def test_study_engine_errors_show_on_the_form(self) -> None:
+        _dashboard, study = self._open_study()
+        missing = SupabaseError("Requested function was not found", 404, "NOT_FOUND")
+        with mock.patch("app.views.create_study_plan_view.generate_study_materials",
+                        side_effect=missing):
+            form = self._make_plan(study)
+        self.assertEqual(self.app.current_view, "CreateStudyPlanView")
+        self.assertIn("study engine isn't set up", form.feedback_label.cget("text"))
+        self.assertTrue(form.body.winfo_manager())
+        no_table = SupabaseError("not in the schema cache", 404, "PGRST205")
+        with mock.patch("app.views.create_study_plan_view.create_study_plan",
+                        side_effect=no_table):
+            form.submit_btn.invoke()
+        self.assertIn("create_study_plans_table.sql", form.feedback_label.cget("text"))
+
+    def test_study_plan_form_shows_the_pencil_while_the_engine_works(self) -> None:
+        _dashboard, study = self._open_study()
+        pending = []
+        self.app.run_in_background = lambda work, on_done: pending.append((work, on_done))
+        form = self._make_plan(study)
+        self.assertTrue(form.working)
+        self.assertEqual(form.pencil.cget("text"), "Reading your course materials")
+        form._next_step()
+        self.assertEqual(form.pencil.cget("text"), "Picking out what matters")
+        work, on_done = pending.pop()
+        on_done(work(), None)
+        self.assertFalse(form.working)
+        self.assertEqual(self.app.current_view, "StudyPlanView")
+
+    def test_study_plan_can_be_deleted(self) -> None:
+        _dashboard, study = self._open_study()
+        self._make_plan(study)
+        page = self.app.views["StudyPlanView"]
+        page.delete_btn.invoke()
+        self.assertEqual(len(STUDY_ROWS), 1)  # the first click only arms it
+        page.delete_btn.invoke()
+        self.assertEqual(STUDY_ROWS, [])
+        self.assertEqual(study.plans, [])
+        self.assertEqual(self.app.current_view, "StudyView")
+
+    def test_study_modes_flashcards_test_and_learn(self) -> None:
+        _dashboard, study = self._open_study()
+        self._make_plan(study)
+        page = self.app.views["StudyPlanView"]
+        plan = page.plan
+
+        deck = page.mode_widgets["flashcards"]
+        self.assertEqual(deck.text_label.cget("text"), "Mitosis")
+        deck.flip()
+        self.assertEqual(deck.text_label.cget("text"), "Cell division into two identical cells")
+        deck.know_btn.invoke()
+        self.assertEqual(plan.known_cards, {0})
+        self.assertEqual(deck.text_label.cget("text"), "Meiosis")
+        deck.only_learning_var.set(True)
+        deck._filter()
+        self.assertNotIn(0, deck.order)
+
+        page.show_mode("test")
+        self.assertEqual(page.current_mode, "test")
+        test = page.mode_widgets["test"]
+        test.answers[0].set(1)
+        test.answers[1].set(0)
+        self.assertEqual(test.check(), (1, 50.0))
+        self.assertEqual(plan.progress["best"], 50.0)
+        test.retake()
+        test.answers[0].set(1)
+        test.answers[1].set(1)
+        test.check()
+        self.assertEqual(plan.progress["best"], 100.0)
+
+        learn = page.mode_widgets["learn"]
+        question = learn.question
+        self.assertFalse(question.written)
+        self.assertEqual(len(learn.choice_buttons), 4)
+        self.assertTrue(learn.answer(question.answer))
+        learn.advance()
+        while learn.question is not None and not learn.question.written:
+            learn.answer(learn.question.answer)
+            learn.advance()
+        self.assertTrue(learn.question.written)
+        self.assertFalse(learn.answer("no idea"))
+        self.assertIn("The answer is", learn.feedback_label.cget("text"))
+        self.assertTrue(plan.progress["learn"])
+
+    def test_learn_rules(self) -> None:
+        from app.study import Flashcard, Learn, answer_matches
+        cards = [Flashcard(f"term {i}", f"answer {i}") for i in range(10)]
+        learn = Learn(cards, {"0": 2, "1": 1, "junk": 2}, seed=3)
+        self.assertEqual(learn.learned, 1)
+        learn.start_round()
+        self.assertEqual(learn.queue[0], 1)  # half-learned cards come first
+        self.assertEqual(len(learn.queue), 7)
+        q = learn.next_question()
+        self.assertTrue(q.written)
+        self.assertTrue(learn.answer(q, "Answer 1!"))
+        self.assertEqual(learn.levels[1], 2)
+        q = learn.next_question()
+        self.assertFalse(q.written)
+        self.assertEqual(len(q.choices), 4)
+        self.assertIn(q.answer, q.choices)
+        self.assertFalse(learn.answer(q, "wrong"))
+        self.assertEqual(learn.queue[-1], q.card)  # asked again later
+        self.assertTrue(answer_matches("photosynthesys", "Photosynthesis"))
+        self.assertFalse(answer_matches("", "anything"))
+        self.assertFalse(answer_matches("mitosis", "meiosis and more"))
+
+    def test_schedule_and_plan_rules(self) -> None:
+        from app.study import StudyPlan, plan_form_problem, schedule_sessions
+        start = date(2026, 3, 2)
+        steady = schedule_sessions(start, start + timedelta(days=14), 3, "steady")
+        self.assertEqual(len(steady), 6)
+        self.assertEqual(len(set(steady)), 6)
+        self.assertTrue(all(start <= d < start + timedelta(days=14) for d in steady))
+        build = schedule_sessions(start, start + timedelta(days=14), 3, "build")
+        self.assertGreater(sum(d.toordinal() for d in build),
+                           sum(d.toordinal() for d in steady))
+        final = schedule_sessions(start, start + timedelta(days=14), 3, "final")
+        self.assertEqual(final[-1], start + timedelta(days=13))
+        self.assertEqual((final[-1] - final[0]).days, len(final) - 1)
+        self.assertEqual(schedule_sessions(start, start, 4, "steady"), [start])
+        self.assertEqual(len(schedule_sessions(start, start + timedelta(days=170), 7,
+                                               "steady")), 40)
+
+        self.assertIn("after", plan_form_problem("T", "x", start, start - timedelta(days=1),
+                                                 ["test"], start))
+        self.assertEqual(plan_form_problem("T", "x", start, start + timedelta(days=3),
+                                           ["test"], start), "")
+
+        row = {"id": 4, "title": "Quiz", "topic": "x", "kind": "project",
+               "start_date": "2026-03-02", "due_date": "2026-03-05", "days_per_week": 7,
+               "modes": ["flashcards"], "progress": {"done": [0, "bad"]},
+               "materials": {"sessions": [{"title": "One", "mode": "test"}, "junk"],
+                             "flashcards": [{"front": "a", "back": ""},
+                                            {"front": "b", "back": "c"}],
+                             "practice_test": [{"question": "q", "choices": ["a", "b"],
+                                                "answer": 5}]}}
+        plan = StudyPlan.from_row(row)
+        self.assertEqual(len(plan.sessions), 3)
+        self.assertEqual(plan.sessions[0].title, "One")
+        self.assertEqual(plan.sessions[0].mode, "flashcards")  # test wasn't picked
+        self.assertEqual(len(plan.flashcards), 1)
+        self.assertEqual(plan.questions, [])
+        self.assertEqual(plan.done_sessions, {0})
+        self.assertEqual(plan.percent_done(), 33)
+        self.assertEqual(plan.due_text(date(2026, 3, 4)), "Due tomorrow")
+
+    # notes
+
+    def test_notes_board_makes_pins_reorders_and_keeps_notes(self) -> None:
+        _dashboard, study = self._open_study()
+        study.show_tab("Notes")
+        self.assertEqual(study.current_tab, "Notes")
+        board = study.notes_board
+        self.assertTrue(board.empty.winfo_manager())
+
+        first = board.add(False)
+        first.title = "Read chapter 4"
+        todo = board.add(True)
+        board.add_item(todo.id, "Flashcards for cells")
+        board.add_item(todo.id, "Practice test")
+        board.check_item(todo.id, 0, True)
+        self.assertTrue(todo.items[0].done)
+        third = board.add(False)
+        third.title = "Ask about the essay"
+        board.save_now()
+
+        ids = lambda: [n.id for n in self.app.notes_store.notes]  # noqa: E731
+        self.assertEqual(ids(), [third.id, todo.id, first.id])  # newest first
+        board.drop(first.id, third.id)
+        self.assertEqual(ids()[0], first.id)
+        board.drop(first.id, todo.id, after=True)
+        self.assertEqual(ids(), [third.id, todo.id, first.id])
+        board.set_pinned(first.id, True)
+        self.assertEqual(ids()[0], first.id)
+        board.set_color(third.id, "mint")
+        board.make_checklist(third.id, True)
+        self.assertTrue(third.checklist)
+        board.remove_item(todo.id, 1)
+        self.assertEqual(len(todo.items), 1)
+        self.assertEqual(len(board.cards), 3)
+
+        # they come back for the same user only
+        study.back_btn.invoke()
+        self.app.log_out()
+        _dashboard, study = self._open_study("teacher")
+        self.assertEqual(self.app.notes_store.notes, [])
+        study.back_btn.invoke()
+        self.app.log_out()
+        _dashboard, study = self._open_study()
+        notes = self.app.notes_store.notes
+        self.assertEqual([n.id for n in notes], [first.id, third.id, todo.id])
+        self.assertTrue(notes[0].pinned)
+        self.assertEqual(notes[1].color, "mint")
+
+    def test_old_notes_box_text_becomes_a_note(self) -> None:
+        config.STUDY_NOTES_FILE.write_text(json.dumps({"testuser": "Old thoughts"}),
+                                           encoding="utf-8")
+        self._open_study()
+        notes = self.app.notes_store.notes
+        self.assertEqual(len(notes), 1)
+        self.assertEqual(notes[0].body, "Old thoughts")
+
+    def test_reminder_pops_up_once_and_opens_notes(self) -> None:
+        from app.notes import upcoming_reminders
+        _dashboard, study = self._open_study()
+        board = study.notes_board
+        note = board.add(True)
+        board.add_item(note.id, "Bring calculator")
+        board.set_reminder(note.id, datetime.now().astimezone() + timedelta(hours=2))
+        self.assertEqual(self.app.reminders.check(), [])
+        self.assertEqual(upcoming_reminders(self.app.notes_store.notes), [note])
+
+        note.remind_at = (datetime.now().astimezone() - timedelta(minutes=1)).isoformat()
+        study.back_btn.invoke()
+        with mock.patch.object(self.app, "bell"):
+            fired = self.app.reminders.check()
+        self.assertEqual([n.id for n in fired], [note.id])
+        self.assertTrue(note.reminded)
+        self.assertEqual(len(self.app.reminders.toasts), 1)
+        toast = self.app.reminders.toasts[0]
+        self.assertEqual(toast.title_label.cget("text"), "Bring calculator")
+        self.assertEqual(self.app.reminders.check(), [])  # once only
+
+        toast.open_btn.invoke()
+        self.assertEqual(self.app.current_view, "StudyView")
+        self.assertEqual(study.current_tab, "Notes")
+        self.assertEqual(self.app.reminders.toasts, [])
+
+    def test_note_model_rules(self) -> None:
+        from app.notes import Note, due_reminders, format_reminder, move, ordered
+        a, b, c = Note(title="a"), Note(title="b", pinned=True), Note(title="c")
+        self.assertEqual([n.title for n in ordered([a, b, c])], ["b", "a", "c"])
+        self.assertEqual([n.title for n in move([a, b, c], c.id, a.id)], ["c", "a", "b"])
+        self.assertEqual([n.title for n in move([a, b, c], a.id, None)], ["b", "c", "a"])
+        a.body = "milk\neggs"
+        a.make_checklist(True)
+        self.assertEqual([i.text for i in a.items], ["milk", "eggs"])
+        a.make_checklist(False)
+        self.assertEqual(a.body, "milk\neggs")
+        now = datetime(2026, 3, 2, 9, 0).astimezone()
+        a.set_reminder(now - timedelta(minutes=5))
+        self.assertEqual(due_reminders([a, b], now), [a])
+        self.assertEqual(format_reminder(now + timedelta(days=1), now), "Tomorrow 9:00 AM")
+        self.assertEqual(Note.from_dict({"color": "neon", "items": [{"text": " "}]}).color,
+                         "default")
+
+    def test_open_work_rules(self) -> None:
+        from app.views.study_view import format_clock, open_work
+        now = datetime.now(timezone.utc)
+        late = Assignment("Late", now - timedelta(days=1), id="1")
+        soon = Assignment("Soon", now + timedelta(days=1), id="2")
+        done = Assignment("Done", now + timedelta(days=2), id="3")
+        mine = [Submission("me", now, assignment_id="3")]
+
+        student = open_work([soon, done, late], mine, is_teacher=False, now=now)
+        self.assertEqual([(a.title, overdue) for a, overdue in student],
+                         [("Late", True), ("Soon", False)])
+        teacher = open_work([soon, done, late], mine, is_teacher=True, now=now)
+        self.assertEqual([a.title for a, _ in teacher], ["Soon", "Done"])
+        self.assertEqual(format_clock(25 * 60), "25:00")
+        self.assertEqual(format_clock(-3), "00:00")
+
+    def test_pencil_loader_runs_only_while_shown(self) -> None:
+        from app.widgets.sketch import PencilLoader
+        holder = ctk.CTkFrame(self.app.container)
+        loader = PencilLoader(holder, "Loading")
+        self.assertFalse(loader.running)
+        self.assertEqual(loader.cget("text"), "Loading")
+        loader.show()
+        self.assertTrue(loader.running)
+        for phase in (0.0, 0.2, 0.46, 0.6, 0.8, 0.95):
+            loader._draw(phase, still=False)
+        loader.hide()
+        self.assertFalse(loader.running)
+        self.assertFalse(loader.winfo_manager())
+
+        settings.current.animations = False
+        loader.show()
+        self.assertFalse(loader.running)  # motion off: drawn once, finished
+        loader.destroy()
+
+    def test_dashboard_shows_pencil_while_courses_load(self) -> None:
+        self._login("student", "student@example.com", "testpass")
+        dashboard = self.app.views["DashboardView"]
+        pending = []
+        self.app.run_in_background = lambda work, on_done: pending.append((work, on_done))
+        dashboard.tab_bar.select(1)
+        dashboard._load_courses()
+        self.assertTrue(dashboard.courses_pencil.winfo_manager())
+        self.assertEqual(dashboard.courses_message.cget("text"), "")
+        work, on_done = pending.pop()
+        on_done(work(), None)
+        self.assertFalse(dashboard.courses_pencil.winfo_manager())
 
     def test_activity_updates_lists_and_averages(self) -> None:
         now = datetime.now(timezone.utc)

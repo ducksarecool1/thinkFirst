@@ -1,5 +1,10 @@
 from app.services.supabase_client import (
     SupabaseError,
+    save_study_progress,
+    generate_study_materials,
+    fetch_study_plans,
+    delete_study_plan,
+    create_study_plan,
     create_assignment,
     create_course,
     create_folder,
@@ -31,6 +36,11 @@ from app.services.supabase_client import (
 
 __all__ = [
     "SupabaseError",
+    "save_study_progress",
+    "generate_study_materials",
+    "fetch_study_plans",
+    "delete_study_plan",
+    "create_study_plan",
     "create_assignment",
     "create_course",
     "create_folder",

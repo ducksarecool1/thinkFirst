@@ -331,6 +331,56 @@ def delete_post(url: str, key: str, access_token: str, post_id: str) -> None:
         raise SupabaseError("Only the teacher who wrote this update can delete it.", 403, "42501")
 
 
+STUDY_PLAN_COLUMNS = (
+    "id,course_id,title,topic,kind,start_date,due_date,days_per_week,minutes,pace,modes,"
+    "materials,progress,created_at"
+)
+ENGINE_TIMEOUT_SECONDS = 180  # reading a whole course and writing a plan takes a while
+
+
+def fetch_study_plans(url: str, key: str, access_token: str) -> list[dict]:
+    """The signed-in user's own study plans, soonest due first"""
+    query = urllib.parse.urlencode({
+        "select": f"{STUDY_PLAN_COLUMNS},courses(title)", "order": "due_date,id",
+    })
+    return _request(url, key, "GET", f"/rest/v1/study_plans?{query}", access_token=access_token)
+
+
+def create_study_plan(url: str, key: str, access_token: str, row: dict) -> dict:
+    rows = _request(
+        url, key, "POST", f"/rest/v1/study_plans?select={STUDY_PLAN_COLUMNS},courses(title)",
+        body=row, access_token=access_token,
+        extra_headers={"Prefer": "return=representation"},
+    )
+    return rows[0]
+
+
+def save_study_progress(
+    url: str, key: str, access_token: str, plan_id: str, progress: dict
+) -> None:
+    query = urllib.parse.urlencode({"id": f"eq.{plan_id}"})
+    _request(
+        url, key, "PATCH", f"/rest/v1/study_plans?{query}", body={"progress": progress},
+        access_token=access_token, extra_headers={"Prefer": "return=minimal"},
+    )
+
+
+def delete_study_plan(url: str, key: str, access_token: str, plan_id: str) -> None:
+    query = urllib.parse.urlencode({"id": f"eq.{plan_id}"})
+    _request(url, key, "DELETE", f"/rest/v1/study_plans?{query}", access_token=access_token)
+
+
+def generate_study_materials(url: str, key: str, access_token: str, request: dict) -> dict:
+    """Ask the study-engine edge function for a plan's sessions, flashcards and test
+
+    It reads the user's course materials with their own token, so it only sees what they can
+    """
+    return _request(
+        url, key, "POST", "/functions/v1/study-engine", body=request,
+        access_token=access_token, timeout=ENGINE_TIMEOUT_SECONDS,
+    )
+
+
 def _request(
     url: str,
     key: str,
@@ -341,6 +391,7 @@ def _request(
     extra_headers: dict[str, str] | None = None,
     raw_body: bytes | None = None,
     raw_response: bool = False,
+    timeout: float = TIMEOUT_SECONDS,
 ) -> Any:
     if not url or not key:
         raise SupabaseError(
@@ -361,7 +412,7 @@ def _request(
     )
 
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
             raw = response.read()
             if raw_response:
                 return raw
@@ -381,6 +432,7 @@ def _http_error(exc: urllib.error.HTTPError) -> SupabaseError:
     if not isinstance(payload, dict):
         return SupabaseError(fallback, exc.code)
     # auth errors come as msg / error_description, PostgREST ones as message
-    message = payload.get("msg") or payload.get("error_description") or payload.get("message")
+    message = (payload.get("msg") or payload.get("error_description") or payload.get("message")
+               or payload.get("error"))
     code = payload.get("error_code") or payload.get("code")
     return SupabaseError(message or fallback, exc.code, code)

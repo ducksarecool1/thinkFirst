@@ -15,15 +15,20 @@ from app.views import (
     CourseView,
     CreateAssignmentView,
     CreateCourseView,
+    CreateStudyPlanView,
     DashboardView,
     HomeView,
     SignUpView,
+    StudyPlanView,
+    StudyView,
     TeacherDashboardView,
     VerifyEmailView,
 )
 from app.views.base_view import BaseView
 from app.widgets import StatusBar, ui
+from app.notes import NotesStore
 from app.widgets.coach import Coach
+from app.widgets.toast import ReminderClock
 from app.widgets.sketch import Animator, LogoMark
 
 LOGO_HEIGHT = 54
@@ -72,6 +77,10 @@ class Application(ctk.CTk):
 
         self.current_user: str | None = None
         self.session: dict | None = None
+        # the dashboard last shown, so a reminder or the study screen knows where home is
+        self.home_dashboard = "DashboardView"
+        # one copy of the notes for the whole window: the board edits it, the clock reads it
+        self.notes_store = NotesStore()
 
         self.views: dict[str, BaseView] = {}
         self._register_views(
@@ -86,9 +95,13 @@ class Application(ctk.CTk):
             CreateAssignmentView,
             AssignmentView,
             CalendarView,
+            StudyView,
+            StudyPlanView,
+            CreateStudyPlanView,
         )
 
         self.coach = Coach(self)
+        self.reminders = ReminderClock(self, self.notes_store, self.open_notes)
         self.show_view("HomeView")
         self.set_status("Ready")
         self.views["HomeView"].restore_saved_session()
@@ -153,7 +166,20 @@ class Application(ctk.CTk):
     def set_status(self, text: str) -> None:
         self.status_bar.set(text)
 
+    def open_notes(self) -> None:
+        """Where a reminder's Open notes goes: the Notes tab of the study screen"""
+        if not self.session:
+            return
+        self.deiconify()
+        self.lift()
+        study = self.views["StudyView"]
+        study.open_for(self.home_dashboard, self.home_dashboard == "TeacherDashboardView",
+                       tab="Notes")
+
     def log_out(self) -> None:
+        self.views["StudyView"].notes_board.save_now()
+        self.reminders.dismiss_all()
+        self.notes_store.use("")
         self.current_user = None
         self.session = None
         saved_session.clear()

@@ -17,6 +17,7 @@ FOLDER_ICON_SIZE = (32, 32)
 FOLDER_INDENT = 24
 ASSIGNMENT_ICON_SIZE = (24, 24)
 UPCOMING_COUNT = 5
+LOADING_MATERIALS = "Loading materials..."  # drawn as the pencil, not shown as text
 FOLDER_COLORS = {
     "blue": (59, 130, 246),
     "red": (239, 68, 68),
@@ -191,7 +192,7 @@ class CourseView(BaseView):
             return
 
         self.course.folders = []
-        self.folders_message = "Loading materials..."
+        self.folders_message = LOADING_MATERIALS
         self._refresh_folders()
         token = self.app.session["access_token"]
         course_id = self.course.id
@@ -238,7 +239,9 @@ class CourseView(BaseView):
         self.folder_buttons: dict[str, ctk.CTkButton] = {}
         self.assignment_buttons: dict[str, ctk.CTkButton] = {}
 
-        if self.folders_message:
+        if self.folders_message == LOADING_MATERIALS:
+            ui.loader(self.folder_list, "Loading materials", small=True).show(anchor="w")
+        elif self.folders_message:
             ui.body_label(self.folder_list, text=self.folders_message, muted=True).pack(anchor="w")
         elif not self.course.folders and not self.assignments:
             empty_text = (

@@ -103,7 +103,7 @@ TOURS: dict[str, list[tuple[Target, str, str]]] = {
     "DashboardView": [
         (view_attr("tab_bar"), "Your dashboard",
          "Updates shows what's new: assignments, grades. Your classes live in Courses. Your "
-         "scores live in Grades."),
+         "scores live in Grades. Study opens your study plans, notes and focus timer."),
         *CALENDAR_STEPS,
         (app_attr("logout_btn"), "Log out",
          "Signs you out. Next time you open ThinkFirst, you'll need your password."),
@@ -118,6 +118,36 @@ TOURS: dict[str, list[tuple[Target, str, str]]] = {
         *CALENDAR_STEPS,
         (app_attr("logout_btn"), "Log out",
          "Signs you out. Next time you open ThinkFirst, you'll need your password."),
+    ],
+    "StudyView": [
+        (view_attr("tab_bar"), "Your study desk",
+         "Plans holds a study plan for each test or project. Notes is your sticky-note board. "
+         "Focus has the timer and the work you still have to hand in. Diagrams is where you "
+         "write graphs and diagrams as text and see them drawn."),
+        (view_attr("new_plan_btn"), "New plan",
+         "Tell it what the test covers and when it is. You get a day-by-day roadmap, "
+         "flashcards, a practice test and Learn mode, made from your course materials."),
+        (view_attr("side"), "Today",
+         "Today's study sessions, ones you missed, and your next reminders. Tick a session off "
+         "when it's done."),
+        (view_attr("back_btn"), "Back", "Takes you back to your dashboard."),
+    ],
+    "StudyPlanView": [
+        (view_attr("roadmap_panel"), "Roadmap",
+         "One session per study day up to the date. Tick each one off; the arrow jumps to the "
+         "right way to study for it."),
+        (view_attr("tab_bar"), "Ways to study",
+         "Flashcards to flip through, a practice test that marks itself, and Learn, which "
+         "quizzes you until every card sticks."),
+        (view_attr("back_btn"), "Back", "Your progress saves as you go."),
+    ],
+    "CreateStudyPlanView": [
+        (view_attr("topic_box"), "What's on it",
+         "Chapters, units, ideas you're unsure about. Your course materials fill in the rest."),
+        (view_attr("pick_switch"), "Dates",
+         "Pick the test date on the calendar. Switch to Start date to begin later than today."),
+        (view_attr("submit_btn"), "Make my plan",
+         "Takes up to a minute. The pencil writes while it works."),
     ],
     "CourseView": [
         (view_attr("title_label"), "The course",
