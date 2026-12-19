@@ -1,9 +1,10 @@
-"""Supabase auth and REST client, the only module that talks to the network"""
+# Supabase auth and REST client
 
 import json
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from typing import Any
 
 TIMEOUT_SECONDS = 10
@@ -16,40 +17,32 @@ class SupabaseError(Exception):
         self.code = code
 
 
+# Sign in with password
 def sign_in(url: str, key: str, email: str, password: str) -> dict:
-    """Return the session dict with access_token and user id"""
     return _request(
         url, key, "POST", "/auth/v1/token?grant_type=password",
         body={"email": email, "password": password},
     )
 
 
+# Refresh saved session
 def refresh_session(url: str, key: str, refresh_token: str) -> dict:
-    """Trade a saved refresh token for a new session, which carries a new refresh token"""
     return _request(
         url, key, "POST", "/auth/v1/token?grant_type=refresh_token",
         body={"refresh_token": refresh_token},
     )
 
 
+# Create account
 def sign_up(url: str, key: str, email: str, password: str, username: str, role: str) -> dict:
-    """Create an account, the profile row comes from the on_auth_user_created trigger
-
-    Returns a session when email confirmation is off, otherwise the result omits
-    access_token until the user confirms their email
-    """
     return _request(
         url, key, "POST", "/auth/v1/signup",
         body={"email": email, "password": password, "data": {"username": username, "role": role}},
     )
 
 
+# Check username taken
 def username_taken(url: str, key: str, username: str) -> bool:
-    """Ask the username_taken database function whether a profile already uses this name
-
-    Returns False when the function has not been created yet, so sign-up still works and
-    a clash falls through to the database error
-    """
     try:
         return bool(
             _request(url, key, "POST", "/rest/v1/rpc/username_taken", body={"name": username})
@@ -60,8 +53,8 @@ def username_taken(url: str, key: str, username: str) -> bool:
         raise
 
 
+# Verify sign-up code
 def verify_signup_code(url: str, key: str, email: str, code: str) -> dict:
-    """Confirm the code and sign the user in, returning the session dict"""
     return _request(
         url, key, "POST", "/auth/v1/verify",
         body={"type": "signup", "email": email, "token": code},
@@ -80,17 +73,16 @@ def fetch_profile(url: str, key: str, access_token: str, user_id: str) -> dict:
     return rows[0]
 
 
+# Fetch visible courses
 def fetch_courses(url: str, key: str, access_token: str) -> list[dict]:
-    """Courses the signed-in user can see: row-level security gives a teacher the ones they own
-    and a student the ones they are enrolled in"""
     return _request(
         url, key, "GET", "/rest/v1/courses?select=id,title,description&order=title",
         access_token=access_token,
     )
 
 
+# Create course
 def create_course(url: str, key: str, access_token: str, title: str, description: str) -> dict:
-    """Insert a course owned by the signed-in teacher and return the new row"""
     rows = _request(
         url, key, "POST", "/rest/v1/courses?select=id,title,description",
         body={"title": title, "description": description},
@@ -100,8 +92,8 @@ def create_course(url: str, key: str, access_token: str, title: str, description
     return rows[0]
 
 
+# Fetch student accounts
 def fetch_students(url: str, key: str, access_token: str) -> list[dict]:
-    """Every student account as id and username, from the list_students database function"""
     return _request(url, key, "POST", "/rest/v1/rpc/list_students", body={},
                     access_token=access_token)
 
@@ -112,16 +104,16 @@ def fetch_enrolled_student_ids(url: str, key: str, access_token: str, course_id:
     return {row["student_id"] for row in rows}
 
 
+# Fetch teacher enrollments
 def fetch_enrollments(url: str, key: str, access_token: str) -> list[dict]:
-    """course_id and student_id rows for every course the signed-in teacher owns"""
     return _request(
         url, key, "GET", "/rest/v1/enrollments?select=course_id,student_id",
         access_token=access_token,
     )
 
 
+# Enroll student
 def enroll_student(url: str, key: str, access_token: str, course_id: str, student_id: str) -> None:
-    """Add a student to one of the signed-in teacher's courses"""
     _request(
         url, key, "POST", "/rest/v1/enrollments",
         body={"course_id": int(course_id), "student_id": student_id},
@@ -130,18 +122,18 @@ def enroll_student(url: str, key: str, access_token: str, course_id: str, studen
     )
 
 
+# Fetch course folders
 def fetch_folders(url: str, key: str, access_token: str, course_id: str) -> list[dict]:
-    """A course's folders as id, parent_id and name rows, oldest first so parents come before children"""
     query = urllib.parse.urlencode(
         {"course_id": f"eq.{course_id}", "select": "id,parent_id,name", "order": "id"}
     )
     return _request(url, key, "GET", f"/rest/v1/folders?{query}", access_token=access_token)
 
 
+# Create folder
 def create_folder(
     url: str, key: str, access_token: str, course_id: str, name: str, parent_id: str = ""
 ) -> dict:
-    """Add a folder to one of the signed-in teacher's courses and return the new row"""
     rows = _request(
         url, key, "POST", "/rest/v1/folders?select=id,parent_id,name",
         body={
@@ -159,12 +151,8 @@ ASSIGNMENT_COLUMNS = "id,course_id,folder_id,title,instructions,due_at,points,cr
 SUBMISSION_COLUMNS = "student_id,file_path,file_name,comment,submitted_at,grade"
 
 
+# Fetch assignments, soonest first
 def fetch_assignments(url: str, key: str, access_token: str, course_id: str = "") -> list[dict]:
-    """Assignments with their course title, soonest due first
-
-    With no course_id this is every assignment the user can see, which row-level security
-    limits to their own courses and the ones they are enrolled in
-    """
     params = {"select": f"{ASSIGNMENT_COLUMNS},courses(title)", "order": "due_at,id"}
     if course_id:
         params["course_id"] = f"eq.{course_id}"
@@ -172,11 +160,11 @@ def fetch_assignments(url: str, key: str, access_token: str, course_id: str = ""
     return _request(url, key, "GET", f"/rest/v1/assignments?{query}", access_token=access_token)
 
 
+# Create assignment
 def create_assignment(
     url: str, key: str, access_token: str, course_id: str, title: str, instructions: str,
     due_at: str, folder_id: str = "",
 ) -> dict:
-    """Add an assignment to one of the signed-in teacher's courses, due_at is ISO 8601"""
     rows = _request(
         url, key, "POST", f"/rest/v1/assignments?select={ASSIGNMENT_COLUMNS}",
         body={
@@ -192,10 +180,10 @@ def create_assignment(
     return rows[0]
 
 
+# Move assignment to folder
 def move_assignment(
     url: str, key: str, access_token: str, assignment_id: str, folder_id: str = ""
 ) -> dict:
-    """Put an assignment in a folder, or straight under Materials when folder_id is empty"""
     query = urllib.parse.urlencode({"id": f"eq.{assignment_id}", "select": ASSIGNMENT_COLUMNS})
     rows = _request(
         url, key, "PATCH", f"/rest/v1/assignments?{query}",
@@ -203,36 +191,32 @@ def move_assignment(
         access_token=access_token,
         extra_headers={"Prefer": "return=representation"},
     )
-    # row-level security never 403s an update it filters out. It just matches zero rows, so
-    # an empty answer is the only sign the caller was not allowed
+    # Warning, zero rows means denied
     if not rows:
         raise SupabaseError("Only the course's teacher can move this assignment.", 403, "42501")
     return rows[0]
 
 
+# Fetch submissions
 def fetch_submissions(url: str, key: str, access_token: str, assignment_id: str) -> list[dict]:
-    """Every submission the caller may see: all of them for the teacher, their own for a student"""
     query = urllib.parse.urlencode(
         {"assignment_id": f"eq.{assignment_id}", "select": SUBMISSION_COLUMNS}
     )
     return _request(url, key, "GET", f"/rest/v1/submissions?{query}", access_token=access_token)
 
 
+# Fetch all submissions
 def fetch_all_submissions(url: str, key: str, access_token: str) -> list[dict]:
-    """Every submission the caller may see, across assignments, newest first
-
-    Row-level security makes this the student's own hand-ins, or everything in a teacher's courses
-    """
     query = urllib.parse.urlencode(
         {"select": f"assignment_id,{SUBMISSION_COLUMNS}", "order": "submitted_at.desc"}
     )
     return _request(url, key, "GET", f"/rest/v1/submissions?{query}", access_token=access_token)
 
 
+# Upload dropbox file
 def upload_submission_file(
     url: str, key: str, access_token: str, bucket: str, path: str, data: bytes
 ) -> None:
-    """Put a file in the dropbox bucket, replacing one already at that path"""
     _request(
         url, key, "POST", f"/storage/v1/object/{bucket}/{urllib.parse.quote(path)}",
         raw_body=data,
@@ -246,18 +230,18 @@ def download_submission_file(
 ) -> bytes:
     return _request(
         url, key, "GET",
-        # private bucket: the authenticated route with the user's token, never /public/
+        # Private bucket, authenticated route
         f"/storage/v1/object/authenticated/{bucket}/{urllib.parse.quote(path)}",
         access_token=access_token,
         raw_response=True,
     )
 
 
+# Save submission
 def save_submission(
     url: str, key: str, access_token: str, assignment_id: str, student_id: str,
     file_path: str, file_name: str, comment: str,
 ) -> dict:
-    """Insert the student's submission, or replace the one they already handed in"""
     rows = _request(
         url, key, "POST",
         f"/rest/v1/submissions?on_conflict=assignment_id,student_id&select={SUBMISSION_COLUMNS}",
@@ -274,11 +258,11 @@ def save_submission(
     return rows[0]
 
 
+# Set or clear grade
 def save_grade(
     url: str, key: str, access_token: str, assignment_id: str, student_id: str,
     grade: float | None,
 ) -> dict:
-    """Set, or with None clear, the grade on one student's submission"""
     query = urllib.parse.urlencode({
         "assignment_id": f"eq.{assignment_id}",
         "student_id": f"eq.{student_id}",
@@ -290,7 +274,7 @@ def save_grade(
         access_token=access_token,
         extra_headers={"Prefer": "return=representation"},
     )
-    if not rows:  # zero rows = not allowed, same as move_assignment
+    if not rows:  # Zero rows means denied
         raise SupabaseError("Only the course's teacher can grade this work.", 403, "42501")
     return rows[0]
 
@@ -299,8 +283,8 @@ POST_COLUMNS = "id,course_id,body,created_at"
 POST_LIMIT = 50
 
 
+# Fetch recent posts
 def fetch_posts(url: str, key: str, access_token: str) -> list[dict]:
-    """The newest posts in every course the user teaches or is enrolled in, with the course title"""
     query = urllib.parse.urlencode({
         "select": f"{POST_COLUMNS},courses(title)",
         "order": "created_at.desc",
@@ -309,8 +293,8 @@ def fetch_posts(url: str, key: str, access_token: str) -> list[dict]:
     return _request(url, key, "GET", f"/rest/v1/posts?{query}", access_token=access_token)
 
 
+# Create post
 def create_post(url: str, key: str, access_token: str, course_id: str, body: str) -> dict:
-    """Post an update to one of the signed-in teacher's courses and return the new row"""
     rows = _request(
         url, key, "POST", f"/rest/v1/posts?select={POST_COLUMNS},courses(title)",
         body={"course_id": int(course_id), "body": body},
@@ -335,11 +319,11 @@ STUDY_PLAN_COLUMNS = (
     "id,course_id,title,topic,kind,start_date,due_date,days_per_week,minutes,pace,modes,"
     "materials,progress,created_at"
 )
-ENGINE_TIMEOUT_SECONDS = 180  # reading a whole course and writing a plan takes a while
+ENGINE_TIMEOUT_SECONDS = 180  # Engine timeout seconds
 
 
+# Fetch study plans
 def fetch_study_plans(url: str, key: str, access_token: str) -> list[dict]:
-    """The signed-in user's own study plans, soonest due first"""
     query = urllib.parse.urlencode({
         "select": f"{STUDY_PLAN_COLUMNS},courses(title)", "order": "due_date,id",
     })
@@ -370,15 +354,288 @@ def delete_study_plan(url: str, key: str, access_token: str, plan_id: str) -> No
     _request(url, key, "DELETE", f"/rest/v1/study_plans?{query}", access_token=access_token)
 
 
+# Generate plan materials
 def generate_study_materials(url: str, key: str, access_token: str, request: dict) -> dict:
-    """Ask the study-engine edge function for a plan's sessions, flashcards and test
-
-    It reads the user's course materials with their own token, so it only sees what they can
-    """
     return _request(
         url, key, "POST", "/functions/v1/study-engine", body=request,
         access_token=access_token, timeout=ENGINE_TIMEOUT_SECONDS,
     )
+
+
+# Study sets
+
+STUDY_SET_COLUMNS = (
+    "id,owner_id,title,description,language,source_kind,source_name,created_at,updated_at"
+)
+STUDY_ITEM_COLUMNS = (
+    "id,set_id,position,term,definition,answers,distractors,explanation,topic,source_ref"
+)
+ITEM_PROGRESS_COLUMNS = (
+    "user_id,item_id,set_id,mastery,starred,ease,interval_days,due_at,reps,lapses,correct,wrong,"
+    "last_seen"
+)
+STUDY_ASSIGNMENT_COLUMNS = (
+    "id,set_id,course_id,title,instructions,due_at,student_ids,modes,min_score,created_at"
+)
+STUDY_SUBMISSION_COLUMNS = (
+    "assignment_id,student_id,status,reviewed,mastered,total,best_score,completed_at,updated_at"
+)
+GENERATE_TIMEOUT_SECONDS = 170  # Function stops at 150 s
+
+
+# Bigint id as string
+def _number(value):
+    return int(value) if str(value).isdigit() else value
+
+
+# Fetch study sets
+def fetch_study_sets(url: str, key: str, access_token: str) -> list[dict]:
+    query = urllib.parse.urlencode({
+        "select": f"{STUDY_SET_COLUMNS},study_items(count),study_set_courses(course_id)",
+        "order": "updated_at.desc,id.desc",
+    })
+    return _request(url, key, "GET", f"/rest/v1/study_sets?{query}", access_token=access_token)
+
+
+def create_study_set(url: str, key: str, access_token: str, row: dict) -> dict:
+    rows = _request(
+        url, key, "POST", f"/rest/v1/study_sets?select={STUDY_SET_COLUMNS}",
+        body=row, access_token=access_token, extra_headers={"Prefer": "return=representation"},
+    )
+    return rows[0]
+
+
+def update_study_set(url: str, key: str, access_token: str, set_id: str, fields: dict) -> dict:
+    query = urllib.parse.urlencode({"id": f"eq.{set_id}", "select": STUDY_SET_COLUMNS})
+    rows = _request(
+        url, key, "PATCH", f"/rest/v1/study_sets?{query}", body=fields,
+        access_token=access_token, extra_headers={"Prefer": "return=representation"},
+    )
+    if not rows:
+        raise SupabaseError("Only the person who made this set can change it.", 403, "42501")
+    return rows[0]
+
+
+def delete_study_set(url: str, key: str, access_token: str, set_id: str) -> None:
+    query = urllib.parse.urlencode({"id": f"eq.{set_id}", "select": "id"})
+    rows = _request(url, key, "DELETE", f"/rest/v1/study_sets?{query}",
+                    access_token=access_token, extra_headers={"Prefer": "return=representation"})
+    if not rows:
+        raise SupabaseError("Only the person who made this set can delete it.", 403, "42501")
+
+
+def fetch_study_items(url: str, key: str, access_token: str, set_id: str) -> list[dict]:
+    query = urllib.parse.urlencode({
+        "set_id": f"eq.{set_id}", "select": STUDY_ITEM_COLUMNS, "order": "position,id",
+    })
+    return _request(url, key, "GET", f"/rest/v1/study_items?{query}", access_token=access_token)
+
+
+def create_study_items(url: str, key: str, access_token: str, rows: list[dict]) -> list[dict]:
+    if not rows:
+        return []
+    return _request(
+        url, key, "POST", f"/rest/v1/study_items?select={STUDY_ITEM_COLUMNS}",
+        body=rows, access_token=access_token, extra_headers={"Prefer": "return=representation"},
+    )
+
+
+def update_study_item(url: str, key: str, access_token: str, item_id: str, fields: dict) -> dict:
+    query = urllib.parse.urlencode({"id": f"eq.{item_id}", "select": STUDY_ITEM_COLUMNS})
+    rows = _request(
+        url, key, "PATCH", f"/rest/v1/study_items?{query}", body=fields,
+        access_token=access_token, extra_headers={"Prefer": "return=representation"},
+    )
+    if not rows:
+        raise SupabaseError("Only the person who made this set can edit its terms.", 403, "42501")
+    return rows[0]
+
+
+def delete_study_item(url: str, key: str, access_token: str, item_id: str) -> None:
+    query = urllib.parse.urlencode({"id": f"eq.{item_id}", "select": "id"})
+    rows = _request(url, key, "DELETE", f"/rest/v1/study_items?{query}",
+                    access_token=access_token, extra_headers={"Prefer": "return=representation"})
+    if not rows:
+        raise SupabaseError("Only the person who made this set can delete its terms.", 403,
+                            "42501")
+
+
+def publish_study_set(url: str, key: str, access_token: str, set_id: str, course_id: str) -> None:
+    _request(
+        url, key, "POST", "/rest/v1/study_set_courses?on_conflict=set_id,course_id",
+        body={"set_id": _number(set_id), "course_id": _number(course_id)},
+        access_token=access_token,
+        extra_headers={"Prefer": "return=minimal,resolution=ignore-duplicates"},
+    )
+
+
+def unpublish_study_set(url: str, key: str, access_token: str, set_id: str, course_id: str) -> None:
+    query = urllib.parse.urlencode({"set_id": f"eq.{set_id}", "course_id": f"eq.{course_id}"})
+    _request(url, key, "DELETE", f"/rest/v1/study_set_courses?{query}",
+             access_token=access_token)
+
+
+# Fetch term progress
+def fetch_item_progress(
+    url: str, key: str, access_token: str, user_id: str = "", set_id: str = "",
+) -> list[dict]:
+    params = {"select": ITEM_PROGRESS_COLUMNS}
+    if user_id:
+        params["user_id"] = f"eq.{user_id}"
+    if set_id:
+        params["set_id"] = f"eq.{set_id}"
+    query = urllib.parse.urlencode(params)
+    return _request(url, key, "GET", f"/rest/v1/item_progress?{query}", access_token=access_token)
+
+
+# Upsert term progress
+def save_item_progress(url: str, key: str, access_token: str, rows: list[dict]) -> None:
+    if not rows:
+        return
+    _request(
+        url, key, "POST", "/rest/v1/item_progress?on_conflict=user_id,item_id",
+        body=rows, access_token=access_token,
+        extra_headers={"Prefer": "return=minimal,resolution=merge-duplicates"},
+    )
+
+
+def log_study_session(url: str, key: str, access_token: str, row: dict) -> None:
+    _request(url, key, "POST", "/rest/v1/study_sessions", body=row, access_token=access_token,
+             extra_headers={"Prefer": "return=minimal"})
+
+
+# Fetch study sessions
+def fetch_study_sessions(
+    url: str, key: str, access_token: str, user_id: str, since: str,
+) -> list[dict]:
+    query = urllib.parse.urlencode({
+        "user_id": f"eq.{user_id}", "started_at": f"gte.{since}",
+        "select": "set_id,mode,answered,correct,started_at", "order": "started_at.desc",
+    })
+    return _request(url, key, "GET", f"/rest/v1/study_sessions?{query}",
+                    access_token=access_token)
+
+
+def create_practice_test(url: str, key: str, access_token: str, row: dict) -> dict:
+    rows = _request(
+        url, key, "POST", "/rest/v1/practice_tests?select=id,set_id,title,created_at",
+        body=row, access_token=access_token, extra_headers={"Prefer": "return=representation"},
+    )
+    return rows[0]
+
+
+def save_test_attempt(url: str, key: str, access_token: str, row: dict) -> None:
+    _request(url, key, "POST", "/rest/v1/test_attempts", body=row, access_token=access_token,
+             extra_headers={"Prefer": "return=minimal"})
+
+
+def fetch_test_attempts(
+    url: str, key: str, access_token: str, set_id: str, user_id: str = "",
+) -> list[dict]:
+    params = {
+        "set_id": f"eq.{set_id}",
+        "select": "user_id,score,correct,total,weak_topics,finished_at",
+        "order": "finished_at.desc",
+    }
+    if user_id:
+        params["user_id"] = f"eq.{user_id}"
+    query = urllib.parse.urlencode(params)
+    return _request(url, key, "GET", f"/rest/v1/test_attempts?{query}",
+                    access_token=access_token)
+
+
+# Fetch study assignments
+def fetch_study_assignments(url: str, key: str, access_token: str, set_id: str = "") -> list[dict]:
+    params = {
+        "select": f"{STUDY_ASSIGNMENT_COLUMNS},study_sets(title),courses(title)",
+        "order": "due_at,id",
+    }
+    if set_id:
+        params["set_id"] = f"eq.{set_id}"
+    query = urllib.parse.urlencode(params)
+    return _request(url, key, "GET", f"/rest/v1/study_assignments?{query}",
+                    access_token=access_token)
+
+
+def create_study_assignment(url: str, key: str, access_token: str, row: dict) -> dict:
+    rows = _request(
+        url, key, "POST",
+        f"/rest/v1/study_assignments?select={STUDY_ASSIGNMENT_COLUMNS},study_sets(title),"
+        "courses(title)",
+        body=row, access_token=access_token, extra_headers={"Prefer": "return=representation"},
+    )
+    return rows[0]
+
+
+def delete_study_assignment(url: str, key: str, access_token: str, assignment_id: str) -> None:
+    query = urllib.parse.urlencode({"id": f"eq.{assignment_id}", "select": "id"})
+    rows = _request(url, key, "DELETE", f"/rest/v1/study_assignments?{query}",
+                    access_token=access_token, extra_headers={"Prefer": "return=representation"})
+    if not rows:
+        raise SupabaseError("Only the class's teacher can delete this assignment.", 403, "42501")
+
+
+def fetch_study_submissions(
+    url: str, key: str, access_token: str, assignment_id: str = "",
+) -> list[dict]:
+    params = {"select": STUDY_SUBMISSION_COLUMNS}
+    if assignment_id:
+        params["assignment_id"] = f"eq.{assignment_id}"
+    query = urllib.parse.urlencode(params)
+    return _request(url, key, "GET", f"/rest/v1/study_assignment_submissions?{query}",
+                    access_token=access_token)
+
+
+# Sync assignment status
+def sync_study_assignment(url: str, key: str, access_token: str, assignment_id: str) -> dict:
+    return _request(
+        url, key, "POST", "/rest/v1/rpc/sync_study_assignment",
+        body={"assignment": _number(assignment_id)}, access_token=access_token,
+    )
+
+
+# Call study-generate function
+def study_generate(
+    url: str, key: str, access_token: str, request: dict,
+    on_event: Callable[[dict], None] | None = None,
+) -> dict:
+    if on_event is None:
+        return _request(url, key, "POST", "/functions/v1/study-generate", body=request,
+                        access_token=access_token, timeout=GENERATE_TIMEOUT_SECONDS)
+    if not url or not key:
+        raise SupabaseError(
+            "Supabase is not configured. Set SUPABASE_URL and SUPABASE_ANON_KEY in .env."
+        )
+    request = {**request, "stream": True}
+    http_request = urllib.request.Request(
+        url.rstrip("/") + "/functions/v1/study-generate",
+        data=json.dumps(request).encode(),
+        headers={"apikey": key, "Content-Type": "application/json",
+                 "Authorization": f"Bearer {access_token}"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(http_request, timeout=GENERATE_TIMEOUT_SECONDS) as response:
+            for raw_line in response:
+                line = raw_line.strip()
+                if not line:
+                    continue
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(event, dict):
+                    continue
+                if "result" in event:
+                    return event["result"]
+                if "error" in event:
+                    raise SupabaseError(str(event["error"]), event.get("status") or 502)
+                on_event(event)
+    except urllib.error.HTTPError as exc:
+        raise _http_error(exc) from exc
+    except (urllib.error.URLError, TimeoutError) as exc:
+        raise SupabaseError("Could not reach Supabase. Check your internet connection.") from exc
+    raise SupabaseError("The study engine stopped before it finished. Try again.", 502)
 
 
 def _request(
@@ -431,7 +688,7 @@ def _http_error(exc: urllib.error.HTTPError) -> SupabaseError:
         return SupabaseError(fallback, exc.code)
     if not isinstance(payload, dict):
         return SupabaseError(fallback, exc.code)
-    # auth errors come as msg / error_description, PostgREST ones as message
+    # Auth and PostgREST messages
     message = (payload.get("msg") or payload.get("error_description") or payload.get("message")
                or payload.get("error"))
     code = payload.get("error_code") or payload.get("code")

@@ -1,4 +1,4 @@
-// Skill: write multiple choice questions like a careful teacher would
+// Skill, write test questions
 export const PRACTICE_TEST = `# Writing the practice test
 - Match the real test's format and difficulty. Roughly 30% recall, 50% applying a method,
   20% reasoning or multi-step questions. Order them from easier to harder.

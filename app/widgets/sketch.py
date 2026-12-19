@@ -1,13 +1,4 @@
-"""Hand-drawn lines for the whole interface
-
-Every border, underline and divider here is a path pushed slightly off its ideal shape. Three
-jittered versions of each line are cycled a few times a second ("line boil", the way hand-drawn
-animation wobbles), new lines draw themselves on when a screen opens, and clicks and hovers give a
-line a short damped wobble. settings.current turns the motion and the squiggles off
-independently: without squiggles the same code draws clean rounded rectangles.
-
-Tk's canvas can't anti-alias, so a line at rest is drawn by PIL as a smooth image (see Stroke).
-"""
+# Hand-drawn line widgets
 
 import bisect
 import math
@@ -26,22 +17,29 @@ from PIL import Image, ImageDraw, ImageTk
 from app import config, settings
 
 BOIL_MS = 280
-BOIL_DRIFT = 0.45  # how far the boil frames stray from each other, radians of phase
+BOIL_DRIFT = 0.45  # Boil phase drift
 FRAME_MS = 16
 BOIL_FRAMES = 3
-DRAW_ON_MS = 420
-STAGGER_MS = 35
-STAGGER_CAP_MS = 300
-KICK_MS = 560
-KICK_GAIN = 1.0  # a full kick doubles the wobble, and borders leave room for exactly that
-STROKE_SPREAD = 0.8  # each extra stroke of a border wobbles this much more than the first
-SUPERSAMPLE = 4  # smooth lines are drawn this many times bigger, then scaled down
-RENDER_BUDGET_MS = 10  # smooth-line rendering per animator tick, so a busy screen never stalls
-RENDER_TILE = 120  # px; smooth lines are rendered in pieces about this size (see render_stroke)
-CURVED_JOINTS_UP_TO = 150  # spline points in a whole line; see _render_piece
+DRAW_ON_MS = 300
+STAGGER_MS = 22
+STAGGER_CAP_MS = 240
+KICK_MS = 420
+HOVER_MS = 150  # Hover blend time
+HOVER_GROW = 0.4  # Hover line thickening
+HOVER_POLL_MS = 90  # Pointer check while hovered
+PRESS_GROW = 0.5  # Click line thickening
+FADE_MS = 280  # Text fade-in time
+FADE_CAP = 160  # Most labels faded per page
+ENTRANCE_CAP = 24  # Most lines drawn on per page
+KICK_GAIN = 1.0  # Kick wobble gain
+STROKE_SPREAD = 0.8  # Extra wobble per stroke
+SUPERSAMPLE = 4  # Smooth-line supersample factor
+RENDER_BUDGET_MS = 10  # Render budget per tick
+RENDER_TILE = 120  # Render tile size px
+CURVED_JOINTS_UP_TO = 150  # Curved-joint point limit
 
 LOGO_CROP = (40, 12, 562, 196)
-# traced off logo_text.png in the image's own pixels, LOGO_CROP gets taken off later
+# Logo underline trace
 LOGO_UNDERLINE = [
     (43, 187.5), (49, 182.0), (55, 175.0), (61, 172.5), (73, 169.0), (85, 166.5), (97, 163.0),
     (109, 160.0), (121, 158.0), (139, 158.0), (151, 158.0), (163, 160.5), (175, 165.5),
@@ -58,15 +56,19 @@ def ease_out_expo(t: float) -> float:
     return 1.0 if t >= 1 else 1 - 2 ** (-10 * t)
 
 
+# Spring ease with overshoot
+def ease_out_cubic(t: float) -> float:
+    return 1 - (1 - t) ** 3
+
+
 def spring(t: float, damping: float = 6.5, frequency: float = 1.9) -> float:
-    """0 to 1 with one soft overshoot, settled by t = 1"""
     if t >= 1:
         return 1.0
     return 1 - math.exp(-damping * t) * math.cos(2 * math.pi * frequency * t)
 
 
+# Plucked-string wobble
 def wobble(t: float, damping: float = 5.5, frequency: float = 3.0) -> float:
-    """Starts and ends at 0, swings in between: a plucked string"""
     if t >= 1:
         return 0.0
     return math.exp(-damping * t) * math.sin(2 * math.pi * frequency * t)
@@ -87,8 +89,8 @@ def resolve_color(widget, color) -> str:
     return color
 
 
+# Painted background colour
 def background_of(widget) -> str:
-    """The colour actually painted behind a widget, for plain tk canvases placed on CTk frames"""
     current = widget
     while current is not None:
         if isinstance(current, (ctk.CTkBaseClass, ctk.CTk, ctk.CTkToplevel, ctk.CTkScrollableFrame)):
@@ -96,7 +98,7 @@ def background_of(widget) -> str:
             if fg not in (None, "transparent"):
                 return resolve_color(current, fg)
             if isinstance(current, ctk.CTkScrollableFrame):
-                # its master is the inner canvas, the colour that shows is on the frame around it
+                # Colour from outer frame
                 current = current._parent_frame
                 continue
         elif current is not widget:
@@ -108,41 +110,39 @@ def background_of(widget) -> str:
     return config.COLOR_BG
 
 
+# Blend two colours
 def mix(color_a: str, color_b: str, amount: float) -> str:
-    """Blend from a to b, amount 0..1"""
     amount = max(0.0, min(1.0, amount))
     a = [int(color_a[i:i + 2], 16) for i in (1, 3, 5)]
     b = [int(color_b[i:i + 2], 16) for i in (1, 3, 5)]
     return "#" + "".join(f"{round(x + (y - x) * amount):02x}" for x, y in zip(a, b))
 
 
+# Font scaled like CTk
 def font_for(widget, spec: tuple, pixels: float | None = None) -> tkfont.Font:
-    """A tk font sized like CustomTkinter sizes its own: pixels times the widget scaling"""
     family = spec[0]
     size = pixels if pixels is not None else spec[1] * scaling(widget)
     slant = "italic" if "italic" in spec[2:] else "roman"
     weight = "bold" if "bold" in spec[2:] else "normal"
-    # every tkfont.Font is a named font living inside Tk. Redraws ask for fonts constantly,
-    # so hand back the same ones instead of piling up new ones
+    # Reuse named fonts
     root = widget._root()
     cache = root.__dict__.setdefault("_sketch_fonts", {})
     key = (family, round(size), slant, weight)
     found = cache.get(key)
     if found is None:
-        # negative size = pixels to Tk, positive would be points
+        # Negative size means pixels
         found = tkfont.Font(root=root, family=family, size=-max(1, round(size)),
                             slant=slant, weight=weight)
         cache[key] = found
     return found
 
 
+# Seeded line wobble
 class Jitter:
-    """A seeded wobble along a line: the same seed gives the same hand every time"""
 
     def __init__(self, seed: int | None = None) -> None:
         rng = random.Random(seed if seed is not None else random.random())
-        # long, lazy swells only. A short wavelength in here reads as a shaky, pixel-ish edge
-        # rather than a confident pen line
+        # Long swells only
         wavelengths = (rng.uniform(90, 150), rng.uniform(40, 60), rng.uniform(26, 34))
         weights = (0.6, 0.3, 0.1)
         bases = [rng.uniform(0, 2 * math.pi) for _ in wavelengths]
@@ -160,12 +160,11 @@ class Jitter:
         )
 
 
+# Rounded outline with tail
 def rounded_outline(
     x0: float, y0: float, x1: float, y1: float, radius: float, tail: float = 0,
     tail_right: bool = False,
 ) -> list[tuple[float, float]]:
-    """Clockwise outline of a rounded rectangle, with a speech-bubble tail at the bottom left
-    (or bottom right, for things the signed-in user said themselves)"""
     radius = max(0.0, min(radius, (x1 - x0) / 2, (y1 - y0) / 2))
     points: list[tuple[float, float]] = []
 
@@ -197,14 +196,10 @@ def rounded_outline(
     return points
 
 
+# Resample polyline evenly
 def resample(
     points: Sequence[tuple[float, float]], spacing: float, extra: float = 0
 ) -> list[tuple[float, float, float, float, float]]:
-    """Evenly spaced (x, y, normal x, normal y, distance) along a polyline
-
-    `extra` keeps walking past the end for that many pixels, starting over at the first point,
-    so a closed shape overlaps itself where the pen lifts, like a quick hand-drawn box
-    """
     segments = []
     starts = []
     total = 0.0
@@ -229,12 +224,12 @@ def resample(
     return result
 
 
+# Shared animation timer
 class Animator:
-    """One timer per window drives every tween and the boil of every visible line"""
 
     def __init__(self, root) -> None:
         self.root = root
-        self.items: list[weakref.ref] = []  # weak: views get torn down and rebuilt all the time
+        self.items: list[weakref.ref] = []  # Weak refs to views
         self.tweens: list[dict] = []
         self.frame = 0
         self.visible: Callable[[object], bool] = lambda widget: True
@@ -267,9 +262,10 @@ class Animator:
             stroke = self._render_queue.pop(0)
             try:
                 stroke.render(self.visible)
-            except tk.TclError:  # its canvas went away while it waited
+            except tk.TclError:  # Canvas already gone
                 stroke.queued = False
 
+    # Run a tween
     def tween(
         self,
         duration_ms: float,
@@ -279,7 +275,6 @@ class Animator:
         done: Callable[[], None] | None = None,
         key: object = None,
     ) -> None:
-        """Call step(eased progress) every frame. A new tween with the same key replaces the old"""
         if key is not None:
             self.tweens = [t for t in self.tweens if t["key"] != key]
         if not settings.current.animations:
@@ -294,8 +289,12 @@ class Animator:
         )
         self._wake(soon=True)
 
+    # Drop a keyed tween
+    def cancel(self, key: object) -> None:
+        self.tweens = [t for t in self.tweens if t["key"] != key]
+
+    # Stagger line draw-on
     def stagger(self) -> float:
-        """Delay for the next of several lines created together, so they draw on one by one"""
         now = time.monotonic()
         if now - self._burst_start > 0.25:
             self._burst_start = now
@@ -304,21 +303,35 @@ class Animator:
         self._burst_count += 1
         return delay
 
+    # Draw on container lines
     def play_entrance(self, container) -> None:
-        """Draw on every line inside `container`, top to bottom in creation order"""
         prefix = str(container) + "."
+        items = [item for item in self.live_items() if str(item.widget).startswith(prefix)]
+        items.sort(key=_screen_y)
+        bottom = self.root.winfo_rooty() + self.root.winfo_height()
         index = 0
-        for item in self.live_items():
-            if str(item.widget).startswith(prefix):
-                item.draw_on(min(index * STAGGER_MS, STAGGER_CAP_MS))
-                index += 1
+        for item in items:
+            # Off-screen lines just appear
+            if index >= ENTRANCE_CAP or _screen_y(item) > bottom or not _shown(item.widget):
+                if item.reveal < 1.0:
+                    item.reveal = 1.0
+                    item.safe_redraw()
+                continue
+            item.draw_on(min(index * STAGGER_MS, STAGGER_CAP_MS))
+            index += 1
+        fade_in_text(container)
 
+    # Redraw after settings change
     def refresh_all(self) -> None:
-        """Redraw everything after a settings change"""
         if not settings.current.animations:
-            for tween in self.tweens:
-                tween["step"](tween["easing"](1.0))
-            self.tweens = []
+            finished, self.tweens = self.tweens, []
+            for tween in finished:
+                try:
+                    tween["step"](tween["easing"](1.0))
+                    if tween["done"]:
+                        tween["done"]()
+                except tk.TclError:
+                    pass
             self.frame = 0
         for item in self.live_items():
             if not settings.current.animations:
@@ -370,7 +383,7 @@ class Animator:
             progress = min(1.0, (now - tween["start"]) / max(tween["duration"], 1e-6))
             try:
                 tween["step"](tween["easing"](progress))
-            except tk.TclError:  # widget died mid-tween, call it finished
+            except tk.TclError:  # Widget died mid-tween
                 progress = 1.0
             if progress >= 1.0:
                 if tween in self.tweens:
@@ -395,8 +408,8 @@ class Animator:
         self._wake()
 
 
+# Sketchy line state
 class Drawable:
-    """Shared state of anything that draws sketchy lines: reveal, wobble and boil"""
 
     boils = True
 
@@ -404,10 +417,12 @@ class Drawable:
         self.widget = widget
         self.reveal = 1.0
         self.kick_amount = 0.0
+        self.hover_amount = 0.0
+        self.press_amount = 0.0
         self._last_kick = 0.0
         self.animator = Animator.of(widget)
         self.animator.register(self)
-        # lines on a view that isn't showing wait for play_entrance when it is
+        # Hidden views wait
         if settings.current.animations and self.animator.visible(widget):
             self.draw_on(self.animator.stagger())
 
@@ -440,10 +455,10 @@ class Drawable:
 
         self.animator.tween(DRAW_ON_MS, step, ease_out_expo, delay_ms, key=(id(self), "reveal"))
 
+    # Short wobble kick
     def kick(self, strength: float = 1.0) -> None:
-        """A short wobble, for hovers, presses and mistakes"""
         now = time.monotonic()
-        # hover and click arrive almost together, one wobble is plenty
+        # One wobble per burst
         if not settings.current.animations or now - self._last_kick < 0.25:
             return
         self._last_kick = now
@@ -454,9 +469,28 @@ class Drawable:
 
         self.animator.tween(KICK_MS, step, lambda t: t, key=(id(self), "kick"))
 
+    # Settled and still
     def settled(self) -> bool:
-        """Fully drawn on and not wobbling: the next frame looks like one already seen"""
-        return self.reveal >= 1.0 and self.kick_amount == 0.0
+        return (self.reveal >= 1.0 and self.kick_amount == 0.0
+                and self.hover_amount in (0.0, 1.0) and self.press_amount == 0.0)
+
+    # Blend hover in or out
+    def blend_hover(self, target: float) -> None:
+        start = self.hover_amount
+
+        def step(progress: float) -> None:
+            self.hover_amount = start + (target - start) * progress
+            self.safe_redraw()
+
+        self.animator.tween(HOVER_MS, step, ease_out_expo, key=(id(self), "hover"))
+
+    # Quick click pulse
+    def press(self) -> None:
+        def step(progress: float) -> None:
+            self.press_amount = math.sin(math.pi * progress)
+            self.safe_redraw()
+
+        self.animator.tween(220, step, lambda t: t, key=(id(self), "press"))
 
     def amplitude(self, base: float) -> float:
         if not settings.current.squiggles:
@@ -478,12 +512,8 @@ def stroke_points(
     return coords
 
 
+# Quadratic B-spline points
 def bspline(points: list[tuple[float, float]], steps: int = 5) -> list[tuple[float, float]]:
-    """The curve Tk draws for smooth=True, worked out by hand so PIL can draw the same shape
-
-    A quadratic B-spline: each corner point pulls the curve towards it without the curve passing
-    through it, which is what rounds the polyline off
-    """
     if len(points) < 3:
         return list(points)
     curve = [points[0]]
@@ -502,14 +532,8 @@ def bspline(points: list[tuple[float, float]], steps: int = 5) -> list[tuple[flo
     return curve
 
 
+# Render anti-aliased pieces
 def render_stroke(coords: Sequence[float], color: str, width: float):
-    """Anti-aliased images of the line, each with where its top left corner goes on the canvas
-
-    The line comes back in pieces no bigger than RENDER_TILE across. A panel outline drawn as
-    one image means supersampling the whole empty middle of the panel too (about 40ms for a
-    big one); in pieces it is a few thin strips. Neighbouring pieces share an end point and
-    both have round ends there, so the seam doesn't show
-    """
     points = bspline(list(zip(coords[0::2], coords[1::2])))
     curved = len(points) <= CURVED_JOINTS_UP_TO
     pieces, run = [], [points[0]]
@@ -530,9 +554,7 @@ def render_stroke(coords: Sequence[float], color: str, width: float):
 
 
 def _render_piece(points: list[tuple[float, float]], color: str, width: float, curved: bool):
-    # drawn as a coverage mask at SUPERSAMPLE times the size and averaged back down, then used
-    # as the alpha of a solid colour. Drawing the colour onto a transparent image and shrinking
-    # that would average in the transparent black and leave a dark fringe
+    # Warning, mask not colour avoids fringe
     pad = width / 2 + 2
     xs = [x for x, _y in points]
     ys = [y for _x, y in points]
@@ -544,29 +566,18 @@ def _render_piece(points: list[tuple[float, float]], color: str, width: float, c
     draw = ImageDraw.Draw(mask)
     scaled = [((x - x0) * ss, (y - y0) * ss) for x, y in points]
     line_width = max(1, round(width * ss))
-    # joint="curve" draws a pie slice per vertex in Python, which tripled the render time of a
-    # panel outline. Long gentle lines don't need it, the spline points are close enough that
-    # plain joints leave no notch. Short fat ones do: the switch knob is a tight little loop
-    # and came out spiky without it
+    # Curved joints only when short
     draw.line(scaled, fill=255, width=line_width, joint="curve" if curved else None)
     radius = line_width / 2
-    for x, y in (scaled[0], scaled[-1]):  # PIL has no round caps
+    for x, y in (scaled[0], scaled[-1]):  # Draw round caps
         draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill=255)
     image = Image.new("RGBA", (w, h), color)
     image.putalpha(mask.reduce(ss))
     return image, x0, y0
 
 
+# Anti-aliased canvas line
 class Stroke:
-    """One hand-drawn line on a canvas, smooth and anti-aliased whenever it holds still
-
-    Tk's canvas draws lines without anti-aliasing, so every curve shows pixel stair-steps. A line
-    at rest is drawn by PIL instead (render_stroke) and shown as an image. Boil only cycles
-    BOIL_FRAMES poses, so after one lap every pose is cached and boiling is just an image swap.
-    While the line moves (drawing on, a wobble, a tab switch) each frame is new, and rendering
-    them all would stall the window, so the plain Tk line stands in until it settles. Renders
-    queue on the Animator and run a few at a time, between frames
-    """
 
     CACHE_SIZE = BOIL_FRAMES + 3
 
@@ -576,14 +587,12 @@ class Stroke:
         self.line = canvas.create_line(
             0, 0, 0, 0, smooth=True, splinesteps=8, capstyle="round", joinstyle="round"
         )
-        self.images: list[int] = []  # one canvas item per rendered piece, grown as needed
+        self.images: list[int] = []  # Image items per piece
         self.queued = False
         self._wanted: tuple | None = None
         self._wanted_still = False
         self._cache: OrderedDict = OrderedDict()
-        # the images the canvas items point at right now. The cache can drop an entry while
-        # it's still on screen, and a PhotoImage nobody holds is deleted from Tk, after which
-        # touching the item that used it fails with "image doesn't exist"
+        # Warning, hold shown PhotoImages
         self._shown: list = []
 
     def draw(self, coords: Sequence[float], color: str, width: float, still: bool) -> None:
@@ -613,7 +622,7 @@ class Stroke:
     def render(self, visible: Callable[[object], bool]) -> None:
         self.queued = False
         key = self._wanted
-        # moving again, or off screen: drop it. The next still redraw queues it again
+        # Drop stale render
         if key is None or not self._wanted_still or key in self._cache:
             return
         if not (self.canvas.winfo_ismapped() and visible(self.canvas)):
@@ -632,8 +641,7 @@ class Stroke:
     def _show(self, entry) -> None:
         while len(self.images) < len(entry):
             item = self.canvas.create_image(0, 0, anchor="nw", state="hidden")
-            # new pieces go right where the line is in the stacking order, not on top of
-            # everything (the logo's lettering has to stay above its underline)
+            # Order matters, keep stacking
             self.canvas.tag_raise(item, self.line)
             self.images.append(item)
         for item, (photo, x0, y0) in zip(self.images, entry):
@@ -649,11 +657,8 @@ class Stroke:
             self.canvas.itemconfigure(item, state="hidden")
 
 
+# Sketched widget border
 class SketchBorder(Drawable):
-    """A wobbly outline drawn on a CustomTkinter widget's own canvas, in place of its border
-
-    The colour follows the widget's border_color, so mark_invalid and friends keep working.
-    """
 
     def __init__(
         self,
@@ -691,14 +696,13 @@ class SketchBorder(Drawable):
         self.canvas.bind("<Configure>", lambda _e: self._resized(), add="+")
         if hover:
             widget.bind("<Enter>", lambda _e: self._set_hover(True), add=True)
-            widget.bind("<Leave>", lambda _e: self._set_hover(False), add=True)
-            widget.bind("<Button-1>", lambda _e: self.kick(1.0), add=True)
+            widget.bind("<Leave>", lambda _e: self._check_pointer(), add=True)
+            widget.bind("<Button-1>", lambda _e: self._pressed(), add=True)
         if focus_widget is not None:
             focus_widget.bind("<FocusIn>", lambda _e: self._set_focus(True), add="+")
             focus_widget.bind("<FocusOut>", lambda _e: self._set_focus(False), add="+")
 
-        # CTk has no hook for border_color changing, and mark_invalid / clear_invalid only ever
-        # call configure. Wrapping it is how the pink error outline actually gets drawn
+        # Wrap configure for border colour
         original_configure = widget.configure
 
         def configure(require_redraw=False, **kwargs):
@@ -715,10 +719,44 @@ class SketchBorder(Drawable):
         self.safe_redraw()
 
     def _set_hover(self, hovered: bool) -> None:
-        if hovered and not self.hovered:
-            self.kick(0.3)
+        if hovered == self.hovered:
+            return
         self.hovered = hovered
-        self.safe_redraw()
+        if hovered:
+            self.kick(0.45)
+            self._poll_pointer()
+        self.blend_hover(1.0 if hovered else 0.0)
+
+    def _pressed(self) -> None:
+        self.kick(1.0)
+        self.press()
+
+    # Pointer still over widget
+    def _pointer_inside(self) -> bool:
+        try:
+            widget = self.widget
+            x, y = widget.winfo_pointerxy()
+            left, top = widget.winfo_rootx(), widget.winfo_rooty()
+            return (widget.winfo_ismapped() and left <= x < left + widget.winfo_width()
+                    and top <= y < top + widget.winfo_height())
+        except tk.TclError:
+            return False
+
+    # Leave fires over children too
+    def _check_pointer(self) -> None:
+        if not self._pointer_inside():
+            self._set_hover(False)
+
+    def _poll_pointer(self) -> None:
+        if not self.hovered:
+            return
+        if not self._pointer_inside():
+            self._set_hover(False)
+            return
+        try:
+            self.widget.after(HOVER_POLL_MS, self._poll_pointer)
+        except tk.TclError:
+            pass
 
     def _set_focus(self, focused: bool) -> None:
         if focused and not self.focused:
@@ -737,15 +775,14 @@ class SketchBorder(Drawable):
         is_error = color == config.COLOR_ERROR
         if self.focused and self.focus_color and not is_error:
             color = self.focus_color
-        elif self.hovered and self.hover_color and not is_error:
-            color = self.hover_color
+        elif self.hover_amount > 0 and self.hover_color and not is_error:
+            color = mix(color, self.hover_color, self.hover_amount)
         if getattr(widget, "_state", "normal") == tk.DISABLED:
             color = mix(color, background_of(widget), 0.55)
         return color
 
     def _outline(self, width: int, height: int, scale: float):
-        # room for the widest the wobble ever gets: a full kick on the outermost stroke.
-        # Any less and the line runs off the canvas and gets clipped mid-wobble
+        # Room for peak wobble
         peak = self.base_amplitude * scale * (1 + KICK_GAIN)
         reach = peak * (1 + STROKE_SPREAD * (len(self.jitters) - 1))
         inset = self.line_width * scale / 2 + reach + 1
@@ -766,7 +803,7 @@ class SketchBorder(Drawable):
         if not self._samples or self._size != (width, height):
             self._size = (width, height)
             self._samples = self._outline(width, height, scale)
-        self.canvas.itemconfigure("border_parts", state="hidden")  # CTk's own border, ours replaces it
+        self.canvas.itemconfigure("border_parts", state="hidden")  # Hide CTk border
         color = self.current_color()
         amplitude = self.amplitude(self.base_amplitude * scale)
         while len(self.strokes) < len(self.jitters):
@@ -776,19 +813,77 @@ class SketchBorder(Drawable):
             frame = (self.frame() + index) % BOIL_FRAMES
             shift = amplitude * STROKE_SPREAD * index
             coords = stroke_points(self._samples, jitter, amplitude + shift, frame, self.reveal)
-            width = self.line_width * scale * (1 if index == 0 else 0.8)
+            grow = 1 + HOVER_GROW * self.hover_amount + PRESS_GROW * self.press_amount
+            width = self.line_width * scale * grow * (1 if index == 0 else 0.8)
             stroke.draw(coords, color, width, still)
-            stroke.raise_()  # stay above anything CTk drew since
+            stroke.raise_()  # Keep above CTk drawing
+
+
+# Top edge for ordering
+def _shown(widget) -> bool:
+    try:
+        return bool(widget.winfo_ismapped())
+    except tk.TclError:
+        return False
+
+
+def _screen_y(item: Drawable) -> int:
+    try:
+        return item.widget.winfo_rooty()
+    except tk.TclError:
+        return 0
+
+
+# Fade view labels in
+def fade_in_text(container) -> None:
+    if not settings.current.animations:
+        return
+    labels = []
+    stack = [container]
+    while stack and len(labels) < FADE_CAP:
+        widget = stack.pop()
+        try:
+            stack.extend(reversed(widget.winfo_children()))
+        except tk.TclError:
+            continue
+        if isinstance(widget, ctk.CTkLabel) and widget.cget("text"):
+            labels.append(widget)
+    animator = Animator.of(container)
+    for index, label in enumerate(labels):
+        _fade_label(animator, label, min(index * 8, STAGGER_CAP_MS))
+
+
+def _fade_label(animator: Animator, label, delay_ms: float) -> None:
+    try:
+        if label.cget("state") == tk.DISABLED:
+            return
+        final = resolve_color(label, label.cget("text_color"))
+        back = background_of(label)
+        if not (isinstance(final, str) and final.startswith("#") and len(final) == 7
+                and back.startswith("#") and len(back) == 7):
+            return
+        inner = label._label  # Raw Tk label, skips CTk redraw
+        inner.configure(fg=mix(back, final, 0.15))
+    except (tk.TclError, ValueError, AttributeError):
+        return
+
+    def step(progress: float) -> None:
+        # Stop if code recoloured it
+        if resolve_color(label, label.cget("text_color")) != final:
+            return
+        inner.configure(fg=final if progress >= 1 else mix(back, final, 0.15 + 0.85 * progress))
+
+    animator.tween(FADE_MS, step, ease_out_expo, delay_ms, key=(id(label), "fade"))
 
 
 def sketch(widget, **options) -> SketchBorder:
     return SketchBorder(widget, **options)
 
 
+# Underline points
 def wave_points(
     width: float, height: float, wave: float, seed: int, hook: bool, scale: float
 ) -> list[tuple[float, float]]:
-    """A loose hand-drawn underline: long uneven swells with a small upturned flick at the start"""
     rng = random.Random(seed)
     swells = [(rng.uniform(90, 150), rng.uniform(0, 6.3)), (rng.uniform(40, 60), rng.uniform(0, 6.3))]
     middle = height / 2
@@ -809,8 +904,8 @@ def wave_points(
     return points
 
 
+# Wavy stroke
 class Squiggle(tk.Canvas):
-    """A wavy stroke: underlines under headings, or a full-width hairline when width is None"""
 
     def __init__(
         self,
@@ -887,8 +982,8 @@ class _CanvasDrawable(Drawable):
         self._draw()
 
 
+# Vertical role divider
 class WavyDivider(tk.Canvas):
-    """The white hand-drawn vertical rule between the two role cards"""
 
     def __init__(self, master, color: str = config.COLOR_LINE, thickness: float = 2.2) -> None:
         scale = scaling(master)
@@ -929,8 +1024,8 @@ class WavyDivider(tk.Canvas):
         self._stroke.draw(coords, self.color, self.thickness * self.scale, self.drawable.settled())
 
 
+# Live logo underline
 class LogoMark(tk.Canvas):
-    """The ThinkFirst lettering with its cyan underline drawn live, so the underline can move"""
 
     def __init__(self, master, height: float = 56) -> None:
         scale = scaling(master)
@@ -946,12 +1041,12 @@ class LogoMark(tk.Canvas):
             image = opened.crop(LOGO_CROP)
         self._photo = ImageTk.PhotoImage(image.resize((width_px, height_px), Image.LANCZOS),
                                          master=self)
-        # underline first so the lettering sits on top of it
+        # Underline under lettering
         self._stroke = Stroke(self)
         self.create_image(0, 0, image=self._photo, anchor="nw")
         points = [((x - LOGO_CROP[0]) * self.k, (y - LOGO_CROP[1]) * self.k) for x, y in LOGO_UNDERLINE]
         self._samples = resample(points, 5 * scale)
-        # straight version for when squiggles are off
+        # Flat underline fallback
         self._flat = [((x - LOGO_CROP[0]) * self.k, (y - LOGO_CROP[1]) * self.k) for x, y in
                       ((LOGO_UNDERLINE[0][0], 172), (LOGO_UNDERLINE[-1][0], 172))]
         self.drawable = _CanvasDrawable(self, self._redraw)
@@ -970,15 +1065,11 @@ class LogoMark(tk.Canvas):
                           self.drawable.settled())
 
 
+# Handwritten arrow note
 class ArrowNote(tk.Canvas):
-    """A handwritten note with an arrow curling up from it to whatever sits just to its left
 
-    The arrow's tip is at the canvas's left edge, tip_y down, so place the canvas flush against
-    the thing it points at. The whole note is one click target
-    """
-
-    TEXT_X = 50  # logical px; the arrow lives in the strip left of the text
-    HEAD_AT = 0.75  # share of the draw-on spent on the shaft before the head goes on
+    TEXT_X = 50  # Text offset px
+    HEAD_AT = 0.75  # Shaft share of draw-on
 
     def __init__(
         self,
@@ -1010,8 +1101,7 @@ class ArrowNote(tk.Canvas):
             for row, line in enumerate(lines)
         ]
 
-        # a quadratic curve from beside the text up to the tip, bowing down on the way, so it
-        # reads as a quick flick of the pen rather than a ruler line
+        # Curved arrow shaft
         tail = ((self.TEXT_X - 6) * scale, text_top + line_height * 0.9)
         bend = (20 * scale, text_top + line_height * 1.1)
         tip = (4 * scale, tip_y * scale)
@@ -1025,8 +1115,7 @@ class ArrowNote(tk.Canvas):
             ))
         self._shaft_samples = resample(curve, 4 * scale)
 
-        # barbs swing back off the direction the shaft arrives from; drawn as one stroke,
-        # barb, tip, barb, the way a pen does it
+        # Arrow barbs, one stroke
         dx, dy = tip[0] - bend[0], tip[1] - bend[1]
         length = math.hypot(dx, dy)
         back = math.atan2(-dy / length, -dx / length)
@@ -1084,12 +1173,8 @@ class ArrowNote(tk.Canvas):
         self._head.draw(head, self.color, width, still)
 
 
+# Sketched toggle switch
 class SketchSwitch(tk.Canvas):
-    """An on/off switch drawn like the rest: a wobbly pill with a scribbled-in knob
-
-    Tied to a BooleanVar both ways. Setting the variable from elsewhere (the View menu) slides
-    the knob over too
-    """
 
     SLIDE_MS = 260
 
@@ -1108,7 +1193,7 @@ class SketchSwitch(tk.Canvas):
         self.progress = 1.0 if variable.get() else 0.0
         super().__init__(master, width=width * scale, height=height * scale,
                          bg=background_of(master), highlightthickness=0, bd=0, cursor="hand2")
-        # stacking order is creation order: fill under outline under knob
+        # Order matters, fill, outline, knob
         self._fill = Stroke(self)
         self._outline = Stroke(self)
         self._knob = Stroke(self)
@@ -1138,7 +1223,7 @@ class SketchSwitch(tk.Canvas):
         width, height = (v * self.scale for v in self.size)
         inset = 2.5 * self.scale
         outline = rounded_outline(inset, inset, width - inset, height - inset, height)
-        # walk on a little past the start so the pen overlaps itself where it closes
+        # Overlap closing point
         return resample(outline, 4 * self.scale, extra=8 * self.scale)
 
     def _slide(self) -> None:
@@ -1158,7 +1243,7 @@ class SketchSwitch(tk.Canvas):
         width, height = (v * scale for v in self.size)
         p = self.progress
         frame = drawable.frame()
-        # a frame mid-slide is a one-off, so only a resting switch gets the smooth render
+        # Smooth render at rest
         still = drawable.settled() and p in (0.0, 1.0)
         amplitude = drawable.amplitude(0.6 * scale)
         middle = height / 2
@@ -1166,7 +1251,7 @@ class SketchSwitch(tk.Canvas):
         left, right = middle, width - middle
         knob_x = left + (right - left) * p
 
-        # the filled part of the track is one fat stroke from the left end to the knob
+        # Track fill stroke
         fill_width = height - 9 * scale
         if p > 0.02:
             self._fill.draw([left, middle, max(left + 1, knob_x), middle],
@@ -1180,10 +1265,10 @@ class SketchSwitch(tk.Canvas):
         self._outline.draw(outline, mix(config.COLOR_BORDER, config.COLOR_ACCENT, p),
                            1.6 * scale, still)
 
-        # a ring as wide as its own radius is a solid disc, and Stroke draws that smoothly
+        # Knob as solid ring
         ring = []
         for i in range(19):
-            angle = 2 * math.pi * i / 16  # 18 steps over 16ths: goes round once and a bit
+            angle = 2 * math.pi * i / 16  # Slightly over one turn
             ring.append((knob_x + knob_radius / 2 * math.cos(angle),
                          middle + knob_radius / 2 * math.sin(angle)))
         knob = stroke_points(resample(ring, 2 * scale), self._knob_jitter, amplitude * 0.5,
@@ -1192,8 +1277,8 @@ class SketchSwitch(tk.Canvas):
                         knob_radius, still)
 
 
+# Multi-colour wrapped text
 class RichText(tk.Canvas):
-    """Wrapped text where each run has its own colour: 'I'm a ' white, 'student' cyan"""
 
     def __init__(
         self,
@@ -1255,8 +1340,8 @@ class RichText(tk.Canvas):
         self.configure(width=limit, height=max(1, len(lines)) * line_height + 2)
 
 
+# Self-drawing heading
 class SketchHeading(ctk.CTkFrame):
-    """A handwritten title with a squiggle underneath that draws itself on"""
 
     def __init__(
         self,
@@ -1292,7 +1377,7 @@ class SketchHeading(ctk.CTkFrame):
         if kwargs or require_redraw:
             super().configure(require_redraw=require_redraw, **kwargs)
 
-    # tkinter's Misc.config is bound to the original configure, point it at ours
+    # Point config at configure
     config = configure
 
     def cget(self, attribute_name: str):
@@ -1304,21 +1389,21 @@ class SketchHeading(ctk.CTkFrame):
         self.underline.draw_on()
 
 
+# Handwritten tab bar
 class TabBar(tk.Canvas):
-    """Handwritten tabs. The picked one grows big and cyan with a white squiggle under it, and
-    switching springs the sizes, colours and underline across to the new tab"""
 
     BIG = 50
     SMALL = 19
     GAP = 34
     SWITCH_MS = 620
 
-    def __init__(self, master, tabs: Sequence[str], on_change: Callable[[int], None]) -> None:
+    def __init__(self, master, tabs: Sequence[str], on_change: Callable[[int], None],
+                 selected: int = 0) -> None:
         self.scale = scaling(master)
         self.tabs = list(tabs)
         self.on_change = on_change
-        self.selected = 0
-        self.progress = [1.0 if i == 0 else 0.0 for i in range(len(self.tabs))]
+        self.selected = selected
+        self.progress = [1.0 if i == selected else 0.0 for i in range(len(self.tabs))]
         self.hover_index: int | None = None
         super().__init__(master, height=10, width=10, bg=background_of(master),
                          highlightthickness=0, bd=0, cursor="hand2")
@@ -1330,7 +1415,7 @@ class TabBar(tk.Canvas):
         small = font_for(self, (config.FONT_HANDWRITTEN, self.SMALL))
         self.baseline = big.metrics("ascent") + 4 * self.scale
         height = self.baseline + big.metrics("descent") + 16 * self.scale
-        # sized for whichever tab is the big one, so the bar never resizes mid-switch
+        # Size for big tab
         widest = max(
             sum(
                 (big if i == chosen else small).measure(t) for i, t in enumerate(self.tabs)
@@ -1385,8 +1470,7 @@ class TabBar(tk.Canvas):
         self._ranges = []
         for i, (item, text) in enumerate(zip(self._texts, self.tabs)):
             p = self.progress[i]
-            # the spring overshoots past 1, but the canvas is only as tall as a BIG tab, so a
-            # bigger font gets its top sliced off. The underline keeps the bounce
+            # Clamp font, keep bounce
             size = self.SMALL + (self.BIG - self.SMALL) * min(1.0, max(0.0, p))
             font = font_for(self, (config.FONT_HANDWRITTEN, size))
             base = config.COLOR_ACCENT_SOFT if i == self.hover_index and i != self.selected else config.COLOR_TEXT
@@ -1407,13 +1491,13 @@ class TabBar(tk.Canvas):
         amplitude = self.drawable.amplitude(0.8 * self.scale)
         coords = stroke_points(samples, self.drawable.jitter, amplitude, self.drawable.frame(),
                                self.drawable.reveal)
-        resting = all(p in (0.0, 1.0) for p in self.progress)  # mid-switch counts as moving
+        resting = all(p in (0.0, 1.0) for p in self.progress)  # Mid-switch is moving
         self._stroke.draw(coords, config.COLOR_LINE, 4 * self.scale,
                           resting and self.drawable.settled())
 
 
+# Bounce widget up
 def hop(widget, base_y: float, height: float = 9) -> None:
-    """Bounce a place()d CTk widget up and back to base_y, for hovering the role cards"""
 
     def step(t: float) -> None:
         widget.place(y=base_y - height * wobble(t, damping=4.5, frequency=1.4))
@@ -1421,26 +1505,20 @@ def hop(widget, base_y: float, height: float = 9) -> None:
     Animator.of(widget).tween(700, step, lambda t: t, key=(id(widget), "hop"))
 
 
+# Pencil loading indicator
 class PencilLoader(tk.Canvas):
-    """The loading indicator: a pencil writes the message out, underlines it in cyan the way the
-    logo is underlined, then the ink fades and it starts over
 
-    show() packs it and starts the loop, hide() takes it away again. While it sits on a screen
-    that isn't showing it only checks back now and then. With motion off it's drawn once,
-    finished, with the pencil resting at the end of the line
-    """
-
-    # one lap, as shares of CYCLE_MS: write the words, hop down, underline, hold, fade
+    # Lap phase shares
     WRITE_END = 0.42
     HOP_END = 0.5
     LINE_END = 0.74
     FADE_START = 0.86
     CYCLE_MS = 2600
     WORDLESS_CYCLE_MS = 1500
-    IDLE_MS = 250  # how often a loader on a hidden screen checks whether it's back
-    PENCIL = 44  # logical px from the lead tip to the end of the eraser
+    IDLE_MS = 250  # Hidden recheck interval
+    PENCIL = 44  # Pencil length px
     PENCIL_HALF = 4.2
-    PENCIL_ANGLE = 58  # degrees up from the line, leaning right like a right hand holds it
+    PENCIL_ANGLE = 58  # Pencil tilt degrees
 
     def __init__(
         self,
@@ -1457,7 +1535,7 @@ class PencilLoader(tk.Canvas):
         self.text_color = text_color
         self.line_color = line_color
         self.line_width = line_width
-        # the fade mixes toward this, and mix() only reads #rrggbb, not names like gray86
+        # Fade target as hex
         red, green, blue = (v // 256 for v in master.winfo_rgb(background_of(master)))
         self.bg = f"#{red:02x}{green:02x}{blue:02x}"
         text_font = font_for(master, font)
@@ -1467,7 +1545,7 @@ class PencilLoader(tk.Canvas):
         pencil_x = self.PENCIL * math.cos(math.radians(self.PENCIL_ANGLE)) * scale
         pencil_y = self.PENCIL * math.sin(math.radians(self.PENCIL_ANGLE)) * scale
         self.left = 8 * scale
-        self.top = pencil_y + 4 * scale  # the pencil sticks up this far above the words
+        self.top = pencil_y + 4 * scale  # Pencil top margin
         self.line_y = self.top + self.text_height + (6 if text else 0) * scale
         self.line_length = max(self.text_width + 10 * scale, 70 * scale)
         width = self.left + self.line_length + pencil_x + 10 * scale
@@ -1477,8 +1555,7 @@ class PencilLoader(tk.Canvas):
 
         self._text = self.create_text(self.left, self.top, text=text, anchor="nw",
                                       font=text_font, fill=text_color)
-        # the words are always all there; this sheet of background slides off them to the
-        # right, which is what makes them look written
+        # Cover slides to reveal
         self._cover = self.create_rectangle(0, 0, 0, 0, fill=self.bg, outline="")
         self._stroke = Stroke(self)
         self._pencil = [self.create_polygon(0, 0, 0, 0, 0, 0, outline=config.COLOR_LINE,
@@ -1503,8 +1580,8 @@ class PencilLoader(tk.Canvas):
             return self.text
         return super().cget(key)
 
+    # Change loader text
     def set_text(self, text: str) -> None:
-        """Change the message, for a long wait that goes through steps"""
         if text == self.text:
             return
         scale = self.scale
@@ -1516,7 +1593,7 @@ class PencilLoader(tk.Canvas):
         pencil_x = self.PENCIL * math.cos(math.radians(self.PENCIL_ANGLE)) * scale
         self.configure(width=self.left + self.line_length + pencil_x + 10 * scale)
         self.itemconfigure(self._text, text=text)
-        self._started = time.monotonic()  # write the new words from the start
+        self._started = time.monotonic()  # Restart writing
         if not self.running:
             self._draw(self.FADE_START, still=True)
 
@@ -1567,11 +1644,11 @@ class PencilLoader(tk.Canvas):
                 cycle = self.CYCLE_MS if self.text else self.WORDLESS_CYCLE_MS
                 elapsed = (time.monotonic() - self._started) * 1000
                 phase = (elapsed % cycle) / cycle
-                if not self.text:  # nothing to write, so a lap is just the underline
+                if not self.text:  # Underline-only lap
                     phase = self.HOP_END + phase * (1 - self.HOP_END)
                 self._draw(phase, still=False)
             self._after = self.after(FRAME_MS if showing else self.IDLE_MS, self._tick)
-        except tk.TclError:  # torn down mid-frame
+        except tk.TclError:  # Torn down mid-frame
             self._after = None
 
     def _line_samples(self) -> list:
@@ -1583,8 +1660,8 @@ class PencilLoader(tk.Canvas):
             )
         return self._samples
 
+    # Draw one frame
     def _draw(self, phase: float, still: bool) -> None:
-        """One frame. `phase` runs 0 to 1 over a lap"""
         scale = self.scale
         samples = self._line_samples()
         written = min(1.0, phase / self.WRITE_END)
@@ -1607,16 +1684,16 @@ class PencilLoader(tk.Canvas):
         self._stroke.draw(coords, mix(self.line_color, self.bg, ink),
                           self.line_width * scale, still)
 
-        # where the lead touches the paper
+        # Pencil tip point
         end_x, end_y = (coords[-2], coords[-1]) if coords else (samples[0][0], samples[0][1])
         lift = 0.0
         if phase < self.WRITE_END and self.text:
-            # small up-and-down loops across the letters, about one per letter
+            # Writing loops
             loops = max(3, len(self.text))
             wiggle = math.sin(2 * math.pi * loops * written)
             tip = (reveal_x, self.top + self.text_height * (0.48 + 0.2 * wiggle))
         elif phase < self.HOP_END and self.text:
-            # a quick hop from the end of the words back to the start of the line
+            # Hop back to start
             t = (phase - self.WRITE_END) / (self.HOP_END - self.WRITE_END)
             t = t * t * (3 - 2 * t)
             start = (self.left + self.text_width, self.top + self.text_height * 0.48)
@@ -1625,7 +1702,7 @@ class PencilLoader(tk.Canvas):
         elif phase < self.FADE_START or not self.text:
             tip = (end_x, end_y)
         else:
-            # the ink fades while the pencil drifts back to where the words start
+            # Fade and drift back
             t = ease_out_expo(fade)
             home = (self.left, self.top + self.text_height * 0.48)
             tip = (end_x + (home[0] - end_x) * t, end_y + (home[1] - end_y) * t)
@@ -1638,8 +1715,8 @@ class PencilLoader(tk.Canvas):
     def _place_pencil(self, x: float, y: float, angle: float) -> None:
         scale = self.scale
         radians = math.radians(angle)
-        ux, uy = math.cos(radians), -math.sin(radians)  # along the pencil, tip to eraser
-        vx, vy = -uy, ux  # across it
+        ux, uy = math.cos(radians), -math.sin(radians)  # Along the pencil
+        vx, vy = -uy, ux  # Across the pencil
         half = self.PENCIL_HALF
 
         def at(along: float, across: float) -> tuple[float, float]:

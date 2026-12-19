@@ -1,5 +1,4 @@
-"""New study plan: what it's for, when, how to pace it, and how to study. Making it hands the
-plan to the study engine, which reads the course materials and writes everything"""
+# New study plan screen
 
 import tkinter as tk
 from datetime import date, timedelta
@@ -19,7 +18,7 @@ ALL_COURSES = "All my courses"
 DAYS_PER_WEEK = [f"{n} day{'' if n == 1 else 's'} a week" for n in range(1, 8)]
 MINUTES = ["15 min", "20 min", "30 min", "45 min", "60 min", "90 min"]
 PICK_DUE, PICK_START = "Test date", "Start date"
-# what the pencil writes while the engine works; it moves on every few seconds
+# Pencil steps while working
 WORKING_STEPS = (
     "Reading your course materials",
     "Picking out what matters",
@@ -152,7 +151,7 @@ class CreateStudyPlanView(BaseView):
                                          wraplength=300)
         self.dates_label.pack(anchor="w", padx=18, pady=(0, 14))
 
-    # opening
+    # Open the form
 
     def open_for(self, courses: list[Course], back_view: str = "StudyView",
                  course: Course | None = None) -> None:
@@ -193,14 +192,14 @@ class CreateStudyPlanView(BaseView):
         self.pick_switch.configure(values=values)
         self.pick_var.set(PICK_START if was_start else word)
 
-    # dates
+    # Dates
 
     def _on_pick_date(self, day: date) -> None:
         if self.pick_var.get() == PICK_START:
             self.start_date = day
             if self.due_date is not None and self.due_date <= day:
                 self.due_date = None
-            # straight on to the test date, the usual next pick
+            # Jump to test date
             self.pick_var.set(self.pick_switch.cget("values")[0])
         else:
             self.due_date = day
@@ -220,7 +219,7 @@ class CreateStudyPlanView(BaseView):
                     f"{days} day{'' if days == 1 else 's'}.")
         self.dates_label.configure(text=text)
 
-    # making the plan
+    # Make the plan
 
     def build_plan(self) -> StudyPlan:
         course = next((c for c in self.courses if c.title == self.course_var.get()), None)
@@ -292,7 +291,7 @@ class CreateStudyPlanView(BaseView):
         self.app.set_status(f"Made {plan.title}")
         self.app.views["StudyPlanView"].open_for(plan, back_view="StudyView")
 
-    # the pencil while it works
+    # Show working pencil
 
     def _show_working(self) -> None:
         self.body.pack_forget()

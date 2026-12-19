@@ -1,5 +1,4 @@
-"""One study plan: its roadmap down the left, and flashcards, the practice test and Learn on
-the right"""
+# Study plan screen
 
 from datetime import date
 
@@ -31,7 +30,7 @@ def study_error_text(error: SupabaseError | None, action: str = "do that") -> st
                 "supabase/functions/study-engine (see the README).")
     if error.status == 401:
         return "Your login has expired. Log out and sign in again."
-    # Supabase's own "ran out of time" status; its text talks about compute resources
+    # Supabase timeout codes
     if error.status in (504, 546):
         return "The study engine took too long this time. Try again in a minute."
     return str(error)
@@ -54,7 +53,7 @@ class StudyPlanView(BaseView):
         titles.pack(side="left", fill="x", expand=True)
         self.title_label = ui.title_label(titles, "Study plan")
         self.title_label.pack(anchor="w")
-        self.subtitle_label = ui.body_label(titles, muted=True)
+        self.subtitle_label = ui.split_label(titles)
         self.subtitle_label.pack(anchor="w")
         self.back_btn = ui.secondary_button(header, "Back", self._go_back, width=90)
         self.back_btn.pack(side="right", anchor="n")
@@ -70,7 +69,7 @@ class StudyPlanView(BaseView):
         self.roadmap_panel.grid(row=0, column=0, sticky="ns", padx=(0, config.PADDING))
         self.roadmap_panel.pack_propagate(False)
         ui.heading_label(self.roadmap_panel, "Roadmap").pack(anchor="w", padx=18, pady=(10, 0))
-        # the roadmap column is too narrow for a graph: those show as "(graph)" here
+        # Graphs shown as text
         self.summary_label = Markdown(self.roadmap_panel, font=config.FONT_SMALL,
                                       color=config.COLOR_TEXT_MUTED, pictures=False)
         self.summary_label.pack(anchor="w", fill="x", padx=18)
@@ -93,7 +92,7 @@ class StudyPlanView(BaseView):
         self.error_label = ui.error_label(self.modes_panel, font=config.FONT_SMALL)
         self.error_label.pack(anchor="w", padx=20, pady=(0, 8))
 
-    # opening
+    # Open the plan
 
     def open_for(self, plan: StudyPlan, back_view: str = "StudyView", mode: str = "") -> None:
         self.plan = plan
@@ -114,7 +113,7 @@ class StudyPlanView(BaseView):
         if plan.course_title:
             parts.insert(0, plan.course_title)
         parts.append(f"{len(plan.sessions)} sessions of {plan.minutes} min")
-        self.subtitle_label.configure(text="  ·  ".join(parts))
+        self.subtitle_label.configure(text=ui.SEPARATOR.join(parts))
 
     def _build_plan(self, mode: str) -> None:
         plan = self.plan
@@ -163,7 +162,7 @@ class StudyPlanView(BaseView):
     def current_mode(self) -> str:
         return next((n for n, w in self.mode_widgets.items() if w.winfo_manager()), "")
 
-    # roadmap
+    # Roadmap
 
     def _fill_roadmap(self) -> None:
         plan = self.plan
@@ -231,7 +230,7 @@ class StudyPlanView(BaseView):
         self._show_roadmap_progress()
         self._queue_save()
 
-    # saving
+    # Saving
 
     def _queue_save(self) -> None:
         if self._save_after is not None:
@@ -264,7 +263,7 @@ class StudyPlanView(BaseView):
             self.save_progress()
         self.app.show_view(self.back_view)
 
-    # deleting
+    # Deleting
 
     def _disarm(self) -> None:
         if self._disarm_after is not None:

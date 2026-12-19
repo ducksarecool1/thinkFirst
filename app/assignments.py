@@ -81,13 +81,13 @@ class Submission:
         return self.grade / assignment.points * 100
 
 
+# Parse grade text
 def parse_grade(text: str, points: float) -> float | None:
-    """'87' or '87.5' as a grade between 0 and the points possible, None if it is not one"""
     try:
         value = float(text.strip())
     except ValueError:
         return None
-    if value != value or value < 0 or value > points:  # value != value catches NaN
+    if value != value or value < 0 or value > points:  # Catch NaN
         return None
     return round(value, 2)
 
@@ -96,14 +96,14 @@ def format_number(value: float) -> str:
     return f"{value:g}" if value == int(value) else f"{value:.2f}".rstrip("0")
 
 
+# Format grade
 def format_grade(grade: float, points: float) -> str:
-    """'87/100 (87%)'"""
     percent = grade / points * 100 if points > 0 else 0
     return f"{format_number(grade)}/{format_number(points)} ({percent:.1f}%)"
 
 
+# Summarize grades
 def grade_summary(submissions: list[Submission], assignment: Assignment) -> str:
-    """'Graded 2 of 3, average 84.5/100 (84.5%), highest 90, lowest 79'"""
     grades = [s.grade for s in submissions if s.grade is not None]
     if not grades:
         return "No grades yet"
@@ -115,17 +115,17 @@ def grade_summary(submissions: list[Submission], assignment: Assignment) -> str:
     )
 
 
+# Parse Postgres timestamp
 def parse_timestamp(text: str) -> datetime:
-    """Postgres timestamptz as a local, timezone-aware datetime"""
-    # fromisoformat only reads a trailing Z from Python 3.11 on
+    # Older Python Z workaround
     value = datetime.fromisoformat(text.replace("Z", "+00:00"))
     if value.tzinfo is None:
         value = value.astimezone()
     return value.astimezone()
 
 
+# Parse due time
 def parse_due_time(text: str) -> time | None:
-    """'23:59' or '9:05' as a time, None if it is not one"""
     match = re.fullmatch(r"\s*(\d{1,2}):(\d{2})\s*", text)
     if not match:
         return None
@@ -139,22 +139,22 @@ def local_due_at(day: date, at: time) -> datetime:
     return datetime.combine(day, at).astimezone()
 
 
+# Format 12-hour time
 def format_time(value: datetime) -> str:
-    """'9:05 PM' in the value's own time zone"""
-    # no %-I on Windows, so the leading zero comes off by hand
+    # No %-I on Windows
     hour = value.strftime("%I").lstrip("0") or "12"
     return f"{hour}:{value:%M %p}"
 
 
+# Format due date
 def format_due(value: datetime) -> str:
-    """'Fri Dec 18, 11:59 PM' in local time"""
     local = value.astimezone()
     hour = local.strftime("%I").lstrip("0") or "12"
     return f"{local:%a %b} {local.day}, {hour}:{local:%M %p}"
 
 
+# Storage-safe file name
 def safe_file_name(name: str) -> str:
-    """A file name Supabase Storage accepts as one path segment"""
     cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", name).strip("._")
     return cleaned[:120] or "file"
 
@@ -163,10 +163,10 @@ def submission_path(course_id: str, assignment_id: str, student_id: str, file_na
     return f"{course_id}/{assignment_id}/{student_id}/{safe_file_name(file_name)}"
 
 
+# Validate assignment form
 def assignment_form_problem(
     title: str, instructions: str, day: date | None, due_time: str, now: datetime | None = None
 ) -> tuple[str, str] | None:
-    """Return the message and the field it is about: title, instructions, date or time"""
     if not title:
         return "Enter a title for the assignment.", "title"
     if len(title) > MAX_ASSIGNMENT_TITLE_LENGTH:

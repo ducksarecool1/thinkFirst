@@ -1,21 +1,4 @@
-"""Graphs and diagrams written as text, for the study engine and for anyone typing them
-
-Two fenced block languages, both small enough to write by hand (docs/diagram_template.md has
-copyable examples of each):
-
-    ```graph                              ```diagram
-    title: Moving a parabola              title: Parts of a parabola
-    y = a(x - h)^2 + k                    node v "Vertex" at 50,80
-    slider a: -3..3 = 1                   node axis "Axis of symmetry"
-    slider h: -5..5 = 2                   v -> axis "sits on"
-    slider k: -5..5 = -3                  note v: The turning point
-    point (h, k) "vertex"                 ```
-    x: -6..8
-    ```
-
-Expressions are read by a small parser here, never by eval(): text from a model or a user
-can only ever become arithmetic on the names below. Nothing in this module imports Tk
-"""
+# Text graphs and diagrams
 
 import math
 import re
@@ -36,7 +19,7 @@ FUNCTIONS: dict[str, Callable[[float], float]] = {
 }
 CONSTANTS = {"pi": math.pi, "π": math.pi, "e": math.e, "tau": math.tau, "τ": math.tau}
 SUPERSCRIPT_DIGITS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁻", "0123456789-")
-MAX_EXPRESSION = 300  # characters; a graph line is never longer than this in real use
+MAX_EXPRESSION = 300  # Max expression characters
 
 
 class ExpressionError(ValueError):
@@ -48,7 +31,7 @@ Node = Callable[[dict[str, float]], float]
 
 def _tokens(text: str, variables: set[str]) -> list[str]:
     text = text.replace("−", "-").replace("·", "*").replace("×", "*").replace("÷", "/")
-    # x² typed with the symbol: becomes ^2
+    # Superscripts to ^
     text = re.sub(r"[⁰¹²³⁴⁵⁶⁷⁸⁹⁻]+", lambda m: "^" + m.group(0).translate(SUPERSCRIPT_DIGITS),
                   text)
     tokens: list[str] = []
@@ -76,8 +59,8 @@ def _tokens(text: str, variables: set[str]) -> list[str]:
     return tokens
 
 
+# Split implicit products
 def _split_word(word: str, variables: set[str]) -> list[str]:
-    """'sinx' is sin x, '4ax' is 4 a x: known names first, longest first, then single letters"""
     names = set(FUNCTIONS) | set(CONSTANTS) | variables
     if word in names:
         return [word]
@@ -144,7 +127,7 @@ class _Parser:
                 right = self.unary()
                 node = (lambda a, b: lambda v: a(v) * b(v))(node, right) if token == "*" else \
                     (lambda a, b: lambda v: a(v) / b(v))(node, right)
-            elif self.starts_atom():  # 2x, 3(x + 1), x sin x
+            elif self.starts_atom():  # Implicit multiplication
                 right = self.power()
                 node = (lambda a, b: lambda v: a(v) * b(v))(node, right)
             else:
@@ -206,7 +189,7 @@ class _Parser:
 
 
 def _pow(base: float, exponent: float) -> float:
-    # (-8)^(1/3) is -2 on paper; Python would give a complex number
+    # Real roots of negatives
     if base < 0 and exponent != int(exponent):
         inverse = 1 / exponent
         if abs(inverse - round(inverse)) < 1e-9 and round(inverse) % 2:
@@ -220,8 +203,8 @@ class Expression:
     node: Node
     used: set[str]
 
+    # Value or None
     def __call__(self, values: dict[str, float]) -> float | None:
-        """The value, or None where it isn't defined (log of a negative, 1/0, overflow)"""
         try:
             result = self.node(values)
         except (ArithmeticError, ValueError, TypeError, OverflowError):
@@ -244,7 +227,7 @@ def compile_expression(text: str, variables: set[str] | None = None) -> Expressi
     return Expression(text, node, parser.used)
 
 
-# -------------------------------------------------------------------------------- graphs
+# Graphs
 
 @dataclass
 class Slider:
@@ -276,8 +259,8 @@ class Graph:
     points: list[Point] = field(default_factory=list)
     sliders: list[Slider] = field(default_factory=list)
     x_range: tuple[float, float] = (-10.0, 10.0)
-    y_range: tuple[float, float] | None = None  # None: fit to the curves
-    problems: list[str] = field(default_factory=list)  # lines that couldn't be read
+    y_range: tuple[float, float] | None = None  # None fits curves
+    problems: list[str] = field(default_factory=list)  # Unreadable lines
 
     def values(self) -> dict[str, float]:
         return {slider.name: slider.value for slider in self.sliders}
@@ -300,7 +283,7 @@ def parse_graph(source: str) -> Graph:
     graph = Graph()
     lines = [line.strip() for line in source.splitlines()]
     lines = [line for line in lines if line and not line.startswith("#")]
-    # sliders first: a curve can use a slider declared below it
+    # Order matters, sliders first
     for line in lines:
         match = re.match(rf"^slider\s+([A-Za-z])\s*:?\s*({NUMBER})\s*(?:\.\.|to)\s*({NUMBER})"
                          rf"(?:\s*=\s*({NUMBER}))?(?:\s+step\s+({NUMBER}))?\s*$", line)
@@ -348,7 +331,7 @@ def parse_graph(source: str) -> Graph:
                 graph.curves.append(Curve(line, compile_expression(vertical.group(1), names),
                                           vertical=True))
                 continue
-            # y = ..., f(x) = ..., or a bare expression
+            # y =, f(x) = or bare
             match = re.match(r"^(?:y|[a-zA-Z]\s*\(\s*x\s*\))\s*=\s*(.+)$", line)
             body = match.group(1) if match else line
             graph.curves.append(Curve(line, compile_expression(body, names)))
@@ -357,8 +340,8 @@ def parse_graph(source: str) -> Graph:
     return graph
 
 
+# Pick tick spacing
 def nice_step(span: float, target_ticks: int = 8) -> float:
-    """A tick spacing of 1, 2 or 5 times a power of ten that gives about target_ticks ticks"""
     if span <= 0 or not math.isfinite(span):
         return 1.0
     raw = span / target_ticks
@@ -369,8 +352,8 @@ def nice_step(span: float, target_ticks: int = 8) -> float:
     return 10 * power
 
 
+# Fit y window
 def fit_y(graph: Graph, x_range: tuple[float, float], samples: int = 120) -> tuple[float, float]:
-    """A y window that shows the curves: the middle 90% of their values, padded a little"""
     values = graph.values()
     found: list[float] = []
     low, high = x_range
@@ -391,7 +374,7 @@ def fit_y(graph: Graph, x_range: tuple[float, float], samples: int = 120) -> tup
     found.sort()
     cut = len(found) // 20
     bottom, top = found[cut], found[len(found) - 1 - cut]
-    # pull the x axis into view when it's close, so roots and signs are easy to read
+    # Pull x axis into view
     if 0 < bottom < (top - bottom):
         bottom = 0.0
     if 0 > top > -(top - bottom):
@@ -410,7 +393,7 @@ def format_number(value: float) -> str:
     return f"{value:.3g}" if abs(value) >= 1e-3 else f"{value:.2e}"
 
 
-# ------------------------------------------------------------------------------ diagrams
+# Diagrams
 
 SHAPES = ("box", "circle", "pill", "diamond")
 COLORS = ("accent", "pink", "yellow", "green", "muted")
@@ -420,7 +403,7 @@ COLORS = ("accent", "pink", "yellow", "green", "muted")
 class DiagramNode:
     id: str
     label: str
-    x: float | None = None  # 0..100 across, None to lay it out automatically
+    x: float | None = None  # 0..100, None for auto
     y: float | None = None
     shape: str = "box"
     color: str = "accent"
@@ -440,13 +423,13 @@ class Diagram:
     title: str = ""
     nodes: dict[str, DiagramNode] = field(default_factory=dict)
     edges: list[DiagramEdge] = field(default_factory=list)
-    direction: str = "right"  # where automatic layout flows: right or down
+    direction: str = "right"  # Layout flow direction
     problems: list[str] = field(default_factory=list)
 
 
 MAX_NODES = 24
 NODE_LINE = re.compile(
-    # "node" is optional when a label follows: start "Begin here" pill
+    # Optional node keyword
     r"^(?:node\s+([\w-]+)(?:\s+\"([^\"]*)\"|\s+'([^']*)')?"
     r"|([\w-]+)(?:\s+\"([^\"]*)\"|\s+'([^']*)'))(?P<rest>(?:\s.*)?)$", re.IGNORECASE
 )
@@ -513,21 +496,20 @@ def parse_diagram(source: str) -> Diagram:
     return diagram
 
 
+# Auto-place nodes
 def layout(diagram: Diagram) -> None:
-    """Give every node without a position one: columns by how many arrows lead to it from a
-    starting node, spread evenly down each column (or rows, with direction: down)"""
     loose = [node for node in diagram.nodes.values() if node.x is None or node.y is None]
     if not loose:
         return
     if _has_cycle(diagram):
-        # a cycle (water cycle, cell cycle) reads best as a ring
+        # Cycles as a ring
         for index, node in enumerate(loose):
             angle = -math.pi / 2 + 2 * math.pi * index / len(loose)
             node.x = 50 + 36 * math.cos(angle)
             node.y = 50 + 36 * math.sin(angle)
         return
     depth = {ident: 0 for ident in diagram.nodes}
-    # longest path from a start, with a pass limit so a cycle can't loop forever
+    # Longest path, bounded passes
     for _ in range(len(diagram.nodes)):
         changed = False
         for edge in diagram.edges:
@@ -559,7 +541,7 @@ def _has_cycle(diagram: Diagram) -> bool:
     for edge in diagram.edges:
         if edge.arrow == "->" and edge.source != edge.target:
             following[edge.source].append(edge.target)
-    state: dict[str, int] = {}  # 1 on the current path, 2 finished
+    state: dict[str, int] = {}  # 1 on path, 2 finished
 
     def visit(ident: str) -> bool:
         state[ident] = 1

@@ -1,8 +1,4 @@
-"""The three ways to work through a study plan: flashcards, a practice test, and Learn
-
-Each one reads the plan's cards or questions, writes what the student did into plan.progress,
-and calls on_change so the plan page can save it
-"""
+# Study plan modes
 
 import random
 import tkinter as tk
@@ -18,11 +14,10 @@ from app.widgets.markdown import Markdown
 from app.widgets.sketch import sketch
 
 CARD_HEIGHT = 230
-# a card with a graph or diagram on it. The picture is kept short so the card still leaves
-# room for the buttons under it on a small window
+# Short picture cards
 PICTURE_CARD_HEIGHT = 400
 PICTURE_HEIGHT = 170
-LEARN_NEXT_MS = 900  # a right answer moves on by itself after this long
+LEARN_NEXT_MS = 900  # Auto-advance delay
 
 
 def _progress_bar(master) -> ctk.CTkProgressBar:
@@ -66,7 +61,7 @@ class FlashcardDeck(ctk.CTkFrame):
                                    picture_height=PICTURE_HEIGHT)
         self.text_label.pack(expand=True, fill="x", padx=24)
         self.text_label.bind_click(self.flip)
-        self.hint_label = ctk.CTkLabel(self.card, text="Click the card to flip it",
+        self.hint_label = ui.SplitLabel(self.card, text="Click the card to flip it",
                                        font=config.FONT_SMALL, text_color=config.COLOR_TEXT_MUTED)
         self.hint_label.pack(pady=(0, 12))
         for widget in (self.card, self.side_label, self.hint_label):
@@ -161,7 +156,7 @@ class FlashcardDeck(ctk.CTkFrame):
         )
         self.card.configure(height=PICTURE_CARD_HEIGHT if self.text_label.has_pictures()
                             else CARD_HEIGHT)
-        mark = "  ·  ✓ known" if index in self.plan.known_cards else ""
+        mark = "  |  ✓ known" if index in self.plan.known_cards else ""
         self.hint_label.configure(text=("Click to see the term" if self.flipped
                                         else "Click the card to flip it") + mark)
 
@@ -189,7 +184,7 @@ class PracticeTest(ctk.CTkFrame):
         for number, question in enumerate(plan.questions):
             block = ctk.CTkFrame(self.list, fg_color="transparent")
             block.pack(fill="x", pady=(0, 14))
-            # bold number rather than "1." so a question isn't read as a numbered list
+            # Bold number, not list
             Markdown(block, f"**{number + 1}.** {question.question}",
                      picture_height=PICTURE_HEIGHT + 40).pack(anchor="w", fill="x")
             var = tk.IntVar(value=-1)
@@ -265,8 +260,8 @@ class PracticeTest(ctk.CTkFrame):
         self.score_label.configure(text=text, text_color=config.COLOR_TEXT_MUTED)
 
 
+# Learn panel
 class LearnPanel(ctk.CTkFrame):
-    """Quizlet-style Learn: multiple choice first, then type the answer, in rounds of seven"""
 
     def __init__(self, master, plan: StudyPlan, on_change: Callable[[], None],
                  seed: int | None = None) -> None:
@@ -286,7 +281,7 @@ class LearnPanel(ctk.CTkFrame):
                                 border_width=0, border_color=config.COLOR_BORDER)
         sketch(self.box, width=1.4)
         self.box.pack(fill="both", expand=True, pady=(10, 0))
-        # scrolls, so a question with a graph in it still shows its answers
+        # Scroll long questions
         self.inner = ui.scrollable(self.box)
         self.inner.pack(fill="both", expand=True, padx=6, pady=6)
         self.kind_label = ctk.CTkLabel(self.inner, text="", font=config.FONT_SMALL,
@@ -302,7 +297,7 @@ class LearnPanel(ctk.CTkFrame):
         self.feedback_label.pack(anchor="w", padx=22, pady=(8, 0))
         self.continue_btn = ui.primary_button(self.inner, "Continue", self.advance, width=110)
         self.choice_buttons: list[ctk.CTkButton] = []
-        self.choice_values: dict[ctk.CTkButton, str] = {}  # the card text behind each button
+        self.choice_values: dict[ctk.CTkButton, str] = {}  # Card text per button
         self.typed_var = tk.StringVar()
         self.typed_entry: ctk.CTkEntry | None = None
         self.advance()

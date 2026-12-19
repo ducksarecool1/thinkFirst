@@ -1,8 +1,7 @@
--- Run once in the Supabase SQL editor, after create_courses_table.sql
--- Lets a teacher add students to their own courses. Safe to run again.
+-- Run after create_courses_table.sql
+-- Teacher enrollment policies
 
--- Teachers cannot read other people's profiles, so the student list comes from this function.
--- It returns every student for now; later it can narrow the list (for example to a school).
+-- List students for teachers
 create or replace function public.list_students()
 returns table (id uuid, username text)
 language sql
@@ -13,7 +12,7 @@ as $$
   select p.id, p.username
   from public.profiles p
   where p.role = 'student'
-    -- students get nothing back
+    -- Students get nothing
     and exists (
       select 1 from public.profiles me
       where me.id = (select auth.uid()) and me.role = 'teacher'
@@ -24,8 +23,7 @@ $$;
 revoke execute on function public.list_students() from public, anon;
 grant execute on function public.list_students() to authenticated;
 
--- The insert policy below runs as the teacher, who cannot read the student's profile row,
--- so the role check goes through this function instead
+-- Role check as definer
 create or replace function public.is_student(user_id uuid)
 returns boolean
 language sql
@@ -39,8 +37,7 @@ $$;
 revoke execute on function public.is_student(uuid) from public, anon;
 grant execute on function public.is_student(uuid) to authenticated;
 
--- DO NOT read courses directly from an enrollments policy. The courses read policy looks at
--- enrollments, so it recurses. This function reads courses without row-level security instead
+-- Warning, never read courses here, recursion
 create or replace function public.teaches_course(course bigint)
 returns boolean
 language sql
@@ -56,7 +53,7 @@ $$;
 revoke execute on function public.teaches_course(bigint) from public, anon;
 grant execute on function public.teaches_course(bigint) to authenticated;
 
--- Lets the course page show which students are already in the course
+-- Read course enrollments
 drop policy if exists "Teachers read enrollments in their courses" on public.enrollments;
 create policy "Teachers read enrollments in their courses"
   on public.enrollments for select
@@ -65,7 +62,7 @@ create policy "Teachers read enrollments in their courses"
     public.teaches_course(course_id)
   );
 
--- A teacher may add a student account to a course they own, and nothing else
+-- Teachers enroll into own courses
 drop policy if exists "Teachers enroll students in their courses" on public.enrollments;
 create policy "Teachers enroll students in their courses"
   on public.enrollments for insert

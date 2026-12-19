@@ -1,8 +1,4 @@
-"""Display preferences that stay between runs: motion, squiggly lines and the guided walkthrough
-
-Animations start out following Windows' own "Animation effects" setting, so people who turned
-motion off for the whole system get a still interface here too.
-"""
+# Saved display preferences
 
 import json
 import sys
@@ -25,7 +21,7 @@ def system_animations() -> bool:
         import ctypes
 
         enabled = ctypes.c_bool(True)
-        spi_get_client_area_animation = 0x1042  # "Animation effects" in Windows settings
+        spi_get_client_area_animation = 0x1042  # Windows animation setting
         ok = ctypes.windll.user32.SystemParametersInfoW(
             spi_get_client_area_animation, 0, ctypes.byref(enabled), 0
         )

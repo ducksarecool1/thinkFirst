@@ -1,18 +1,16 @@
--- Run once in the Supabase SQL editor, after create_folders_table.sql
--- Assignments with due dates, the students' submissions, and the private storage bucket that
--- holds the submitted files (the dropbox). Safe to run again.
+-- Run after create_folders_table.sql
+-- Assignments, submissions, dropbox bucket
 
 create table if not exists public.assignments (
   id bigint generated always as identity primary key,
   course_id bigint not null references public.courses (id) on delete cascade,
-  -- Null for an assignment directly under Materials
+  -- Null means under Materials
   folder_id bigint,
   title text not null,
   instructions text not null default '',
   due_at timestamptz not null,
   created_at timestamptz not null default now(),
-  -- The folder has to be in the same course. Deleting the folder moves the assignment back
-  -- under Materials instead of deleting it (set null on folder_id only, course_id stays)
+  -- Same-course folder, unfile on delete
   foreign key (folder_id, course_id) references public.folders (id, course_id)
     on delete set null (folder_id)
 );
@@ -30,7 +28,7 @@ create index if not exists assignments_due_at_idx on public.assignments (due_at)
 
 alter table public.assignments enable row level security;
 
--- teaches_course and enrolled_in_course come from the enrollment and folders scripts
+-- Helpers from earlier scripts
 drop policy if exists "Teachers and enrolled students read assignments" on public.assignments;
 create policy "Teachers and enrolled students read assignments"
   on public.assignments for select
@@ -43,7 +41,7 @@ create policy "Teachers add assignments to their courses"
   to authenticated
   with check (public.teaches_course(course_id));
 
--- Moving an assignment between folders is an update
+-- Move between folders
 drop policy if exists "Teachers change assignments in their courses" on public.assignments;
 create policy "Teachers change assignments in their courses"
   on public.assignments for update
@@ -58,12 +56,12 @@ create policy "Teachers delete assignments in their courses"
   using (public.teaches_course(course_id));
 
 
--- One submission per student per assignment. Submitting again replaces it.
+-- One submission per student
 create table if not exists public.submissions (
   id bigint generated always as identity primary key,
   assignment_id bigint not null references public.assignments (id) on delete cascade,
   student_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
-  -- Path inside the submissions bucket: course id / assignment id / student id / file name
+  -- Path is course, assignment, student, file
   file_path text not null default '',
   file_name text not null default '',
   comment text not null default '',
@@ -80,10 +78,7 @@ alter table public.submissions add constraint submissions_not_empty
 
 create index if not exists submissions_assignment_id_idx on public.submissions (assignment_id);
 
--- The client's clock decides nothing about lateness: the database stamps every save a student
--- makes. A teacher saving a grade is an update too, and must leave the hand-in time alone, or
--- grading after the due date turns on-time work late. assignment_course is defined further
--- down, which is fine: plpgsql looks functions up when the trigger runs
+-- Warning, server stamps hand-in time
 create or replace function public.stamp_submission()
 returns trigger
 language plpgsql
@@ -105,8 +100,7 @@ create trigger stamp_submission
   before insert or update on public.submissions
   for each row execute function public.stamp_submission();
 
--- Runs as the owner so the submissions policies can find an assignment's course without
--- depending on the assignments policies
+-- Security definer, skips policy chain
 create or replace function public.assignment_course(assignment bigint)
 returns bigint
 language sql
@@ -140,7 +134,7 @@ create policy "Enrolled students submit their own work"
     and public.enrolled_in_course(public.assignment_course(assignment_id))
   );
 
--- Resubmitting is an upsert, which needs update too
+-- Upsert needs update
 drop policy if exists "Students replace their own submissions" on public.submissions;
 create policy "Students replace their own submissions"
   on public.submissions for update
@@ -152,13 +146,12 @@ create policy "Students replace their own submissions"
   );
 
 
--- The dropbox: a private bucket, 25 MB a file
+-- Private 25 MB bucket
 insert into storage.buckets (id, name, public, file_size_limit)
 values ('submissions', 'submissions', false, 26214400)
 on conflict (id) do update set public = false, file_size_limit = 26214400;
 
--- First folder of a dropbox object name as a course id. Null instead of a cast error, since
--- Postgres does not promise to check bucket_id before casting another bucket's path
+-- Course id from path, safely
 create or replace function public.dropbox_course(object_name text)
 returns bigint
 language sql
@@ -169,8 +162,7 @@ as $$
     then split_part(object_name, '/', 1)::bigint end;
 $$;
 
--- Object names are course id / assignment id / student id / file name, so the policies read
--- the course and the student straight from the path
+-- Read ids from object path
 drop policy if exists "Students upload to their own dropbox folder" on storage.objects;
 create policy "Students upload to their own dropbox folder"
   on storage.objects for insert
@@ -181,7 +173,7 @@ create policy "Students upload to their own dropbox folder"
     and public.enrolled_in_course(public.dropbox_course(name))
   );
 
--- Upserting a file that is already there needs select and update as well
+-- Upsert needs select and update
 drop policy if exists "Students replace files in their own dropbox folder" on storage.objects;
 create policy "Students replace files in their own dropbox folder"
   on storage.objects for update

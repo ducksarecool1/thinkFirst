@@ -9,9 +9,9 @@ from app.views.base_view import BaseView
 from app.views.course_list_view import course_error_text
 from app.widgets import ui
 
-DESCRIPTION_HEIGHT = 140  # the least it gets; it grows with the window
+DESCRIPTION_HEIGHT = 140  # Minimum description height
 PREVIEW_WIDTH = 300
-PREVIEW_DESCRIPTION = 220  # characters of description shown under the preview card
+PREVIEW_DESCRIPTION = 220  # Preview description length
 
 
 class CreateCourseView(BaseView):
@@ -36,7 +36,7 @@ class CreateCourseView(BaseView):
         form = ctk.CTkFrame(body, fg_color="transparent")
         form.grid(row=0, column=0, sticky="nsew", padx=(0, config.PADDING * 2))
         form.columnconfigure(1, weight=1)
-        # the description takes whatever height is left, rather than leaving it empty under the form
+        # Description fills height
         form.rowconfigure(1, weight=1)
 
         self.title_var = tk.StringVar()
@@ -52,7 +52,7 @@ class CreateCourseView(BaseView):
 
         self.title_entry.bind("<Return>", lambda _e: self.description_box.focus_set())
         self.description_box.bind("<Key>", lambda _e: ui.clear_invalid(self.description_box))
-        # <Key> fires before the character lands in the box, so the preview listens on release
+        # Preview on key release
         self.description_box.bind("<KeyRelease>", lambda _e: self._update_preview(), add="+")
         self.title_var.trace_add("write", lambda *_a: self._update_preview())
 
@@ -156,8 +156,8 @@ class CreateCourseView(BaseView):
         self.app.set_status("Course not created")
 
 
+# Validate course form
 def _form_problem(title: str, description: str) -> tuple[str, str] | None:
-    """Return the message and the field it is about, either title or description"""
     if not title:
         return "Enter a title for the course.", "title"
     if len(title) > MAX_TITLE_LENGTH:

@@ -17,7 +17,7 @@ _appdata = os.environ.get("APPDATA")
 DATA_DIR = Path(_appdata) / APP_NAME if _appdata else Path.home() / f".{APP_NAME.lower()}"
 SESSION_FILE = DATA_DIR / "session.json"
 SETTINGS_FILE = DATA_DIR / "settings.json"
-STUDY_NOTES_FILE = DATA_DIR / "study_notes.json"  # the old single notes box, read once
+STUDY_NOTES_FILE = DATA_DIR / "study_notes.json"  # Legacy notes file
 NOTES_FILE = DATA_DIR / "notes.json"
 
 
@@ -34,15 +34,12 @@ def read_env_file(path: Path) -> dict[str, str]:
     return values
 
 
-# The team project, so a fresh clone runs with no setup. The publishable key is meant to ship
-# inside apps: row-level security is what guards the data, not this key. Never put the
-# service_role / secret key here
+# Team project defaults, never service_role key
 DEFAULT_SUPABASE_URL = "https://wewmxxpatckfwudifgsh.supabase.co"
 DEFAULT_SUPABASE_ANON_KEY = "sb_publishable_iFVAk_JZ9HxMBy_n1dcZsw_4yfee0P_"
 
 _env_file = read_env_file(BASE_DIR / ".env")
-# environment variable, then .env, then the defaults. `or` rather than a get() default so an
-# empty value (a blank system variable, a half-filled .env) falls through instead of winning
+# Env, .env, defaults, blanks skip
 SUPABASE_URL = (
     os.environ.get("SUPABASE_URL") or _env_file.get("SUPABASE_URL") or DEFAULT_SUPABASE_URL
 )
@@ -59,8 +56,7 @@ BUNDLED_FONTS = ("DMSans-Medium.ttf", "DMSans-MediumItalic.ttf", "DMSans-Bold.tt
 
 
 def load_bundled_fonts() -> None:
-    # Tk only sees fonts Windows knows about. FR_PRIVATE registers these for this process
-    # alone: nothing gets installed, and they go away when the app closes
+    # Load fonts for this process
     if os.name != "nt":
         return
     import ctypes
@@ -75,9 +71,7 @@ def load_bundled_fonts() -> None:
 load_bundled_fonts()
 
 FONT_HANDWRITTEN = "Ink Free"
-# Tk can only ask for normal or bold, so Medium has to come in as a family of its own.
-# Bold text uses the real DM Sans Bold: "DM Sans Medium" + bold is a smeared fake bold.
-# The italic file shows up in Tk as its own family too, so ask for it by that name
+# Warning, Medium and Italic are own families
 FONT_SANS = "DM Sans Medium"
 FONT_SANS_BOLD = "DM Sans"
 FONT_SANS_ITALIC = "DM Sans Medium Italic"
@@ -93,13 +87,15 @@ FONT_ROLE = (FONT_SANS, 34)
 FONT_CODE = (FONT_SANS, 56)
 PADDING = 16
 
-COLOR_BG = "#1c2120"
-COLOR_SURFACE = "#191d1c"
-COLOR_SURFACE_ALT = "#222827"
-COLOR_HOVER = "#262d2c"
-COLOR_TEXT = "#f4f6f5"
-COLOR_TEXT_MUTED = "#8e9897"
-COLOR_BORDER = "#434a49"
+# Surfaces, darkest to lightest
+COLOR_BG = "#0e1211"
+COLOR_SURFACE = "#0b0f0e"
+COLOR_PANEL = "#1a2120"
+COLOR_SURFACE_ALT = "#28312f"
+COLOR_HOVER = "#33403e"
+COLOR_TEXT = "#f7f9f8"
+COLOR_TEXT_MUTED = "#a8b3b1"
+COLOR_BORDER = "#5a6765"
 COLOR_LINE = "#ffffff"
 COLOR_ACCENT = "#5ce1e6"
 COLOR_ACCENT_SOFT = "#8ef0f3"

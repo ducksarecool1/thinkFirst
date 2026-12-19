@@ -18,7 +18,7 @@ from app.views.base_view import BaseView
 from app.widgets import ui
 from app.widgets.calendar import MonthCalendar
 
-INSTRUCTIONS_HEIGHT = 110  # the least it gets; it grows with the window
+INSTRUCTIONS_HEIGHT = 110  # Minimum instructions height
 NO_FOLDER = "Materials (no folder)"
 
 
@@ -37,7 +37,7 @@ class CreateAssignmentView(BaseView):
         form = ctk.CTkFrame(body, fg_color="transparent")
         form.grid(row=0, column=0, sticky="nsew", padx=(0, config.PADDING))
         form.columnconfigure(1, weight=1)
-        form.rowconfigure(1, weight=1)  # spare height goes to the instructions box
+        form.rowconfigure(1, weight=1)  # Spare height to instructions
 
         self.title_var = tk.StringVar()
         ui.body_label(form, "Title").grid(row=0, column=0, sticky="w", padx=(0, 8), pady=(0, 8))
@@ -88,8 +88,8 @@ class CreateAssignmentView(BaseView):
 
         self.folder_choices: dict[str, Folder | None] = {NO_FOLDER: None}
 
+    # Reset assignment form
     def open_for(self, course: Course, folder: Folder | None = None) -> None:
-        """Reset the form for a new assignment in this course, filed in `folder`"""
         self.course = course
         self.heading_label.configure(text=f"New assignment in {course.title}")
         self.title_var.set("")
@@ -160,7 +160,7 @@ class CreateAssignmentView(BaseView):
             return
 
         assert day is not None
-        # local wall time with its UTC offset attached; timestamptz stores the instant
+        # Local time with offset
         due_at = local_due_at(day, parse_due_time(self.time_var.get()))
         folder = self.folder_choices.get(self.folder_var.get())
         token = self.app.session["access_token"]

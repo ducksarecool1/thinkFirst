@@ -1,10 +1,4 @@
-"""Study text drawn with its markdown, maths symbols, graphs and diagrams
-
-Markdown(master, text) is a drop-in for a wrapped CTkLabel: set(text) changes what it says.
-Runs of text go into read-only tk.Text widgets (which wrap and style mixed runs well), each
-kept exactly as tall as its wrapped text; ```graph and ```diagram blocks become GraphView and
-DiagramView between them
-"""
+# Markdown study text widget
 
 import tkinter as tk
 from collections.abc import Callable
@@ -16,16 +10,15 @@ from app.mathtext import Block, parse
 from app.widgets.graph_view import DiagramView, GraphView
 from app.widgets.sketch import background_of, font_for
 
-# Cambria ships with Windows and has the symbols mathtext makes. Not Cambria Math: its line
-# height is several times the text, so every line with a formula in it gaps open
+# Math font, not Cambria Math
 MATH_FAMILY = "Cambria"
 CODE_FAMILY = "Consolas"
 TEXT_KINDS = ("paragraph", "heading", "bullet", "number", "quote", "math")
 HEADING_SCALE = {1: 1.35, 2: 1.2, 3: 1.08}
 
 
+# Auto-height read-only text
 class _TextRun(tk.Text):
-    """Read-only text that is always exactly as tall as its wrapped lines"""
 
     def __init__(self, holder: tk.Frame, background: str, code: bool = False) -> None:
         super().__init__(holder, wrap="word", bd=0, highlightthickness=0, height=1, padx=0,
@@ -37,7 +30,7 @@ class _TextRun(tk.Text):
         self._width = -1
         self._fit_pending = False
         self.bind("<Configure>", self._configured, add="+")
-        # no typing into it, but selecting and copying still work
+        # Block typing, allow copy
         self.bind("<Key>", lambda e: None if (e.state & 0x4) else "break", add="+")
 
     def _configured(self, event) -> None:
@@ -73,8 +66,8 @@ class Markdown(ctk.CTkFrame):
         self.font_spec = font
         self.color = color
         self.justify = justify
-        self.pictures = pictures  # False: graphs and diagrams show as a one-line mention
-        self.picture_height = picture_height  # None: their usual size
+        self.pictures = pictures  # False shows mentions only
+        self.picture_height = picture_height  # None for default size
         self.text = ""
         self._click: Callable[[], None] | None = None
         self.text_widgets: list[_TextRun] = []
@@ -87,7 +80,7 @@ class Markdown(ctk.CTkFrame):
         return super().cget(key)
 
     def configure(self, require_redraw=False, **kwargs):
-        # lets it stand in for a label: .configure(text=..., text_color=...)
+        # Label-style configure
         text = kwargs.pop("text", None)
         color = kwargs.pop("text_color", None)
         if kwargs:
@@ -119,13 +112,13 @@ class Markdown(ctk.CTkFrame):
     def has_pictures(self) -> bool:
         return any(block.kind in ("graph", "diagram") for block in parse(self.text))
 
+    # Bind click to text
     def bind_click(self, callback: Callable[[], None]) -> None:
-        """Clicking the text (not a graph) calls callback: a flashcard flips"""
         self._click = callback
         for widget in [self, *self.text_widgets]:
             widget.bind("<Button-1>", lambda _e: callback(), add="+")
 
-    # ------------------------------------------------------------------------ text
+    # Text
     def _fonts(self, widget) -> dict:
         family, size = self.font_spec[0], self.font_spec[1]
         handwritten = family == config.FONT_HANDWRITTEN
@@ -195,7 +188,7 @@ class Markdown(ctk.CTkFrame):
                 base.append("quote")
             elif block.kind == "math":
                 base.append("mathblock")
-            elif block.kind in ("graph", "diagram"):  # pictures turned off
+            elif block.kind in ("graph", "diagram"):  # Pictures off
                 widget.insert("end", f"({block.kind})", (*base, "muted"))
                 continue
             for run in block.runs:
@@ -215,7 +208,7 @@ class Markdown(ctk.CTkFrame):
         widget.configure(state="normal")
         widget.fit()
 
-    # -------------------------------------------------------------- pictures, code
+    # Pictures and code
     def _height(self) -> dict:
         return {} if self.picture_height is None else {"height": self.picture_height}
 
@@ -230,7 +223,7 @@ class Markdown(ctk.CTkFrame):
             self.pictures_shown.append(view)
         elif block.kind == "rule":
             tk.Frame(self, height=1, bg=config.COLOR_BORDER).pack(fill="x", pady=8)
-        else:  # code
+        else:  # Code
             box = ctk.CTkFrame(self, fg_color=config.COLOR_SURFACE_ALT, corner_radius=10)
             box.pack(fill="x", pady=4)
             holder = tk.Frame(box, bg=config.COLOR_SURFACE_ALT, height=20)

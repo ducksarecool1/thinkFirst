@@ -1,5 +1,4 @@
--- Run once in the Supabase SQL editor, after create_profile_on_signup.sql
--- Safe to run again: it only adds what is missing and replaces the insert policy
+-- Run after create_profile_on_signup.sql
 
 create table if not exists public.courses (
   id bigint generated always as identity primary key,
@@ -7,12 +6,12 @@ create table if not exists public.courses (
   teacher_id uuid not null references public.profiles (id)
 );
 
--- The first version of the table had only id, title, and teacher_id
+-- Add newer columns
 alter table public.courses
   add column if not exists description text not null default '',
   add column if not exists created_at timestamptz not null default now();
 
--- Filled from the caller's token, so the app never sends it
+-- Teacher from token
 alter table public.courses alter column teacher_id set default auth.uid();
 
 alter table public.courses drop constraint if exists courses_title_length;
@@ -26,10 +25,9 @@ create index if not exists courses_teacher_id_idx on public.courses (teacher_id)
 
 alter table public.courses enable row level security;
 
--- Reading is covered by the existing "read visible courses" policy, made with the enrollments
--- table outside this file: teachers see their own courses, students the ones they are enrolled in
+-- Reads use existing policy
 
--- A student account cannot create courses, even by calling the API directly
+-- Teachers only create courses
 drop policy if exists "Teachers create their own courses" on public.courses;
 create policy "Teachers create their own courses"
   on public.courses for insert

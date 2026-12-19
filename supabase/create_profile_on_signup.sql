@@ -1,9 +1,9 @@
--- Run once in the Supabase SQL editor, creates a profile from the app's sign-up metadata
+-- Profile from sign-up metadata
 
 create or replace function public.handle_new_user()
 returns trigger
 language plpgsql
--- Runs as the function owner because profiles has no insert policy for regular users
+-- Definer, no insert policy
 security definer
 set search_path = ''
 as $$
@@ -17,7 +17,7 @@ begin
       nullif(trim(new.raw_user_meta_data ->> 'username'), ''),
       split_part(new.email, '@', 1)
     ),
-    -- Users added from the dashboard carry no metadata, so they start as students
+    -- Default role student
     case when requested_role in ('student', 'teacher') then requested_role else 'student' end
   );
   return new;
@@ -29,14 +29,12 @@ create trigger on_auth_user_created
   after insert on auth.users
   for each row execute function public.handle_new_user();
 
--- Lets the sign-up form reject a taken username before the account is created.
--- Without it, the unique constraint on profiles.username fails inside the trigger
--- above and the user sees a raw duplicate key error.
+-- Check username before sign-up
 create or replace function public.username_taken(name text)
 returns boolean
 language sql
 stable
--- Visitors who are not signed in cannot read profiles, so this runs as the owner
+-- Definer for signed-out visitors
 security definer
 set search_path = ''
 as $$

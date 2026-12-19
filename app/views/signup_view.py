@@ -122,7 +122,7 @@ class SignUpView(BaseView):
 
         self.app.session = session
         self.app.current_user = profile["username"]
-        self.app.show_view(ROLE_VIEWS[profile["role"]])
+        self.app.enter_home(ROLE_VIEWS[profile["role"]])
 
     def _show_error(self, text: str, field_names: list[str]) -> None:
         self.feedback_label.configure(text=text)
@@ -155,7 +155,7 @@ def _sign_up_with_profile(
     session = sign_up(
         config.SUPABASE_URL, config.SUPABASE_ANON_KEY, email, password, username, role
     )
-    if "access_token" not in session:  # email confirmation is on, no session until the code
+    if "access_token" not in session:  # Wait for email code
         return session, None
     profile = fetch_profile(
         config.SUPABASE_URL,
@@ -169,7 +169,7 @@ def _sign_up_with_profile(
 def _signup_error(error: SupabaseError) -> Problem:
     if error.code in ("user_already_exists", "email_exists"):
         return "An account with this email already exists.", ["email"]
-    # profiles_username_key: someone took the name between username_taken() and the insert
+    # Username taken in race
     if error.code == "username_taken" or "profiles_username_key" in str(error):
         return "That username is taken. Pick another one.", ["username"]
     if error.code == "weak_password":

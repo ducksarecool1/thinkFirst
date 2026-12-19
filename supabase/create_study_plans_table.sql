@@ -1,12 +1,10 @@
--- Run once in the Supabase SQL editor, after create_courses_table.sql
--- Study plans from the Study screen: a test or project, its roadmap settings, the materials the
--- study engine made for it, and how far the student has got. Private to whoever made it.
--- Safe to run again.
+-- Run after create_courses_table.sql
+-- Private study plans
 
 create table if not exists public.study_plans (
   id bigint generated always as identity primary key,
   user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
-  -- a plan outlives its course: deleting the course just unlinks it
+  -- Unlink on course delete
   course_id bigint references public.courses (id) on delete set null,
   title text not null,
   topic text not null,
@@ -44,7 +42,7 @@ create policy "Users read their own study plans"
   to authenticated
   using (user_id = (select auth.uid()));
 
--- a plan can only point at a course its owner can see (the courses read policy decides)
+-- Only visible courses
 drop policy if exists "Users make their own study plans" on public.study_plans;
 create policy "Users make their own study plans"
   on public.study_plans for insert

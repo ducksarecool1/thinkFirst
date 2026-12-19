@@ -1,8 +1,4 @@
-"""What the dashboard shows, worked out from assignments, submissions and posts
-
-Kept free of widgets so the rules (what counts as missing, how a course grade is taken) can be
-tested on their own.
-"""
+# Dashboard rules from assignments
 
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -40,6 +36,7 @@ def by_assignment(submissions: list[Submission]) -> dict[str, list[Submission]]:
     return found
 
 
+# Build update feed
 def build_updates(
     assignments: list[Assignment],
     submissions: list[Submission],
@@ -47,8 +44,6 @@ def build_updates(
     is_teacher: bool,
     posts: Iterable[Post] = (),
 ) -> list[Update]:
-    """Newest first. Everyone sees the teachers' posts; teachers also hear about hand-ins,
-    students about new work and new grades"""
     lookup = {a.id: a for a in assignments}
     updates = [Update(post.created_at, post.body, post=post) for post in posts]
     if is_teacher:
@@ -85,13 +80,13 @@ def build_updates(
     return updates[:UPDATE_LIMIT]
 
 
+# Split assigned and overdue
 def calendar_lists(
     assignments: list[Assignment],
     submissions: list[Submission],
     is_teacher: bool,
     now: datetime | None = None,
 ) -> tuple[list[Assignment], list[Assignment]]:
-    """(assigned, overdue). For a student, work already handed in drops off both lists"""
     now = now or datetime.now().astimezone()
     handed_in = {s.assignment_id for s in submissions}
     open_work = [a for a in assignments if is_teacher or a.id not in handed_in]
@@ -100,25 +95,24 @@ def calendar_lists(
     return assigned[:CALENDAR_LIMIT], overdue[:CALENDAR_LIMIT]
 
 
+# Calendar state of one item
 def is_open(assignment: Assignment, handed_in: set[str], is_teacher: bool, now: datetime) -> str:
-    """'overdue', 'due' or '' (nothing left to do) for the side calendar"""
     if not is_teacher and assignment.id in handed_in:
         return ""
     return "overdue" if assignment.due_at < now else "due"
 
 
+# Mark days with due work
 def calendar_marks(
     assignments: list[Assignment],
     submissions: list[Submission],
     is_teacher: bool,
     now: datetime | None = None,
 ) -> dict[date, str]:
-    """Each day with work due: 'overdue' if any of it is, else 'due' (or 'done' when a student
-    has handed all of it in)"""
     now = now or datetime.now().astimezone()
     handed_in = {s.assignment_id for s in submissions}
     marks: dict[date, str] = {}
-    rank = {"done": 0, "due": 1, "overdue": 2}  # worst state on a day wins
+    rank = {"done": 0, "due": 1, "overdue": 2}  # Worst state wins
     for assignment in assignments:
         state = is_open(assignment, handed_in, is_teacher, now) or "done"
         day = assignment.due_at.astimezone().date()
@@ -127,6 +121,7 @@ def calendar_marks(
     return marks
 
 
+# List a day's due work
 def due_on(
     day: date,
     assignments: list[Assignment],
@@ -134,7 +129,6 @@ def due_on(
     is_teacher: bool,
     now: datetime | None = None,
 ) -> list[tuple[Assignment, str]]:
-    """Everything due on a day, earliest first, with 'overdue', 'due' or '' (handed in)"""
     now = now or datetime.now().astimezone()
     handed_in = {s.assignment_id for s in submissions}
     found = [a for a in assignments if a.due_at.astimezone().date() == day]
@@ -153,13 +147,9 @@ def letter(percent: float) -> str:
     return "F"
 
 
+# Points earned over possible
 @dataclass
 class Standing:
-    """Points earned out of points possible, over graded work only
-
-    Like most gradebooks, nothing counts until it has a score: missing work only pulls the grade
-    down once the teacher enters a 0.
-    """
 
     earned: float = 0.0
     possible: float = 0.0
@@ -177,9 +167,9 @@ class Standing:
         return f"{percent:.1f}% {letter(percent)}" if percent is not None else ""
 
 
+# One gradebook cell
 @dataclass
 class Mark:
-    """One student's standing on one assignment: a gradebook cell"""
 
     assignment: Assignment
     student_id: str
@@ -202,9 +192,9 @@ def mark_for(
     return Mark(assignment, student_id, state, submission.is_late(assignment), submission)
 
 
+# Course gradebook
 @dataclass
 class TeacherBook:
-    """A course's gradebook: one row per student, one column per assignment"""
 
     course_id: str
     title: str
@@ -213,8 +203,8 @@ class TeacherBook:
     marks: list[list[Mark]] = field(default_factory=list)
     totals: list[Standing] = field(default_factory=list)
 
+    # Average percent per assignment
     def column_average(self, index: int) -> float | None:
-        """Mean percent on one assignment, over the students who have a score"""
         percents = [
             p for p in (row[index].submission.percent(row[index].assignment)
                         for row in self.marks if row[index].state == GRADED)
@@ -230,6 +220,7 @@ class TeacherBook:
         return sum(1 for row in self.marks for mark in row if mark.state == state)
 
 
+# One gradebook per course
 def teacher_books(
     courses: list[tuple[str, str]],
     assignments: list[Assignment],
@@ -238,10 +229,9 @@ def teacher_books(
     names: dict[str, str],
     now: datetime | None = None,
 ) -> list[TeacherBook]:
-    """One gradebook per course. Anyone who handed in work shows up, even if since unenrolled"""
     now = now or datetime.now().astimezone()
     books = {course_id: TeacherBook(course_id, title) for course_id, title in courses}
-    # work from a course missing from `courses` still gets a book of its own
+    # Book for unlisted courses
     for assignment in sorted(assignments, key=lambda a: (a.due_at, a.id)):
         books.setdefault(
             assignment.course_id, TeacherBook(assignment.course_id, assignment.course_title or "Course")
@@ -272,9 +262,9 @@ def teacher_books(
     return sorted(books.values(), key=lambda b: (b.title.lower(), b.course_id))
 
 
+# Student's grades per course
 @dataclass
 class StudentBook:
-    """A student's own grades in one course: one row per assignment"""
 
     course_id: str
     title: str

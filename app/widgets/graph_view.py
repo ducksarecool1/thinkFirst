@@ -1,13 +1,4 @@
-"""Interactive pictures for study text: function graphs and box-and-arrow diagrams
-
-GraphView draws a graphing.Graph: drag to move around, Ctrl+scroll (or the + and − buttons)
-to zoom, double-click to go back, hover to read a point off the nearest curve, and a slider
-for every slider line. DiagramView draws a graphing.Diagram: drag boxes around, hover one to
-light up its arrows, click one to read its note
-
-Plain scrolling is left to the page, so a graph in the middle of a practice test doesn't
-trap the mouse wheel
-"""
+# Graph and diagram widgets
 
 import math
 import tkinter as tk
@@ -15,6 +6,7 @@ import tkinter as tk
 import customtkinter as ctk
 
 from app import config
+from app.widgets import ui
 from app.mathtext import symbols
 from app.graphing import (
     Diagram, DiagramNode, Graph, fit_y, format_number, nice_step, parse_diagram, parse_graph,
@@ -27,10 +19,10 @@ NODE_COLORS = {"accent": config.COLOR_ACCENT, "pink": config.COLOR_ERROR, "yello
                "green": "#7ee081", "muted": config.COLOR_TEXT_MUTED}
 GRAPH_HEIGHT = 260
 DIAGRAM_HEIGHT = 280
-SAMPLE_PX = 2  # one curve point every this many pixels
-HOVER_PX = 36  # how close the pointer has to be to a curve to read it
+SAMPLE_PX = 2  # Sample spacing px
+HOVER_PX = 36  # Hover reach px
 ZOOM_STEP = 1.25
-FAR = 1e5  # canvas coordinates past this are clamped; Tk draws nothing sensible beyond it
+FAR = 1e5  # Clamp far coordinates
 
 
 def _small_font(widget):
@@ -80,7 +72,7 @@ class GraphView(ctk.CTkFrame):
             row.pack(fill="x", padx=12, pady=(2, 0))
             ctk.CTkLabel(row, text=slider.name, width=18, font=(config.FONT_SANS_ITALIC, 13),
                          text_color=config.COLOR_TEXT).pack(side="left")
-            # round steps (0.1, 0.25...) so the value a graph starts at is one the slider can hold
+            # Round slider steps
             step = slider.step or nice_step(slider.high - slider.low, 60)
             steps = round((slider.high - slider.low) / step)
             widget = ctk.CTkSlider(
@@ -97,10 +89,12 @@ class GraphView(ctk.CTkFrame):
             self.sliders[slider.name] = widget
             self.slider_values[slider.name] = value
 
-        hint = "Drag to move · Ctrl+scroll to zoom · double-click to reset"
+        hint = "Drag to move  |  Ctrl+scroll to zoom  |  double-click to reset"
         if self.graph.problems:
             hint = "Couldn't draw: " + "; ".join(self.graph.problems[:2])
-        self.hint = ctk.CTkLabel(self, text=hint, font=config.FONT_SMALL, wraplength=520,
+        # Plain label wraps errors
+        make = ctk.CTkLabel if self.graph.problems else ui.SplitLabel
+        self.hint = make(self, text=hint, font=config.FONT_SMALL, wraplength=520,
                                  justify="left",
                                  text_color=config.COLOR_ERROR if self.graph.problems
                                  else config.COLOR_TEXT_MUTED)
@@ -115,7 +109,7 @@ class GraphView(ctk.CTkFrame):
         self.canvas.bind("<Leave>", lambda _e: self._hover_at(None), add="+")
         self.canvas.bind("<Control-MouseWheel>", self._wheel, add="+")
 
-    # ------------------------------------------------------------------ view changes
+    # View changes
     def set_slider(self, name: str, value: float) -> None:
         for slider in self.graph.sliders:
             if slider.name == name:
@@ -159,13 +153,13 @@ class GraphView(ctk.CTkFrame):
     def _wheel(self, event) -> str:
         factor = 1 / ZOOM_STEP if event.delta > 0 else ZOOM_STEP
         self.zoom(factor, (self._to_x(event.x), self._to_y(event.y)))
-        return "break"  # the page mustn't scroll as well
+        return "break"  # Stop page scroll
 
     def _hover_at(self, event) -> None:
         self._hover = None if event is None else (event.x, event.y)
         self.redraw()
 
-    # ---------------------------------------------------------------------- drawing
+    # Drawing
     def _size(self) -> tuple[int, int]:
         return max(2, self.canvas.winfo_width()), max(2, self.canvas.winfo_height())
 
@@ -190,7 +184,7 @@ class GraphView(ctk.CTkFrame):
         return y0 + (height - py) / height * (y1 - y0)
 
     def redraw(self) -> None:
-        # slider drags fire faster than a redraw takes; draw once per idle moment
+        # Redraw once per idle
         if not self._redraw_pending:
             self._redraw_pending = True
             self.after_idle(self._paint)
@@ -210,7 +204,7 @@ class GraphView(ctk.CTkFrame):
         y_step = nice_step(self.y_range[1] - self.y_range[0], max(3, height // 45))
         zero_x = min(max(self._px(0), 0), width)
         zero_y = min(max(self._py(0), 0), height)
-        # labels sit against the axis, or the edge when the axis is off screen
+        # Pin labels to axis
         label_y = min(max(zero_y + 4, 2), height - 16)
         label_x = min(max(zero_x - 4, 26), width - 2)
 
@@ -267,8 +261,8 @@ class GraphView(ctk.CTkFrame):
         if self._hover is not None and self._drag is None:
             self._draw_hover(values, font)
 
+    # Split curve at gaps
     def _pieces(self, curve, values, width, height) -> list[list[float]]:
-        """The curve as separate polylines, split where it's undefined or jumps (tan x, 1/x)"""
         pieces: list[list[float]] = []
         current: list[float] = []
         previous: float | None = None
@@ -281,8 +275,7 @@ class GraphView(ctk.CTkFrame):
                     current = []
                 continue
             py = self._py(y)
-            # a jump of more than a few screens between two neighbouring samples is an
-            # asymptote, not a steep line: don't join across it
+            # Don't join asymptotes
             if previous is not None and abs(py - previous) > height * 3:
                 pieces.append(current)
                 current = []
@@ -449,12 +442,12 @@ class DiagramView(ctk.CTkFrame):
             if focus in (edge.source, edge.target):
                 linked |= {edge.source, edge.target}
 
-        # boxes first (invisible measure pass) so arrows can stop at their edges
+        # Measure boxes first
         self._boxes = {}
         texts = {}
         for ident, node in self.diagram.nodes.items():
             cx, cy = self._place(node)
-            # circles wrap tighter: a circle round one long line is mostly empty space
+            # Tighter circle wrap
             item = canvas.create_text(cx, cy, text=node.label, justify="center", font=font,
                                       width=80 if node.shape == "circle" else 130)
             x0, y0, x1, y1 = canvas.bbox(item)
@@ -513,8 +506,8 @@ class DiagramView(ctk.CTkFrame):
             canvas.tag_raise(texts[ident])
 
 
+# Box edge point
 def _edge_point(box, toward_x: float, toward_y: float) -> tuple[float, float]:
-    """Where the line from the box's centre toward a point leaves the box"""
     x0, y0, x1, y1 = box
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
     dx, dy = toward_x - cx, toward_y - cy

@@ -8,15 +8,15 @@ class BaseView(ctk.CTkFrame):
         self.build()
 
     def build(self) -> None:
-        """Override in subclasses to create the view's widgets"""
+        """Build widgets"""
 
     def on_show(self) -> None:
-        """Called each time the view is raised, override as needed"""
+        """Run on show"""
 
+    # Show logo bar
     def show_header(self) -> bool:
-        """Whether the app's logo bar sits above this view"""
         return True
 
+    # Tour key for view
     def coach_key(self) -> str:
-        """Which walkthrough tip belongs to this view as it is now"""
         return type(self).__name__

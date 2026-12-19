@@ -1,4 +1,4 @@
-// Skill: behave like an engine, not a chat assistant. Every part of a plan gets this one first
+// Skill, act like an engine
 export const ENGINE = `# Engine contract
 You are the study engine inside a school app. You are a component, not a chat assistant: the
 app parses what you return and shows it to a student without a person reading it first.

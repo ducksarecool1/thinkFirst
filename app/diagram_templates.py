@@ -1,8 +1,4 @@
-"""Starting points for the Diagrams tab, and the examples the study engine is shown
-
-Each one is ordinary study text: markdown with maths in it and a ```graph or ```diagram block.
-docs/diagram_template.md explains every line these use
-"""
+# Diagram templates and examples
 
 TEMPLATES: dict[str, str] = {
     "Function graph": """\

@@ -1,5 +1,4 @@
-// Skill: write flashcards that work for flipping, for Learn's multiple choice, and for typing
-// the answer from memory
+// Skill, write flashcards
 export const FLASHCARDS = `# Writing flashcards
 - One idea per card. If an answer needs "and", it's probably two cards.
 - Front: a term, a question, or a prompt with a clear cue ("Formula for the vertex's x",

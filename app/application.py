@@ -1,4 +1,6 @@
 import threading
+import time
+import tkinter as tk
 from collections.abc import Callable
 from tkinter import messagebox
 from typing import Any
@@ -16,10 +18,14 @@ from app.views import (
     CreateAssignmentView,
     CreateCourseView,
     CreateStudyPlanView,
+    CreateStudySetView,
     DashboardView,
     HomeView,
     SignUpView,
+    StudyAnalyticsView,
+    StudyAssignView,
     StudyPlanView,
+    StudySetView,
     StudyView,
     TeacherDashboardView,
     VerifyEmailView,
@@ -29,18 +35,20 @@ from app.widgets import StatusBar, ui
 from app.notes import NotesStore
 from app.widgets.coach import Coach
 from app.widgets.toast import ReminderClock
-from app.widgets.sketch import Animator, LogoMark
+from app.widgets.sketch import Animator, LogoMark, ease_out_cubic
 
 LOGO_HEIGHT = 54
 TASK_POLL_MS = 50
+PAGE_MS = 360  # Page slide time
+PAGE_SHIFT = 46  # Page slide distance px
+SETTLE_LIMIT_S = 1.0  # Longest wait on a slide
 
 
 class Application(ctk.CTk):
     def __init__(self) -> None:
         ctk.set_appearance_mode("dark")
         ctk.set_default_color_theme("blue")
-        # anything built without a font of its own (dropdown lists, the CTk dialogs) would
-        # otherwise come out in Roboto, or whatever Windows swaps in when that's missing
+        # Default font for CTk widgets
         ctk.ThemeManager.theme["CTkFont"]["family"] = config.FONT_SANS
         super().__init__(fg_color=config.COLOR_BG)
         self.title(config.APP_NAME)
@@ -49,6 +57,9 @@ class Application(ctk.CTk):
         self.protocol("WM_DELETE_WINDOW", self.on_close)
 
         self.current_view: str | None = None
+        self._trail: list[str] = []  # Recent views for direction
+        self._morph: tuple | None = None
+        self._morph_started = 0.0
         self.animator = Animator.of(self)
         self.animator.visible = self._on_screen
 
@@ -69,17 +80,15 @@ class Application(ctk.CTk):
         self.container.pack(fill="both", expand=True)
         self.container.rowconfigure(0, weight=1)
         self.container.columnconfigure(0, weight=1)
-
         self.status_bar = StatusBar(self)
-        # pack hands out space in packing order, so this has to go in ahead of the container.
-        # Packed after it, a tall screen squeezes the status bar off the bottom of the window
+        # Order matters, pack before container
         self.status_bar.pack(fill="x", side="bottom", before=self.container)
 
         self.current_user: str | None = None
         self.session: dict | None = None
-        # the dashboard last shown, so a reminder or the study screen knows where home is
+        # Last dashboard shown
         self.home_dashboard = "DashboardView"
-        # one copy of the notes for the whole window: the board edits it, the clock reads it
+        # Shared notes store
         self.notes_store = NotesStore()
 
         self.views: dict[str, BaseView] = {}
@@ -98,6 +107,10 @@ class Application(ctk.CTk):
             StudyView,
             StudyPlanView,
             CreateStudyPlanView,
+            CreateStudySetView,
+            StudySetView,
+            StudyAssignView,
+            StudyAnalyticsView,
         )
 
         self.coach = Coach(self)
@@ -114,14 +127,72 @@ class Application(ctk.CTk):
 
     def show_view(self, name: str) -> None:
         view = self.views[name]
+        previous = self.views.get(self.current_view or "")
+        back = len(self._trail) > 1 and self._trail[-2] == name
+        self._trail = self._trail[:-1] if back else (self._trail + [name])[-12:]
         self.current_view = name
         view.on_show()
         view.tkraise()
         self.refresh_chrome()
+        direction = -1 if back else 1
+        if previous is not None and previous is not view:
+            self._slide_in(view, previous, direction)
+        if settings.current.animations:
+            # Start clocks once loading ends
+            self.after(1, lambda: self._start_page(name))
+        else:
+            self.animator.play_entrance(view)
+
+    def _start_page(self, name: str) -> None:
+        if self.current_view != name:
+            return
+        view = self.views[name]
+        morph = self._morph
+        if morph is not None and morph[0] is view:
+            self._morph_started = time.monotonic()
+            self.animator.tween(PAGE_MS, morph[2], ease_out_cubic, key="page-morph",
+                                done=lambda: self._morph is morph and self._end_morph())
         self.animator.play_entrance(view)
 
+    # Slide new page into place
+    def _slide_in(self, view: BaseView, previous: BaseView, direction: int) -> None:
+        self._end_morph()
+        if not settings.current.animations:
+            return
+        # Slide toward the grid spot
+        pad = round(view._apply_widget_scaling(config.PADDING))  # CTk scales grid pads
+        home = (pad, pad, self.container.winfo_width() - 2 * pad,
+                self.container.winfo_height() - 2 * pad)
+        # Hide old page under the gap
+        previous.grid_remove()
+        view.grid_remove()
+
+        def step(t: float) -> None:
+            shift = round(PAGE_SHIFT * (1 - t)) * direction
+            x, y, width, height = home
+            # Tk place, CTk blocks width here
+            tk.Place.place_configure(view, x=x + shift, y=y, width=width, height=height)
+
+        self._morph = (view, previous, step)
+        self._morph_started = time.monotonic()
+        step(0.0)
+
+    def _end_morph(self) -> None:
+        if self._morph is None:
+            return
+        view, previous, _step = self._morph
+        self._morph = None
+        self.animator.cancel("page-morph")
+        if view.winfo_manager() == "place":
+            view.place_forget()
+            view.grid()
+        if not previous.winfo_manager():
+            previous.grid()
+        # Order matters, keep current page on top
+        self.views[self.current_view or "HomeView"].tkraise()
+
+    # Show header and account bar
     def refresh_chrome(self) -> None:
-        """Show the header logo and account bar where the current screen wants them"""
         view = self.views.get(self.current_view or "")
         wants_header = view is None or view.show_header()
         if wants_header and not self.header.winfo_manager():
@@ -139,8 +210,7 @@ class Application(ctk.CTk):
         self.coach.show_for(view.coach_key() if view is not None else "")
 
     def _on_screen(self, widget) -> bool:
-        # every view sits in the same grid cell and is only raised over the others, so they
-        # all count as mapped. Going by the widget path is the only way to tell
+        # Tell visible view by path
         path = str(widget)
         if path.startswith(str(self.header) + "."):
             return bool(self.header.winfo_manager())
@@ -159,15 +229,20 @@ class Application(ctk.CTk):
             home.walkthrough_var.set(settings.current.walkthrough)
         if name == "walkthrough":
             if value:
-                self.coach.reset()  # switched back on: every screen's tour plays again
+                self.coach.reset()  # Replay every tour
             view = self.views.get(self.current_view or "")
             self.coach.show_for(view.coach_key() if view is not None else "")
 
     def set_status(self, text: str) -> None:
         self.status_bar.set(text)
 
+    # Land on Study after sign-in
+    def enter_home(self, dashboard: str) -> None:
+        self.home_dashboard = dashboard
+        self.views["StudyView"].open_for(dashboard, dashboard == "TeacherDashboardView")
+
+    # Open the Notes tab
     def open_notes(self) -> None:
-        """Where a reminder's Open notes goes: the Notes tab of the study screen"""
         if not self.session:
             return
         self.deiconify()
@@ -186,12 +261,12 @@ class Application(ctk.CTk):
         self.views["HomeView"].show_step("choose")
         self.show_view("HomeView")
 
+    # Run work off Tk thread
     def run_in_background(
         self,
         work: Callable[[], Any],
         on_done: Callable[[Any, SupabaseError | None], None],
     ) -> None:
-        """Run work() on a worker thread, then call on_done(result, error) on the Tk thread"""
         outcome: dict[str, Any] = {}
 
         def target() -> None:
@@ -203,13 +278,17 @@ class Application(ctk.CTk):
         worker = threading.Thread(target=target, daemon=True)
         worker.start()
 
-        # Tk is not thread-safe: the worker never touches widgets, the Tk side polls for it
+        # Warning, Tk isn't thread-safe, poll
         def poll() -> None:
             if worker.is_alive():
                 self.after(TASK_POLL_MS, poll)
                 return
+            # Rebuild after the slide
+            if self._morph is not None and time.monotonic() - self._morph_started < SETTLE_LIMIT_S:
+                self.after(TASK_POLL_MS, poll)
+                return
             error = outcome.get("error")
-            # anything but a SupabaseError is a bug. Let it blow up, not turn into a status line
+            # Raise non-Supabase errors
             if error is not None and not isinstance(error, SupabaseError):
                 raise error
             on_done(outcome.get("result"), error)
@@ -225,7 +304,7 @@ class Application(ctk.CTk):
         self.destroy()
 
     def destroy(self) -> None:
-        # animator ticks and background polls are still queued, drop them before the window goes
+        # Cancel queued callbacks
         for after_id in self.tk.eval("after info").split():
             self.tk.call("after", "cancel", after_id)
         super().destroy()

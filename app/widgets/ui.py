@@ -10,9 +10,7 @@ from app.widgets.sketch import PencilLoader, SketchHeading, Squiggle, sketch
 
 COURSE_GRID_COLUMNS = 3
 COURSE_CARD_SIZE = (210, 118)
-# fields pass this as border_width. CTk never draws that border (sketch() hides it), but the real
-# Entry/Text widget sits that far in, on top of the canvas, and anything under it is covered.
-# The sketched outline reaches about 7px in at rest and 9 at a full kick, so 5 lost bits of it
+# Warning, Entry covers sketched inset
 FIELD_INSET = 8
 
 
@@ -23,8 +21,8 @@ def title_label(
     return SketchHeading(master, text=text, font=font, underline=underline, align=align)
 
 
+# Handwritten heading
 def heading_label(master, text: str = "", **kwargs) -> ctk.CTkLabel:
-    """A handwritten section heading without an underline"""
     return ctk.CTkLabel(
         master, text=text, font=config.FONT_HEADING, text_color=config.COLOR_TEXT,
         justify="left", **kwargs,
@@ -35,6 +33,83 @@ def body_label(master, text: str = "", muted: bool = False, **kwargs) -> ctk.CTk
     color = config.COLOR_TEXT_MUTED if muted else config.COLOR_TEXT
     kwargs.setdefault("font", config.FONT_BODY)
     return ctk.CTkLabel(master, text=text, text_color=color, justify="left", **kwargs)
+
+
+SEPARATOR = "  |  "
+SEPARATOR_COLOR = config.COLOR_TEXT
+
+
+# Text parts with white bars
+class SplitLabel(ctk.CTkFrame):
+
+    def __init__(self, master, text: str = "", **label_options) -> None:
+        super().__init__(master, fg_color="transparent")
+        label_options.pop("wraplength", None)
+        label_options.pop("justify", None)
+        self.anchor = label_options.pop("anchor", "w")
+        label_options.setdefault("font", config.FONT_BODY)
+        label_options.setdefault("text_color", config.COLOR_TEXT_MUTED)
+        self.options = label_options
+        self.text = ""
+        self.parts: list[ctk.CTkLabel] = []
+        self.bars: list[ctk.CTkLabel] = []
+        self._bindings: list[tuple] = []  # Replayed on new parts
+        self.configure(text=text)
+
+    def configure(self, require_redraw=False, **kwargs):
+        text = kwargs.pop("text", None)
+        for key in ("text_color", "font", "height", "cursor"):
+            if key in kwargs:
+                self.options[key] = kwargs.pop(key)
+        for key in ("wraplength", "justify", "anchor"):
+            kwargs.pop(key, None)
+        if kwargs or require_redraw:
+            super().configure(require_redraw=require_redraw, **kwargs)
+        if text is not None:
+            self.text = text
+        self._layout()
+
+    config = configure
+
+    def cget(self, attribute_name: str):
+        if attribute_name == "text":
+            return self.text
+        if attribute_name in self.options:
+            return self.options[attribute_name]
+        return super().cget(attribute_name)
+
+    def bind(self, sequence=None, command=None, add=True):
+        super().bind(sequence, command, add=add)
+        self._bindings.append((sequence, command))
+        for label in self.parts + self.bars:
+            label.bind(sequence, command, add=True)
+
+    def _layout(self) -> None:
+        pieces = [p.strip() for p in self.text.split("|")] if self.text else []
+        bar_options = {k: v for k, v in self.options.items() if k != "text_color"}
+        while len(self.parts) < len(pieces):
+            new = [ctk.CTkLabel(self, text=""),
+                   ctk.CTkLabel(self, text="|", text_color=SEPARATOR_COLOR)]
+            for label in new:
+                for sequence, command in self._bindings:
+                    label.bind(sequence, command, add=True)
+            self.parts.append(new[0])
+            self.bars.append(new[1])
+        for label in self.parts + self.bars:
+            label.pack_forget()
+        for index, piece in enumerate(pieces):
+            if index:
+                bar = self.bars[index]
+                bar.configure(**bar_options)
+                bar.pack(side="left", padx=8)
+            part = self.parts[index]
+            part.configure(text=piece, **self.options)
+            part.pack(side="left")
+
+
+def split_label(master, text: str = "", muted: bool = True, **kwargs) -> SplitLabel:
+    kwargs.setdefault("text_color", config.COLOR_TEXT_MUTED if muted else config.COLOR_TEXT)
+    return SplitLabel(master, text=text, **kwargs)
 
 
 def note_label(master, text: str = "", **kwargs) -> ctk.CTkLabel:
@@ -63,7 +138,7 @@ def _button(master, text: str, command, color: str, hover: str, **kwargs) -> ctk
         hover_color=hover,
         text_color=color if color != config.COLOR_BORDER else config.COLOR_TEXT,
         text_color_disabled=config.COLOR_TEXT_MUTED,
-        # no CTk border. sketch() draws the outline and takes its colour from border_color
+        # Sketch draws the border
         border_width=0,
         border_color=color,
         **kwargs,
@@ -81,8 +156,8 @@ def secondary_button(master, text: str, command, **kwargs) -> ctk.CTkButton:
     return _button(master, text, command, config.COLOR_BORDER, config.COLOR_HOVER, **kwargs)
 
 
+# Quiet text button
 def link_button(master, text: str, command, **kwargs) -> ctk.CTkButton:
-    """Quiet text button, no outline: 'Back', 'Send a new code'"""
     kwargs.setdefault("font", config.FONT_BODY)
     return ctk.CTkButton(
         master, text=text, command=command, fg_color="transparent",
@@ -164,11 +239,11 @@ def radio(master, text: str, value: str, variable) -> ctk.CTkRadioButton:
     )
 
 
+# Sketched panel
 def panel(master, strokes: int = 1, radius: int = config.RADIUS_CARD, **kwargs) -> ctk.CTkFrame:
-    """A region with a hand-drawn outline. Same fill as the page, as in the mockup"""
     frame = ctk.CTkFrame(
-        master, fg_color="transparent", border_width=0, border_color=config.COLOR_BORDER,
-        corner_radius=radius, **kwargs,
+        master, fg_color=kwargs.pop("fg_color", config.COLOR_PANEL), border_width=0,
+        border_color=config.COLOR_BORDER, corner_radius=radius, **kwargs,
     )
     sketch(frame, width=1.3, strokes=strokes)
     return frame
@@ -187,9 +262,7 @@ def scrollable(master, **kwargs) -> ctk.CTkScrollableFrame:
 
 
 def _hide_idle_scrollbar(frame: ctk.CTkScrollableFrame) -> None:
-    # CTk shows the scrollbar even when everything fits, a big pale bar down half-empty panels.
-    # Hide it until the content outgrows the canvas. Both sides can change that: the content
-    # (inner frame) and the canvas itself (window resize)
+    # Hide scrollbar until needed
     canvas, bar = frame._parent_canvas, frame._scrollbar
     pending = False
 
@@ -201,7 +274,7 @@ def _hide_idle_scrollbar(frame: ctk.CTkScrollableFrame) -> None:
         first, last = canvas.yview()
         needed = first > 0.0 or last < 1.0
         if needed and not bar.winfo_manager():
-            frame._create_grid()  # CTk's own layout call puts the bar back where it belongs
+            frame._create_grid()  # Restore bar placement
         elif not needed and bar.winfo_manager():
             bar.grid_remove()
 
@@ -209,7 +282,7 @@ def _hide_idle_scrollbar(frame: ctk.CTkScrollableFrame) -> None:
         nonlocal pending
         if not pending:
             pending = True
-            frame.after_idle(sync)  # yview is only right once the scrollregion caught up
+            frame.after_idle(sync)  # Sync after scrollregion
 
     frame.bind("<Configure>", later, add="+")
     canvas.bind("<Configure>", later, add="+")
@@ -222,13 +295,8 @@ EMPTY_PICTURES = {
 }
 
 
+# Empty-list state
 class EmptyState(ctk.CTkFrame):
-    """What an empty list shows instead of a blank panel: a picture, the message, and the
-    button for the obvious next step when there is one
-
-    The message's first sentence becomes the handwritten title and the rest goes underneath,
-    so existing one-line messages work as they are
-    """
 
     def __init__(self, master, picture: str, action_text: str = "", action=None) -> None:
         super().__init__(master, fg_color="transparent")
@@ -259,23 +327,18 @@ class EmptyState(ctk.CTkFrame):
         return super().cget(key)
 
 
+# Loading pencil
 def loader(master, text: str = "Loading", small: bool = False) -> PencilLoader:
-    """The pencil that writes while something loads. Small ones sit inline in a panel"""
     if small:
         return PencilLoader(master, text, font=(config.FONT_HANDWRITTEN, 18), line_width=2.6)
     return PencilLoader(master, text)
 
 
+# Body, status or empty
 def show_body(
     content, empty: EmptyState, text: str, label=None, label_pad: int = 8,
     pencil: PencilLoader | None = None, loading: bool = False,
 ) -> None:
-    """One area of a list screen: the content, with a status line above it while there is
-    one, or the empty state in its place when the list has nothing to show
-
-    `text` is the empty-state message; pass "" to show the content (and the label, if it has
-    text in it). With `loading`, `pencil` takes the whole area until the next call
-    """
     for widget in (label, content, empty):
         if widget is not None:
             widget.pack_forget()
@@ -286,7 +349,7 @@ def show_body(
         pencil.hide()
     if text:
         empty.set_text(text)
-        # pady pulls it up a bit: dead centre reads as sitting low
+        # Lift off center
         empty.pack(expand=True, pady=(0, 48))
         return
     if label is not None and label.cget("text"):
@@ -294,8 +357,8 @@ def show_body(
     content.pack(fill="both", expand=True)
 
 
+# Flag invalid fields
 def mark_invalid(*widgets) -> None:
-    """Outline each field the error is about in pink, shake it and focus the first one"""
     for widget in widgets:
         widget.configure(border_color=config.COLOR_ERROR)
         border = getattr(widget, "_sketch", None)
@@ -315,8 +378,8 @@ def is_invalid(widget) -> bool:
     return widget.cget("border_color") == config.COLOR_ERROR
 
 
+# Sketched hairline
 def separator(master) -> Squiggle:
-    """A full-width hand-drawn hairline"""
     return Squiggle(master, width=None, color=config.COLOR_BORDER, thickness=1.4, wave=1.2,
                     hook=False, height=8)
 
@@ -329,8 +392,8 @@ def set_enabled(widget, enabled: bool) -> None:
     widget.configure(state="normal" if enabled else "disabled")
 
 
+# Fill course grid
 def fill_course_grid(frame, courses: list[Course], on_open: Callable[[Course], None]) -> None:
-    """Replace the frame's contents with one hand-drawn card per course"""
     for child in frame.winfo_children():
         child.destroy()
 
@@ -342,8 +405,8 @@ def fill_course_grid(frame, courses: list[Course], on_open: Callable[[Course], N
         )
 
 
+# Course card
 def course_card(master, title: str, command=None) -> ctk.CTkButton:
-    """A course as it appears in the course grid"""
     width, height = COURSE_CARD_SIZE
     card = ctk.CTkButton(
         master,
@@ -353,7 +416,7 @@ def course_card(master, title: str, command=None) -> ctk.CTkButton:
         height=height,
         corner_radius=config.RADIUS_CARD,
         font=config.FONT_CARD_TITLE,
-        fg_color="transparent",
+        fg_color=config.COLOR_SURFACE_ALT,
         hover_color=config.COLOR_HOVER,
         text_color=config.COLOR_TEXT,
         border_width=0,
@@ -373,8 +436,8 @@ def image(file_name: str, size: tuple[int, int]) -> ctk.CTkImage:
     return ctk.CTkImage(light_image=picture, dark_image=picture, size=size)
 
 
+# Assignment paper icon
 def assignment_icon(size: tuple[int, int] = (32, 32), overdue: bool = False) -> ctk.CTkImage:
-    """The paper stack from the mockup, or a drawn page if the asset is missing"""
     name = config.ASSIGNMENT_OVERDUE_ICON_FILE if overdue else config.ASSIGNMENT_ICON_FILE
     path = config.ASSETS_DIR / name
     if path.is_file():

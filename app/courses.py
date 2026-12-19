@@ -26,20 +26,20 @@ class Course:
         siblings.append(folder)
         return folder
 
+    # Build folder tree
     def load_folders(self, rows: list[dict]) -> None:
-        """Rebuild the folder tree from Supabase rows of id, parent_id and name"""
         self.folders = []
         by_id: dict[str, Folder] = {}
-        # ids only go up and a parent exists before its subfolders, so parents sort first
+        # Parents sort first
         for row in sorted(rows, key=lambda r: int(r["id"])):
             parent_id = str(row["parent_id"]) if row.get("parent_id") is not None else ""
             parent = by_id.get(parent_id)
-            if parent_id and parent is None:  # orphan, nowhere to put it
+            if parent_id and parent is None:  # Skip orphans
                 continue
             by_id[str(row["id"])] = self.add_folder(row["name"], parent, str(row["id"]))
 
+    # List folder paths
     def folder_paths(self) -> list[tuple[str, Folder]]:
-        """Every saved folder with its slash path, parents before children"""
         found: list[tuple[str, Folder]] = []
 
         def walk(folders: list[Folder], prefix: str) -> None:

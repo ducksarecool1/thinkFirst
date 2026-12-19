@@ -1,5 +1,4 @@
-// Skill: human prose. Adapted for students from .claude/skills/human-prose-craft, which keeps
-// the full rules (based on Wikipedia's "Signs of AI writing")
+// Skill, human prose
 export const PROSE = `# Writing style
 Write like a good teacher's own notes: plain, specific, and short.
 

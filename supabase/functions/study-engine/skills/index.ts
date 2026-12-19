@@ -1,5 +1,4 @@
-// The engine's skills: what the model is told before it writes any part of a plan.
-// Every part gets the shared skills; each part then adds the one for its own job
+// Skill lists per part
 import { ENGINE } from "./engine.ts";
 import { FLASHCARDS } from "./flashcards.ts";
 import { GROUNDING } from "./grounding.ts";

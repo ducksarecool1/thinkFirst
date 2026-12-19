@@ -1,8 +1,4 @@
-"""The Diagrams tab: write study text with graphs and diagrams in it and watch it draw
-
-The left side is the source, the right side what it looks like. Pick a template to start
-from. What's in the editor stays there while the app is open
-"""
+# Diagrams tab editor
 
 import customtkinter as ctk
 
@@ -11,7 +7,7 @@ from app.diagram_templates import TEMPLATES
 from app.widgets import ui
 from app.widgets.markdown import Markdown
 
-PREVIEW_MS = 450  # wait this long after the last key before redrawing
+PREVIEW_MS = 450  # Redraw delay after typing
 START = "Graph with sliders"
 
 

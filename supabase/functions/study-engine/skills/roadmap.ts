@@ -1,4 +1,4 @@
-// Skill: plan the days. Used for the roadmap part (summary and sessions)
+// Skill, plan the days
 export const ROADMAP = `# Planning the roadmap
 - Spread the topic over the days with spaced practice: each subtopic comes back at least
   twice, a few days apart, and later sessions mix earlier subtopics in with new ones.

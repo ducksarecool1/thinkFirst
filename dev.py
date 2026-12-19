@@ -1,12 +1,4 @@
-"""Run ThinkFirst with live reload: saving a file under app/ or assets/ swaps the change into
-the open window, or restarts it when the edit touches the window shell itself.
-
-    python dev.py
-
-The app restores its screen, login, and window position after each reload (see
-app/dev_reload.py). If an edit makes the app crash, fix the file and save again; the runner
-waits for the next change instead of exiting. Close the window or press Ctrl+C to stop.
-"""
+# Run with live reload
 
 import os
 import subprocess
@@ -28,14 +20,14 @@ def wait_for_change() -> None:
 
 
 def main() -> None:
-    # debug login lets testteach/testteach in without Supabase, see home_view
+    # Debug login, no Supabase
     env = {**os.environ, STATE_ENV_VAR: str(STATE_FILE), "THINKFIRST_DEBUG_LOGIN": "1"}
     STATE_FILE.unlink(missing_ok=True)
     print("[dev] Live reload on. Save a file to restart the app, Ctrl+C to stop.")
     try:
         while True:
             code = subprocess.call([sys.executable, str(ROOT / "main.py")], cwd=ROOT, env=env)
-            if code == RELOAD_EXIT_CODE:  # dev_reload asked for a fresh process
+            if code == RELOAD_EXIT_CODE:  # Restart on request
                 continue
             if code == 0:
                 print("[dev] Window closed, stopping.")

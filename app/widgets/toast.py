@@ -1,8 +1,4 @@
-"""Note reminders: a clock that checks for due ones, and the pop-up that announces them
-
-The pop-up sits above every other window in the bottom-right corner of the screen, and the
-taskbar button flashes, so a reminder gets seen even while ThinkFirst is behind something else
-"""
+# Reminder clock and pop-up
 
 import sys
 import tkinter as tk
@@ -84,8 +80,8 @@ class Toast(ctk.CTkToplevel):
             then()
 
 
+# Check due reminders
 class ReminderClock:
-    """Checks the signed-in user's notes for reminders that are due, and pops each one up once"""
 
     def __init__(self, app, store: NotesStore, on_open: Callable[[], None]) -> None:
         self.app = app

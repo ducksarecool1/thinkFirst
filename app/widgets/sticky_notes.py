@@ -1,8 +1,4 @@
-"""The notes board: sticky notes in a grid, dragged into any order by their grip
-
-Each note is a plain note or a checklist, in one of the NOTE_COLORS, optionally pinned to the
-top and optionally with a reminder. Everything edits in place and saves itself a moment later
-"""
+# Sticky notes board
 
 import tkinter as tk
 from collections.abc import Callable
@@ -24,8 +20,8 @@ CARD_GAP = 12
 SAVE_MS = 400
 
 
+# Borderless note entry
 def _flat_entry(master, color: str, font=config.FONT_BODY, **kwargs) -> ctk.CTkEntry:
-    """An entry that looks like text written on the note: no box, the note's own colour"""
     kwargs.setdefault("text_color", config.COLOR_TEXT)
     return ctk.CTkEntry(master, fg_color=color, border_width=0, font=font, corner_radius=6,
                         height=28, placeholder_text_color=config.COLOR_TEXT_MUTED, **kwargs)
@@ -64,7 +60,7 @@ class NoteCard(ctk.CTkFrame):
         )
         self.pin_btn.pack(side="right")
 
-        # no textvariable: CTk only shows the placeholder on entries without one
+        # No textvariable for placeholder
         self.title_entry = _flat_entry(self, color, font=(config.FONT_SANS_BOLD, 15, "bold"),
                                        placeholder_text="Title")
         if note.title:
@@ -125,11 +121,11 @@ class NoteCard(ctk.CTkFrame):
         self.delete_btn.pack(side="right")
 
     def _body_height(self) -> int:
-        # about 24 characters fit on a line of a card; count wrapped lines as well as breaks
+        # Estimate wrapped lines
         lines = sum(max(1, -(-len(line) // 24)) for line in self.note.body.split("\n"))
         return max(3, min(14, lines + 1)) * 20
 
-    # checklist
+    # Checklist
 
     def _build_checklist(self) -> None:
         self.item_vars: list[tk.BooleanVar] = []
@@ -180,7 +176,7 @@ class NoteCard(ctk.CTkFrame):
             self.note.items[index].text = text
             self.board.queue_save()
 
-    # edits that don't need the card rebuilt
+    # In-place edits
 
     def _title_changed(self) -> None:
         self.note.title = self.title_entry.get()[:MAX_NOTE_TITLE]
@@ -207,8 +203,8 @@ class NoteCard(ctk.CTkFrame):
                        else mix(self.color, config.COLOR_LINE, 0.35))
 
 
+# Reminder picker dialog
 class ReminderDialog(ctk.CTkToplevel):
-    """Pick a day and a time for a note's reminder"""
 
     def __init__(self, master, note: Note, on_pick: Callable[[datetime | None], None]) -> None:
         super().__init__(master, fg_color=config.COLOR_BG)
@@ -320,7 +316,7 @@ class NotesBoard(ctk.CTkFrame):
         except tk.TclError:
             pass
 
-    # layout
+    # Layout
 
     def _column_count(self) -> int:
         width = self.grid_area.winfo_width() or self.winfo_width()
@@ -354,7 +350,7 @@ class NotesBoard(ctk.CTkFrame):
             row, column = divmod(index, self._columns)
             card.grid(row=row, column=column, padx=(0, CARD_GAP), pady=(0, CARD_GAP), sticky="n")
 
-    # saving
+    # Saving
 
     def queue_save(self) -> None:
         if self._save_after is not None:
@@ -375,7 +371,7 @@ class NotesBoard(ctk.CTkFrame):
         self.render()
         self.save_now()
 
-    # edits from the cards
+    # Card edits
 
     def add(self, checklist: bool) -> Note:
         note = Note(checklist=checklist)
@@ -442,7 +438,7 @@ class NotesBoard(ctk.CTkFrame):
             note.set_reminder(when)
             self._changed()
 
-    # dragging
+    # Dragging
 
     def _card_at(self, x_root: int, y_root: int) -> NoteCard | None:
         widget = self.winfo_containing(x_root, y_root)
@@ -481,8 +477,8 @@ class NotesBoard(ctk.CTkFrame):
             return
         self.drop(dragged.note.id, target.note.id, self._after_target)
 
+    # Drop note before another
     def drop(self, note_id: str, target_id: str, after: bool = False) -> None:
-        """Put a note in front of (or just after) another one, taking on its pinned state"""
         moving, target = self.store.find(note_id), self.store.find(target_id)
         if moving is None or target is None or moving is target:
             return
@@ -494,7 +490,7 @@ class NotesBoard(ctk.CTkFrame):
             later = [n for n in notes[index + 1:] if n.id != note_id]
             before_id = later[0].id if later and later[0].pinned == target.pinned else None
             if before_id is None and target.pinned:
-                # after the last pinned note: in front of the first unpinned one
+                # After last pinned
                 rest = [n for n in notes if not n.pinned and n.id != note_id]
                 before_id = rest[0].id if rest else None
         self.store.notes = ordered(move(notes, note_id, before_id))

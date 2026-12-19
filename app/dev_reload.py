@@ -1,14 +1,4 @@
-"""Live reload for development, switched on by dev.py through the THINKFIRST_DEV_STATE variable.
-
-Most edits are swapped into the open window: the changed modules are re-imported and every
-view is rebuilt from the new code, keeping the login, screen, and open course. A broken edit
-(for example a line still being typed) leaves the window as it was and shows the error in the
-status bar until the next save fixes it.
-
-Files that build the window shell itself (RESTART_FILES) cannot be swapped into a running
-window, so an edit to them restarts the process instead. The app saves its state to a file
-first and reads it back on startup.
-"""
+# Live reload for dev
 
 import ast
 import dataclasses
@@ -39,8 +29,8 @@ RESTART_FILES = {
 }
 
 
+# Map files to mtimes
 def watched_files() -> dict[Path, float]:
-    """Map each source file and asset to its modification time"""
     roots = [config.BASE_DIR / "app", config.ASSETS_DIR]
     files = [config.BASE_DIR / "main.py", config.BASE_DIR / ".env"]
     for root in roots:
@@ -76,7 +66,7 @@ def restore(app: "Application", state: dict) -> None:
     from app.courses import Course
 
     view = state.get("view")
-    # these need an assignment or form state the snapshot doesn't keep. Land on the course
+    # Fall back to course view
     if view in ("CreateAssignmentView", "AssignmentView", "CalendarView"):
         view = "CourseView" if (state.get("course") or {}).get("id") else state.get(
             "course_back_view", "DashboardView"
@@ -92,8 +82,8 @@ def restore(app: "Application", state: dict) -> None:
         app.show_view(view)
 
 
+# Find app imports
 def _app_imports(module) -> set[str]:
-    """Names of the app modules a module imports, read from its source"""
     path = getattr(module, "__file__", None)
     if not path:
         return set()
@@ -108,8 +98,8 @@ def _app_imports(module) -> set[str]:
     return {name for name in found if name.startswith("app.")}
 
 
+# Order modules by imports
 def reload_order() -> list[str]:
-    """App modules ordered so each comes after the modules it imports"""
     names = {
         name for name in sys.modules
         if name.startswith("app.") and name != __name__
@@ -131,21 +121,21 @@ def reload_order() -> list[str]:
     return ordered
 
 
+# Hot-reload modules and views
 def hot_reload(app: "Application") -> None:
-    """Re-import the app's modules and rebuild every view in the open window"""
     state = snapshot(app)
-    state.pop("geometry")  # same window, no need to move it
+    state.pop("geometry")  # Keep window position
 
-    # dependencies first, or a from-import picks up the old class
+    # Order matters, dependencies first
     for name in reload_order():
         importlib.reload(sys.modules[name])
 
     application = sys.modules["app.application"]
     views = sys.modules["app.views"]
     widgets = sys.modules["app.widgets"]
-    app.__class__ = application.Application  # the window stays, its methods get swapped
+    app.__class__ = application.Application  # Swap methods in place
 
-    # build every new view before touching the old ones, so a broken edit leaves the window alone
+    # Build new views first
     new_views = {}
     try:
         for name in app.views:
@@ -175,8 +165,8 @@ def _restart(app: "Application", state_file: Path) -> None:
     raise SystemExit(RELOAD_EXIT_CODE)
 
 
+# Restore state, watch files
 def install(app: "Application") -> None:
-    """Restore the saved state and start watching files, if dev.py launched the app"""
     state_path = os.environ.get(STATE_ENV_VAR)
     if not state_path:
         return

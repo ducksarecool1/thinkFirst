@@ -6,9 +6,9 @@ from app.assignments import parse_timestamp
 MAX_POST_LENGTH = 2000
 
 
+# Teacher announcement
 @dataclass
 class Post:
-    """An announcement a teacher wrote to one of their courses"""
 
     body: str
     created_at: datetime

@@ -14,8 +14,7 @@ ROLE_VIEWS = {
     "student": "DashboardView",
     "teacher": "TeacherDashboardView",
 }
-# offline teacher for clicking around without Supabase. Only works with
-# THINKFIRST_DEBUG_LOGIN=1, which dev.py sets
+# Offline debug teacher login
 DEBUG_TEACHER_LOGIN = ("testteach", "testteach")
 DEBUG_TEACHER_SESSION = {
     "access_token": "debug-testteach", "user": {"id": "debug-testteach"}, "offline": True,
@@ -24,13 +23,13 @@ DEBUG_TEACHER_PROFILE = {"username": "testteach", "role": "teacher"}
 
 ROLE_CARD_SIZE = (360, 172)
 ICON_SIZES = {"student": (128, 106), "teacher": (132, 134)}
-HOP_ROOM = 10  # the hover bounce rises about half its 9px height; the frame clips anything above
+HOP_ROOM = 10  # Room for hover bounce
 ICON_ROW_HEIGHT = 140 + HOP_ROOM
 FORM_WIDTH = 440
 
 
+# Role choice card
 class RoleCard(ctk.CTkFrame):
-    """'I'm a student' / 'I'm a teacher': a hand-drawn card that wobbles and bounces its picture"""
 
     def __init__(self, master, role: str, command, icon) -> None:
         width, height = ROLE_CARD_SIZE
@@ -72,13 +71,13 @@ class RoleCard(ctk.CTkFrame):
         hop(self.icon, base_y=HOP_ROOM)
 
     def _on_leave(self, _event=None) -> None:
-        # moving onto the text fires <Leave> on the card underneath, so ask where the pointer is
+        # Check pointer on leave
         if not self._pointer_inside():
             self.border._set_hover(False)
 
     def _on_click(self, _event=None) -> None:
         self.border.kick(1.0)
-        self.after(140, self.invoke)  # let the wobble start before the screen changes
+        self.after(140, self.invoke)  # Wobble before switching
 
 
 class HomeView(BaseView):
@@ -104,7 +103,7 @@ class HomeView(BaseView):
             text_color=config.COLOR_TEXT,
         )
 
-        # parented to `top`, not `guide`: guide is only as wide as its label and would clip it
+        # Parent to top, avoid clipping
         self.tutorial_note = ArrowNote(
             top, ["First time?", "Click here for a tutorial"], self._start_tutorial,
             tip_y=15,
@@ -194,9 +193,7 @@ class HomeView(BaseView):
         self.app.set_setting("walkthrough", True)
 
     def _sync_tutorial_note(self) -> None:
-        # the note hangs down over where the label goes, so it's one or the other. The note is
-        # only there to get people to turn the walkthrough on; once it's on, the plain label
-        # says what the switch is
+        # Note or label, not both
         if self.walkthrough_var.get():
             self.tutorial_note.place_forget()
             self.walkthrough_label.pack(anchor="w", pady=(4, 0))
@@ -231,8 +228,8 @@ class HomeView(BaseView):
         if self.step == "login":
             self.email_entry.focus_set()
 
+    # Restore saved session
     def restore_saved_session(self) -> None:
-        """Sign back in with the token saved by "Keep me signed in", if there is one"""
         token = saved_session.load()
         if token is None:
             return
@@ -243,15 +240,14 @@ class HomeView(BaseView):
     def _on_restore_done(self, result: tuple[dict, dict] | None, error: SupabaseError | None) -> None:
         ui.set_enabled(self.login_btn, True)
         if error is not None:
-            # Supabase answered and said no, so the token is dead. No status means no
-            # network, and the token is worth keeping for next time
+            # Keep token on network errors
             if error.status is not None:
                 saved_session.clear()
                 self._show_login_error("Your saved sign-in has expired. Log in again.")
             else:
                 self._show_login_error(str(error))
             return
-        # they may have logged in by hand while this was running
+        # Skip if already signed in
         if result is None or self.app.current_view != "HomeView":
             return
 
@@ -332,7 +328,7 @@ class HomeView(BaseView):
         self.show_step("choose")
         self.app.session = session
         self.app.current_user = profile["username"]
-        self.app.show_view(ROLE_VIEWS[profile["role"]])
+        self.app.enter_home(ROLE_VIEWS[profile["role"]])
 
     def _show_login_error(self, text: str, *fields) -> None:
         self.feedback_label.configure(text=text)

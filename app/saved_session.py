@@ -1,8 +1,4 @@
-"""Keeps a signed-in user's refresh token between runs
-
-Only the refresh token is stored, never the password. Logging out deletes the file.
-Supabase replaces the refresh token on every use, so save() runs after each restore.
-"""
+# Saved refresh token only
 
 import json
 

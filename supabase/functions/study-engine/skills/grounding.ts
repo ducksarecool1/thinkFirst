@@ -1,4 +1,4 @@
-// Skill: build from the student's own course, and be right
+// Skill, stay grounded
 export const GROUNDING = `# Grounding and accuracy
 - Use the course materials first. Reuse their vocabulary, notation, worked examples and
   assignment problems (change the numbers when you turn one into a question).

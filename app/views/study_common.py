@@ -1,0 +1,109 @@
+# Shared study set helpers
+
+import queue
+from collections.abc import Callable
+
+from app import config
+from app.services import SupabaseError, study_generate
+
+MISSING_TABLE = ("PGRST205", "42P01")
+POLL_MS = 60
+
+# Engine stages and labels
+GENERATE_STAGES = [
+    ("reading", "Reading your notes"),
+    ("ideas", "Pulling out key ideas"),
+    ("writing", "Writing questions"),
+    ("checking", "Checking answers"),
+    ("saving", "Saving your set"),
+]
+TEST_STAGES = [
+    ("reading", "Reading the set"),
+    ("ideas", "Choosing what to ask"),
+    ("writing", "Writing questions"),
+    ("checking", "Checking answers"),
+]
+
+
+def study_set_error_text(error: SupabaseError | None, action: str = "do that") -> str:
+    if error is None:
+        return f"Couldn't {action}. Try again."
+    if error.code in MISSING_TABLE or error.code == "PGRST202":
+        return ("Study sets need their tables first. Run supabase/create_study_sets.sql in the "
+                "Supabase SQL editor.")
+    if error.status == 404 and "function" in str(error).lower():
+        return ("The study engine isn't set up on the server yet. Deploy "
+                "supabase/functions/study-generate (see the README).")
+    if error.status == 401:
+        return "Your login has expired. Log out and sign in again."
+    if error.status == 429:
+        return str(error)
+    if error.code == "42501" or error.status == 403:
+        return str(error) if "only" in str(error).lower() else f"You can't {action} here."
+    if error.status in (504, 546):
+        return "The study engine took too long this time. Try again in a minute."
+    return str(error)
+
+
+# Require real login
+def engine_ready(app) -> bool:
+    session = app.session or {}
+    return bool(session.get("access_token")) and not session.get("offline")
+
+
+# Run engine in background
+def run_engine(
+    app, request: dict, on_done: Callable[[dict | None, SupabaseError | None], None],
+    on_event: Callable[[dict], None] | None = None,
+) -> None:
+    session = app.session or {}
+    token = session.get("access_token", "")
+    events: "queue.Queue[dict]" = queue.Queue()
+    finished = {"done": False}
+
+    def work() -> dict:
+        return study_generate(
+            config.SUPABASE_URL, config.SUPABASE_ANON_KEY, token, request,
+            on_event=events.put if on_event is not None else None,
+        )
+
+    def drain() -> None:
+        while True:
+            try:
+                event = events.get_nowait()
+            except queue.Empty:
+                break
+            if on_event is not None:
+                on_event(event)
+
+    def poll() -> None:
+        if finished["done"]:
+            return
+        drain()
+        try:
+            app.after(POLL_MS, poll)
+        except Exception:  # Window already closed
+            pass
+
+    def done(result, error) -> None:
+        finished["done"] = True
+        drain()
+        on_done(result if isinstance(result, dict) else None,
+                error if error is not None else (
+                    None if isinstance(result, dict) else
+                    SupabaseError("The study engine sent back something unreadable. Try again.")))
+
+    if on_event is not None:
+        app.after(POLL_MS, poll)
+    app.run_in_background(work, done)
+
+
+# Parse engine event
+def stage_detail(event: dict) -> tuple[str, str, float | None]:
+    stage = event.get("stage", "")
+    if stage == "writing" and event.get("total"):
+        done, total = int(event.get("done") or 0), int(event["total"])
+        return stage, f"{done} of {total}", done / total
+    if stage == "retrying":
+        return "checking", "One more try for a cleaner result", None
+    return stage, "", None

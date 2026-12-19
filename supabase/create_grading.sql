@@ -1,5 +1,5 @@
--- Run once in the Supabase SQL editor, after create_assignments_table.sql
--- Points possible per assignment (default 100) and a grade per submission. Safe to run again.
+-- Run after create_assignments_table.sql
+-- Points possible and grades
 
 alter table public.assignments add column if not exists points numeric not null default 100;
 alter table public.assignments drop constraint if exists assignments_points_range;
@@ -10,8 +10,7 @@ alter table public.submissions add column if not exists grade numeric;
 alter table public.submissions drop constraint if exists submissions_grade_range;
 alter table public.submissions add constraint submissions_grade_range check (grade >= 0);
 
--- Only the course's teacher sets a grade. Students insert and resubmit through the same
--- table, so the trigger discards any grade change that does not come from a teacher
+-- Teacher-only grade changes
 create or replace function public.protect_grade()
 returns trigger
 language plpgsql

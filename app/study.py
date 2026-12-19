@@ -1,8 +1,4 @@
-"""Study plans: the roadmap's dates, and the rules behind flashcards, practice tests and Learn
-
-Kept free of widgets so the rules can be tested on their own. The materials themselves
-(sessions, cards, questions) come from the study engine; see services.generate_study_materials
-"""
+# Study plan rules
 
 import math
 import random
@@ -19,7 +15,7 @@ MAX_SESSIONS = 40
 MAX_PLAN_DAYS = 180
 
 KINDS = {"test": "Test", "project": "Project"}
-# how the sessions spread over the days before the due date
+# Session spacing paces
 PACES = {
     "steady": "Steady: evenly spread out",
     "build": "Build up: more sessions as the date gets close",
@@ -29,7 +25,7 @@ MODES = {"flashcards": "Flashcards", "test": "Practice test", "learn": "Learn"}
 
 LEARN_ROUND = 7
 LEARN_CHOICES = 4
-WRITTEN_MATCH = 0.86  # how close a typed answer has to be, 0..1, to forgive a typo
+WRITTEN_MATCH = 0.86  # Typo tolerance 0..1
 
 
 @dataclass
@@ -73,8 +69,7 @@ class StudyPlan:
     sessions: list[Session] = field(default_factory=list)
     flashcards: list[Flashcard] = field(default_factory=list)
     questions: list[Question] = field(default_factory=list)
-    # what the student has done: {"done": [session index], "known": [card index],
-    # "learn": {card index: level}, "best": best test percent}
+    # Keys done, known, learn, best
     progress: dict = field(default_factory=dict)
 
     @classmethod
@@ -99,8 +94,8 @@ class StudyPlan:
         plan.apply_materials(materials)
         return plan
 
+    # Apply engine materials
     def apply_materials(self, materials: dict) -> None:
-        """Fill in what the engine made. Anything malformed is skipped, not fatal"""
         self.summary = str(materials.get("summary") or "")
         days = schedule_sessions(self.start_date, self.due_date, self.days_per_week, self.pace)
         made = [s for s in materials.get("sessions") or [] if isinstance(s, dict)]
@@ -131,7 +126,7 @@ class StudyPlan:
                 continue
             choices = [str(c) for c in q.get("choices") or [] if str(c).strip()]
             answer = q.get("answer")
-            # some models send the index as text ("2")
+            # Accept index as text
             if isinstance(answer, str) and answer.strip().isdigit():
                 answer = int(answer.strip())
             if isinstance(answer, bool) or len(choices) < 2 or not isinstance(answer, int) or not 0 <= answer < len(choices):
@@ -155,7 +150,7 @@ class StudyPlan:
             "progress": self.progress,
         }
 
-    # progress
+    # Progress
 
     @property
     def done_sessions(self) -> set[int]:
@@ -185,8 +180,8 @@ class StudyPlan:
         self.progress["best"] = max(float(self.progress.get("best") or 0), round(percent, 1))
         self.progress["last"] = round(percent, 1)
 
+    # Percent of sessions done
     def percent_done(self) -> int:
-        """Roadmap sessions ticked off, as a whole percent"""
         if not self.sessions:
             return 0
         return round(100 * len(self.done_sessions & set(range(len(self.sessions))))
@@ -210,23 +205,19 @@ class StudyPlan:
         return [(i, s) for i, s in enumerate(self.sessions) if s.day == day]
 
 
+# Parse course id
 def course_number(course_id: str) -> int | None:
-    """Course ids are bigints in the database; anything else means no course"""
     return int(course_id) if str(course_id).isdigit() else None
 
 
+# Default session mode
 def _fallback_mode(index: int, count: int, modes: list[str]) -> str:
-    """The engine left a session's mode out: learn early, cards in the middle, tests last"""
     order = [m for m in ("learn", "flashcards", "test") if m in modes] or list(MODES)
     return order[min(len(order) - 1, index * len(order) // max(1, count))]
 
 
+# Pick study days
 def schedule_sessions(start: date, due: date, days_per_week: int, pace: str) -> list[date]:
-    """The days to study on, from start up to the day before the due date
-
-    days_per_week sets how many; pace sets where they fall. A due date on or before the start
-    still gets one session, on the start day
-    """
     days_per_week = max(1, min(7, days_per_week))
     available = [start + timedelta(days=i) for i in range(max(1, (due - start).days))]
     count = min(len(available), MAX_SESSIONS,
@@ -237,9 +228,9 @@ def schedule_sessions(start: date, due: date, days_per_week: int, pace: str) -> 
     for i in range(count):
         u = (i + 0.5) / count
         if pace == "build":
-            u = 1 - (1 - u) ** 2  # bunches up toward the end
+            u = 1 - (1 - u) ** 2  # Bunch toward the end
         wanted = min(len(available) - 1, int(u * len(available)))
-        # nearest free day, looking later first
+        # Nearest free day
         for step in range(len(available)):
             for candidate in (wanted + step, wanted - step):
                 if 0 <= candidate < len(available) and candidate not in taken:
@@ -277,8 +268,8 @@ def plan_form_problem(
     return ""
 
 
+# Build engine request
 def engine_request(plan: StudyPlan) -> dict:
-    """What the study engine needs to make a plan's materials"""
     days = schedule_sessions(plan.start_date, plan.due_date, plan.days_per_week, plan.pace)
     return {
         "course_id": course_number(plan.course_id),
@@ -293,20 +284,18 @@ def engine_request(plan: StudyPlan) -> dict:
     }
 
 
-# practice tests
+# Practice tests
 
+# Grade a test
 def grade_test(questions: list[Question], picked: dict[int, int]) -> tuple[int, float]:
-    """(number right, percent). A question left blank counts as wrong"""
     right = sum(1 for i, q in enumerate(questions) if picked.get(i) == q.answer)
     return right, (100 * right / len(questions) if questions else 0.0)
 
 
-# Learn: each card is asked as multiple choice until it's right once, then has to be typed.
-# Typed right means it's learned. A miss sends the card back a step and asks it again later
-# in the round
+# Learn, choice then typed
 
 def normalize(text: str) -> str:
-    # x^2, x² and $x^2$ all count as the same answer
+    # Normalize maths notation
     text = re.sub(r"[^\w\s]", " ", typed_form(text).lower())
     return " ".join(text.split())
 
@@ -317,7 +306,7 @@ def answer_matches(typed: str, answer: str) -> bool:
         return False
     if typed == answer:
         return True
-    # a typo in a word is forgiven, a wrong number never is: 2x + 3 isn't 2x + 8
+    # Forgive typos, not numbers
     if re.findall(r"\d+", typed) != re.findall(r"\d+", answer):
         return False
     return SequenceMatcher(None, typed, answer).ratio() >= WRITTEN_MATCH
@@ -337,7 +326,7 @@ class Learn:
                  seed: int | None = None) -> None:
         self.cards = cards
         self.rng = random.Random(seed)
-        # stored as JSON, so the keys come back as strings
+        # JSON keys as strings
         self.levels = {i: 0 for i in range(len(cards))}
         for key, level in (levels or {}).items():
             try:
@@ -367,7 +356,7 @@ class Learn:
 
     def start_round(self) -> None:
         left = [i for i, level in self.levels.items() if level < 2]
-        # cards already half learned come first, so they don't sit waiting forever
+        # Half-learned cards first
         left.sort(key=lambda i: (-self.levels[i], self.rng.random()))
         self.queue = left[:LEARN_ROUND]
         self.round_size = len(self.queue)
@@ -397,16 +386,16 @@ class Learn:
             self.levels[question.card] += 1
             self.round_right += 1
             if self.levels[question.card] < 2:
-                self.queue.append(question.card)  # now ask it as a typed answer
+                self.queue.append(question.card)  # Ask as typed next
         else:
             self.levels[question.card] = 0
             self.queue.append(question.card)
         return right
 
 
+# Roadmap side-panel event
 @dataclass
 class StudyEvent:
-    """A roadmap session on the study dashboard's side panel"""
     plan: StudyPlan
     index: int
     session: Session
@@ -421,8 +410,8 @@ def sessions_between(plans: list[StudyPlan], first: date, last: date) -> list[St
     return found
 
 
+# Missed past sessions
 def missed_sessions(plans: list[StudyPlan], today: date) -> list[StudyEvent]:
-    """Past sessions nobody ticked off, while their plan is still running"""
     found = [
         StudyEvent(plan, i, s)
         for plan in plans if plan.due_date >= today

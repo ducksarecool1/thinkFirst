@@ -13,8 +13,8 @@ CODE_LENGTH = 6
 BOX_SIZE = (150, 170)
 
 
+# Six-digit code screen
 class VerifyEmailView(BaseView):
-    """Supabase sends a 6 digit sign-up code (its shortest), so there are six boxes, not four"""
 
     def build(self) -> None:
         self.email = ""
@@ -83,9 +83,9 @@ class VerifyEmailView(BaseView):
             (self.email, config.COLOR_ACCENT),
         ])
 
+    # Spread code to boxes
     def _spread_code(self) -> None:
-        """code_var to the boxes: when it is set in one go, by a paste or by the app"""
-        # code_var and the digit vars trace each other, this flag stops the ping-pong
+        # Stop trace ping-pong
         if self._syncing:
             return
         self._syncing = True
@@ -100,7 +100,7 @@ class VerifyEmailView(BaseView):
         value = self.digit_vars[index].get()
         digits = "".join(ch for ch in value if ch.isdigit())
         self._syncing = True
-        # a pasted code lands whole in the first box
+        # Spread pasted code
         if len(digits) > 1 and index == 0 and len(digits) >= CODE_LENGTH:
             for i, var in enumerate(self.digit_vars):
                 var.set(digits[i])
@@ -176,7 +176,7 @@ class VerifyEmailView(BaseView):
         session, profile = result
         self.app.session = session
         self.app.current_user = profile["username"]
-        self.app.show_view(ROLE_VIEWS[profile["role"]])
+        self.app.enter_home(ROLE_VIEWS[profile["role"]])
 
     def _on_resend(self) -> None:
         if ui.is_disabled(self.resend_btn):

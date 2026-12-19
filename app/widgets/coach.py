@@ -1,13 +1,4 @@
-"""The guided walkthrough: a step-by-step tour of each screen, like the product tours in
-other apps. The rest of the window dims, the thing being explained stays lit inside a
-hand-drawn outline, and a bubble beside it walks through the screen one step at a time
-
-How the dimming works, since Tk has no see-through widgets: the shade is a borderless window
-of its own laid over the app at 60% opacity. The lit hole in it is painted in KEY, a colour
-Windows is told to treat as fully transparent, and transparent pixels let clicks through. So
-the lit control still works (clicking it moves the tour on to the next screen) while
-everything under the shade is greyed out and can't be clicked
-"""
+# Guided walkthrough tours
 
 import sys
 import tkinter as tk
@@ -22,16 +13,15 @@ from app.widgets.sketch import (
     stroke_points,
 )
 
-# never drawn on purpose anywhere else in the shade or the bubble. Near-black, so the
-# anti-aliased edge of anything drawn over it fades to dark rather than to a pink fringe
+# Warning, transparent key, never drawn
 KEY = "#010203"
 SHADE = "#000000"
 SHADE_ALPHA = 0.6
-HOLE_PAD = 8  # px of breathing room between the lit control and the edge of the hole
-OUTLINE_GAP = 5  # the drawn outline sits this far outside the hole, over the shade
-GAP = 16  # between the hole and the bubble
+HOLE_PAD = 8  # Hole padding px
+OUTLINE_GAP = 5  # Outline offset px
+GAP = 16  # Hole to bubble gap
 BUBBLE_WIDTH = 340
-START_DELAY_MS = 260  # lets a new screen finish laying out before the spotlight measures it
+START_DELAY_MS = 260  # Wait for layout
 MOVE_MS = 320
 
 Target = Callable[[object, object], object]
@@ -49,6 +39,11 @@ def field(name: str) -> Target:
     return lambda app, view: getattr(view, "fields", {}).get(name)
 
 
+# Target inside set mode
+def mode_attr(mode: str, name: str) -> Target:
+    return lambda app, view: getattr(getattr(view, "modes", {}).get(mode), name, None)
+
+
 CALENDAR_STEPS = [
     (view_attr("side_calendar"), "Calendar",
      "If a task is due, that day gets a ring around it. Pink means something due that day is "
@@ -60,8 +55,7 @@ CALENDAR_STEPS = [
      "Opens a bigger calendar with due dates pulled from all your courses."),
 ]
 
-# each screen's steps: (what to light up, title, text). A step whose target isn't on screen
-# right now (a teacher-only button seen by a student, say) is left out of the tour
+# Tour steps per screen
 TOURS: dict[str, list[tuple[Target, str, str]]] = {
     "HomeView:choose": [
         (view_attr("student_btn"), "I'm a student",
@@ -102,16 +96,18 @@ TOURS: dict[str, list[tuple[Target, str, str]]] = {
     ],
     "DashboardView": [
         (view_attr("tab_bar"), "Your dashboard",
-         "Updates shows what's new: assignments, grades. Your classes live in Courses. Your "
-         "scores live in Grades. Study opens your study plans, notes and focus timer."),
+         "Study is your study desk: sets, plans, notes and the focus timer. Updates shows "
+         "what's new: assignments, grades. Your classes live in Courses. Your scores live in "
+         "Grades."),
         *CALENDAR_STEPS,
         (app_attr("logout_btn"), "Log out",
          "Signs you out. Next time you open ThinkFirst, you'll need your password."),
     ],
     "TeacherDashboardView": [
         (view_attr("tab_bar"), "Your dashboard",
-         "Updates is where you see what students turned in. Over in Courses you set up your "
-         "classes. And Grades? That's your gradebook."),
+         "Study is where you build study sets and assign them. Updates is where you see what "
+         "students turned in. Over in Courses you set up your classes. And Grades? That's your "
+         "gradebook."),
         (view_attr("composer"), "Share an update",
          "Once you've picked a course, write your note and hit Post. Then it shows up in "
          "Updates for everyone enrolled in that course."),
@@ -119,11 +115,82 @@ TOURS: dict[str, list[tuple[Target, str, str]]] = {
         (app_attr("logout_btn"), "Log out",
          "Signs you out. Next time you open ThinkFirst, you'll need your password."),
     ],
+    "StudyView:student": [
+        (view_attr("tab_bar"), "Your study desk",
+         "This is where ThinkFirst opens. Sets holds your study sets. Plans makes a day-by-day "
+         "roadmap to a test. Notes is your sticky-note board, Focus is the timer, and "
+         "Diagrams draws graphs from text."),
+        (view_attr("new_set_btn"), "Make a study set",
+         "Paste your notes, open a Markdown, text, PDF or Word file, or just name a topic. "
+         "ThinkFirst turns it into terms you can study with flashcards, Learn and practice "
+         "tests. You can also type every term yourself."),
+        (view_attr("create_row"), "Shortcuts",
+         "Each tile opens a new set already set up for that: paste notes, upload a file, "
+         "name a topic, or start an empty set and type the terms."),
+        (view_attr("search_entry"), "Find a set",
+         "Type part of a title to narrow the library below."),
+        (view_attr("stat_tiles"), "How you're doing",
+         "Your streak counts days in a row you studied. Due for review is how many cards are "
+         "ready to see again: click it to start on them. Mastered is the share of all your "
+         "terms you've got down. The last tile counts assignments you still have to finish."),
+        (view_attr("assigned_list"), "Assigned to you",
+         "Study sets your teachers assigned, with the due date and what counts as done. The "
+         "tag says where you are: Not started, In progress, Complete or Overdue. Click one to "
+         "start on it."),
+        (view_attr("jump_row"), "Jump back in",
+         "The sets you studied last. If cards are due, the card says how many and opens "
+         "straight on flashcards; otherwise it picks up where you were."),
+        (view_attr("filter_switch"), "Your library",
+         "Every set you can study. Show all of them, only the ones you made, the ones from "
+         "your classes, or only sets with cards due for review."),
+        (view_attr("mine_grid"), "Your sets",
+         "Every set you made. The bar shows how much of it you've mastered, and the last line "
+         "says how many cards are due for review. Only you can see these."),
+        (view_attr("shared_grid"), "From your classes",
+         "Sets your teachers shared with your classes. Study them the same way; your "
+         "progress is yours alone."),
+        (view_attr("side"), "Today",
+         "Cards due for review, today's study plan sessions, and your next reminders. Click a "
+         "set here to review its due cards right away."),
+        (view_attr("replay_btn"), "See this again",
+         "Plays this tutorial from the start, including the tours of the set page, each "
+         "study mode, and the screen for making a set."),
+        (view_attr("back_btn"), "Back", "Takes you to your dashboard: updates, courses and grades."),
+    ],
+    "StudyView:teacher": [
+        (view_attr("tab_bar"), "Your study desk",
+         "This is where ThinkFirst opens. Sets holds the study sets you build for your "
+         "classes. Plans, Notes, Focus and Diagrams are your own study tools."),
+        (view_attr("new_set_btn"), "Build a study set",
+         "Paste a lesson, open a Markdown, text, PDF or Word file, or name a topic, and "
+         "ThinkFirst writes the terms, definitions and wrong answers for quizzes. Or start "
+         "empty and type every term yourself. You can edit anything it writes."),
+        (view_attr("create_row"), "Shortcuts",
+         "Start a set from a lesson's notes, a file, a topic, or an empty list in one click."),
+        (view_attr("stat_tiles"), "At a glance",
+         "Your own streak, cards due and mastery, if you study your sets too, and how many "
+         "study assignments you've made."),
+        (view_attr("assigned_list"), "Your assignments",
+         "Every study assignment you've given, with its class and due date. Click one to see "
+         "who has finished, who's behind, and which terms the class misses most."),
+        (view_attr("filter_switch"), "Your library",
+         "All your sets, with search above. Filter to your own sets, sets from other "
+         "teachers' classes, or sets with cards due."),
+        (view_attr("mine_grid"), "Your sets",
+         "Open a set to edit its terms, share it with classes, assign it, or see results. "
+         "Students only see a set once you share or assign it."),
+        (view_attr("side"), "Today",
+         "Cards due for review, study plan sessions and your next reminders."),
+        (view_attr("replay_btn"), "See this again",
+         "Plays this tutorial from the start, including the tours for building, assigning "
+         "and checking results."),
+        (view_attr("back_btn"), "Back", "Takes you to your dashboard: updates, courses and grades."),
+    ],
     "StudyView": [
         (view_attr("tab_bar"), "Your study desk",
-         "Plans holds a study plan for each test or project. Notes is your sticky-note board. "
-         "Focus has the timer and the work you still have to hand in. Diagrams is where you "
-         "write graphs and diagrams as text and see them drawn."),
+         "Sets holds your study sets. Plans holds a study plan for each test or project. Notes "
+         "is your sticky-note board. Focus has the timer and the work you still have to hand "
+         "in. Diagrams is where you write graphs and diagrams as text and see them drawn."),
         (view_attr("new_plan_btn"), "New plan",
          "Tell it what the test covers and when it is. You get a day-by-day roadmap, "
          "flashcards, a practice test and Learn mode, made from your course materials."),
@@ -148,6 +215,144 @@ TOURS: dict[str, list[tuple[Target, str, str]]] = {
          "Pick the test date on the calendar. Switch to Start date to begin later than today."),
         (view_attr("submit_btn"), "Make my plan",
          "Takes up to a minute. The pencil writes while it works."),
+    ],
+    "CreateStudySetView": [
+        (view_attr("source_switch"), "Where it comes from",
+         "Paste notes, open a file, or just name a topic. Pick one here and the box below "
+         "changes to match."),
+        (view_attr("notes_box"), "Your notes",
+         "Paste anything: class notes, a chapter, a study guide. Markdown works, and so does "
+         "math written as LaTeX, like $x^2$. The preview on the right shows it rendered."),
+        (view_attr("file_btn"), "Open a file",
+         "Choose a Markdown (.md), text, PDF or Word file. Headings, lists and math in a "
+         "Markdown file come through as written, so it's the best way to bring in notes from "
+         "another app. Long files are trimmed to fit, and the note under the button says so."),
+        (view_attr("topic_entry"), "Just a topic",
+         "No notes? Name a topic, like \"the causes of World War I\", and it writes a set from "
+         "what it knows. Check it over, since there's no source to stay true to."),
+        (view_attr("title_entry"), "Title",
+         "Optional. Leave it empty and the set is named after your file, topic or the start "
+         "of your notes."),
+        (view_attr("form"), "How it's made",
+         "Make sets up terms for Learn or a flashcard deck. Level sets how hard the wrong "
+         "answers and questions are. Count is how many terms. Language is what it's written "
+         "in. Focus on lets you name the parts that matter most."),
+        (view_attr("preview_panel"), "Preview",
+         "What you pasted or opened, rendered the way it'll look while you study."),
+        (view_attr("submit_btn"), "Make my set",
+         "Usually takes under a minute. You'll see each stage as it happens: reading, "
+         "picking ideas, writing terms, checking them. If something goes wrong, you can try "
+         "again without losing your notes."),
+        (view_attr("manual_btn"), "Type it yourself",
+         "Starts an empty set and opens the editor, so you can add every term and definition "
+         "by hand."),
+    ],
+    "StudySetView:student": [
+        (view_attr("terms_panel"), "The terms",
+         "Every term in the set with its definition. The bar shows how many you've seen, "
+         "know well and have mastered. Star a term to study just the starred ones in "
+         "Flashcards. In your own sets, Edit and Delete sit beside each term."),
+        (view_attr("add_btn"), "Add a term",
+         "Opens the editor at the top of the list. Markdown and LaTeX work here too."),
+        (view_attr("assignment_banner"), "Your assignment",
+         "If a teacher assigned this set, this says what counts as done, when it's due, and "
+         "how far along you are. It updates as you study."),
+        (view_attr("tab_bar"), "Three ways to study",
+         "Flashcards to flip and rate, Learn to quiz you until every term sticks, and "
+         "Practice test for a marked test with a score at the end."),
+        (view_attr("delete_btn"), "Delete",
+         "Deletes the set for good. Click twice to be sure. Only sets you made have this."),
+        (view_attr("back_btn"), "Back", "Your progress saves as you go."),
+    ],
+    "StudySetView:teacher": [
+        (view_attr("terms_panel"), "The terms",
+         "Every term in the set. Click Edit to fix a definition or the wrong answers "
+         "Learn uses; changes reach students the next time they open the set."),
+        (view_attr("add_btn"), "Add a term", "Opens the editor at the top of the list."),
+        (view_attr("publish_panel"), "Share with classes",
+         "Tick a class to let everyone in it study this set. Untick to take it back. "
+         "Assigning the set also shares it with the classes you pick."),
+        (view_attr("assign_btn"), "Assign it",
+         "Give it to whole classes or chosen students, with a due date and time and what "
+         "counts as done: review every flashcard, master every term in Learn, or score a "
+         "minimum on a practice test."),
+        (view_attr("results_btn"), "Results",
+         "See each assignment's progress: who has finished, who's overdue, test scores and "
+         "the terms the class misses most."),
+        (view_attr("tab_bar"), "Try it as a student",
+         "Flashcards, Learn and Practice test work for you too, so you can check the set "
+         "before you assign it."),
+        (view_attr("delete_btn"), "Delete",
+         "Deletes the set and its assignments for everyone. Click twice to be sure."),
+        (view_attr("back_btn"), "Back", "Back to your study desk."),
+    ],
+    "StudySetView:flashcards": [
+        (mode_attr("flashcards", "card"), "The card",
+         "Click it, or press Space, to flip between the term and its definition. Use the left "
+         "and right arrow keys to move between cards."),
+        (mode_attr("flashcards", "rating_row"), "How well did you know it?",
+         "Again, Hard, Good or Easy (or keys 1 to 4). Each button shows when you'd see the "
+         "card next. Again brings it back in a few cards; Easy pushes it out for days. That "
+         "spacing is what makes it stick."),
+        (mode_attr("flashcards", "starred_box"), "Starred only",
+         "Study just the terms you starred. Press S to star the card that's showing."),
+        (mode_attr("flashcards", "shuffle_btn"), "Shuffle", "Mixes up the order of the deck."),
+        (mode_attr("flashcards", "edit_btn"), "Fix a card",
+         "Edit the card that's showing without leaving the deck. Only in sets you made."),
+    ],
+    "StudySetView:learn": [
+        (mode_attr("learn", "bar"), "Familiar and mastered",
+         "Every term starts new. Get it right in multiple choice and it's recognised, then "
+         "true or false makes it familiar, and typing the answer masters it. A wrong answer "
+         "moves it back a step."),
+        (mode_attr("learn", "box"), "The question",
+         "Click an answer or press 1 to 4. For true or false, press T or F. For typed "
+         "answers, press Enter to check. Small typos still count, and when it's close but "
+         "not exact, ThinkFirst checks whether you meant the same thing."),
+        (mode_attr("learn", "round_label"), "Rounds",
+         "A round is a handful of terms. Missed terms come back in the same round. Between "
+         "rounds you'll see what you got and what's next."),
+    ],
+    "StudySetView:test": [
+        (mode_attr("test", "setup"), "Set up a test",
+         "Pick how many questions, which kinds (multiple choice, true or false, matching, "
+         "short answer, written), and a timer if you want one. Written answers are marked by "
+         "AI against the set."),
+        (mode_attr("test", "ai_radio"), "Where questions come from",
+         "Fresh questions written from the set, or quick ones built straight from the terms. "
+         "The second works offline and starts right away."),
+        (mode_attr("test", "start_btn"), "Start",
+         "After you submit, you get your score, each question with the right answer, your "
+         "weak topics, and a button to make a new test on just those."),
+    ],
+    "StudyAssignView": [
+        (view_attr("name_entry"), "Title", "What students see on their study desk and calendar."),
+        (view_attr("instructions_box"), "Instructions", "Optional. Anything students should know."),
+        (view_attr("course_list"), "Classes",
+         "Tick the classes to assign it to. The set is shared with each one."),
+        (view_attr("student_list"), "Whole class or some students",
+         "Leave it on the whole class, or pick students: useful for extra practice or a "
+         "catch-up set."),
+        (view_attr("score_entry"), "What counts as done",
+         "Tick the modes students have to finish. For a practice test, set the score they "
+         "need."),
+        (view_attr("calendar"), "Due date", "Click the day it's due."),
+        (view_attr("time_entry"), "Due time", "In 24-hour time, like 17:30."),
+        (view_attr("submit_btn"), "Assign",
+         "Students see it right away. Then you're taken to its results."),
+    ],
+    "StudyAnalyticsView": [
+        (view_attr("picker"), "Which assignment", "Switch between the assignments for this set."),
+        (view_attr("tiles"), "The class at a glance",
+         "How many have finished, the average best test score, and how many are in progress "
+         "or overdue."),
+        (view_attr("students_panel"), "Every student",
+         "Each student's status, how many terms they've mastered, and their best test score. "
+         "It updates when students study."),
+        (view_attr("missed_panel"), "Missed most",
+         "The terms students get wrong most often. A good place to start the next lesson."),
+        (view_attr("delete_btn"), "Delete assignment",
+         "Deletes the assignment. The set stays. Click twice to be sure."),
     ],
     "CourseView": [
         (view_attr("title_label"), "The course",
@@ -211,13 +416,8 @@ TOURS: dict[str, list[tuple[Target, str, str]]] = {
 }
 
 
+# Keep window above owner
 def keep_above(window: tk.Toplevel, owner) -> None:
-    """Have Windows keep `window` above `owner` for good, even when the owner is clicked
-
-    `wm transient` is meant to do this, but a borderless (overrideredirect) window loses it
-    and drops behind the app the moment the app is raised. Setting the Win32 owner directly
-    is what transient would have done
-    """
     if sys.platform != "win32":
         return
     import ctypes
@@ -233,9 +433,8 @@ def tour_for(key: str) -> list:
     return TOURS.get(key) or TOURS.get(key.split(":")[0]) or []
 
 
+# Run screen tours
 class Coach:
-    """Runs the tour for whichever screen is showing. Each screen's tour plays once a session;
-    turning the walkthrough back on plays them all again"""
 
     def __init__(self, app) -> None:
         self.app = app
@@ -246,9 +445,11 @@ class Coach:
         self.active = False
         self._present_after: str | None = None
         self._following = False
+        # Replayed screens
+        self.forced: tuple[str, ...] = ()
         self.shade = Shade(app)
         self.bubble = Bubble(app, self)
-        # bindings on the window also fire for every widget inside it, hence the checks
+        # Window-only configure events
         app.bind("<Configure>", lambda e: self._follow_window() if e.widget is app else None,
                  add="+")
         app.bind("<Unmap>", lambda e: self._hide_windows() if e.widget is app else None, add="+")
@@ -256,7 +457,7 @@ class Coach:
                  add="+")
         app.bind("<Escape>", lambda _e: self.skip() if self.active else None, add="+")
 
-    # what the tests and the bubble's buttons read
+    # Read by tests and buttons
     @property
     def step_title(self) -> str:
         return self.steps[self.index][1] if self.active else ""
@@ -266,15 +467,14 @@ class Coach:
 
     def show_for(self, key: str) -> None:
         if key == self.key and self.active:
-            self._present(animate=False)  # same screen redrawn: just follow it
+            self._present(animate=False)  # Follow redrawn screen
             return
         if self.active:
-            # left partway through, most likely by clicking the lit control. Don't replay it
-            # from the start on the way back
+            # Don't replay half-done tour
             self.dismissed.add(self.key)
         self._stop()
         self.key = key
-        if not settings.current.walkthrough or key in self.dismissed:
+        if key in self.dismissed or not (settings.current.walkthrough or self._forced(key)):
             return
         view = self.app.views.get(self.app.current_view or "")
         steps = []
@@ -287,10 +487,20 @@ class Coach:
         self.steps, self.index, self.active = steps, 0, True
         self._present_after = self.app.after(START_DELAY_MS, self._present)
 
+    # Replay every tour
     def reset(self) -> None:
-        """Play every screen's tour again"""
         self.dismissed.clear()
         self.key = ""
+
+    # Replay given screens
+    def replay(self, prefixes: tuple[str, ...]) -> None:
+        self.forced = tuple(prefixes)
+        self.dismissed = {k for k in self.dismissed if not self._forced(k)}
+        self._stop()
+        self.key = ""
+
+    def _forced(self, key: str) -> bool:
+        return key.split(":")[0] in self.forced
 
     def next(self) -> None:
         if not self.active:
@@ -306,14 +516,26 @@ class Coach:
             self.index -= 1
             self._present()
 
+    # Finish or chain tour
     def finish(self) -> None:
-        """Done with this screen, or skipped it: it doesn't come back this session"""
+        finished = self.key
+        self.dismissed.add(finished)
+        self._stop()
+        view = self.app.views.get(self.app.current_view or "")
+        follow_on = view.coach_key() if view is not None else ""
+        if follow_on and follow_on != finished:
+            self.show_for(follow_on)
+
+    # Skip every part
+    def skip(self) -> None:
+        base = self.key.split(":")[0]
+        self.dismissed.update(k for k in TOURS if k.split(":")[0] == base)
         self.dismissed.add(self.key)
         self._stop()
 
-    skip = finish
-
     def turn_off(self) -> None:
+        self.forced = ()
+        self._stop()
         self.app.set_setting("walkthrough", False)
 
     def _stop(self) -> None:
@@ -328,10 +550,9 @@ class Coach:
         self.shade.hide()
         self.bubble.hide()
 
+    # Check laid out on screen
     def _on_screen(self, widget) -> bool:
-        """Laid out and on the screen that's showing. Goes by geometry managers rather than
-        winfo_ismapped, which is false for everything while the window is hidden (the tests)"""
-        widget = getattr(widget, "_parent_frame", widget)  # scrollable frames pack their outer frame
+        widget = getattr(widget, "_parent_frame", widget)  # Outer frame of scrollables
         try:
             if not widget.winfo_exists():
                 return False
@@ -367,15 +588,15 @@ class Coach:
             y = widget.winfo_rooty() - self.app.winfo_rooty()
             hole = (x - HOLE_PAD, y - HOLE_PAD, x + widget.winfo_width() + HOLE_PAD,
                     y + widget.winfo_height() + HOLE_PAD)
-        except tk.TclError:  # torn down under us, e.g. a list reloading
+        except tk.TclError:  # Widget torn down
             self._stop()
             return
         self.shade.show(hole, animate)
         self.bubble.show(title, text, self.index, len(self.steps), hole)
 
 
+# Dimmed shade layer
 class Shade:
-    """The dimmed layer over the app, with a lit, outlined hole in it"""
 
     def __init__(self, app) -> None:
         self.app = app
@@ -434,17 +655,17 @@ class Shade:
         drawable = self.drawable
         coords = stroke_points(samples, drawable.jitter, drawable.amplitude(1.1),
                                drawable.frame(), drawable.reveal)
-        # still only once it has stopped moving: every frame of the slide is a new shape
+        # Redraw once stopped
         moving = any(t["key"] == (id(self), "move") for t in Animator.of(self.canvas).tweens)
         self.outline.draw(coords, config.COLOR_ACCENT, 2.6, drawable.settled() and not moving)
 
 
+# Tour speech bubble
 class Bubble:
-    """The step's speech bubble: progress, title, text and the buttons"""
 
     def __init__(self, app, coach: Coach) -> None:
         self.app = app
-        self.shade_window = coach.shade.window  # owns the bubble, so it stays above the shade
+        self.shade_window = coach.shade.window  # Owned by shade window
         self.window = tk.Toplevel(app)
         self.window.withdraw()
         self.window.overrideredirect(True)
@@ -502,7 +723,7 @@ class Bubble:
         if index == 0:
             self.back_btn.pack_forget()
         elif not self.back_btn.winfo_manager():
-            # after=, not before=: with side="right" the first packed sits rightmost
+            # Order matters, after not before
             self.back_btn.pack(side="right", padx=(0, 8), after=self.next_btn)
         self._draw_dots(index, total)
 
@@ -531,8 +752,8 @@ class Bubble:
             self.dots.create_oval(x - r, 6 * scale - r, x + r, 6 * scale + r, fill=color,
                                   outline="")
 
+    # Place bubble near hole
     def _place(self, hole: tuple, width: int, height: int) -> tuple[int, int]:
-        """Below the hole if it fits, else above, else beside it; always inside the window"""
         x0, y0, x1, y1 = hole
         area_w, area_h = self.app.winfo_width(), self.app.winfo_height()
         margin = 12
@@ -550,5 +771,5 @@ class Bubble:
             return int(x1 + GAP), clamp(middle_y, height, area_h)
         if x0 - GAP - width >= margin:
             return int(x0 - GAP - width), clamp(middle_y, height, area_h)
-        # a big panel fills the window: sit over its bottom right corner
+        # Corner over big panels
         return area_w - width - margin, area_h - height - margin

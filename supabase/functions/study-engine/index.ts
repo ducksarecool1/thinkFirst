@@ -1,29 +1,17 @@
-// The study engine behind the Study screen. The app sends a plan (topic, dates, which ways to
-// study); this reads the caller's course materials with the caller's own token, so row-level
-// security limits it to courses they teach or are enrolled in, and asks a model through
-// OpenRouter to turn them into roadmap sessions, flashcards and a practice test. The app never
-// talks to OpenRouter itself and never sees the key.
-//
-// Secrets (Edge Functions > Secrets in the dashboard, or `supabase secrets set`):
-//   OPENROUTER_API_KEY  required
-//   OPENROUTER_MODEL    optional, pins a model id. Defaults to openrouter/free, which routes
-//                       each request to whichever free model is up
-// SUPABASE_URL and SUPABASE_ANON_KEY are provided by the platform.
-//
-// What the model is told about how to work (be an engine, stay grounded, write plainly, the
-// notation the app draws, and how to write each part) lives in skills/, one file per skill.
-//
-// Deploy: supabase functions deploy study-engine   (JWT verification stays on)
+// study-engine edge function
+// Warning, OpenRouter key stays server-side
+// Secrets OPENROUTER_API_KEY, optional OPENROUTER_MODEL
+// Prompt skills in skills folder
+// Deploy with supabase functions deploy study-engine
 
 import { skillsFor } from "./skills/index.ts";
 
 const OPENROUTER = "https://openrouter.ai/api/v1";
 const DEFAULT_MODEL = "openrouter/free";
-// Supabase stops the function at 150 s of wall time and the app only sees "546". A free model
-// can stall far longer than that, so each try gets a time limit and the whole job a deadline
+// Warning, 150 s wall limit, per-try timeouts
 const DEADLINE_MS = 135_000;
 const TRY_MS = 70_000;
-const MATERIALS_LIMIT = 60_000; // characters of course material sent along
+const MATERIALS_LIMIT = 60_000; // Max material characters
 const MAX_SESSIONS = 40;
 
 type Plan = {
@@ -45,7 +33,7 @@ function reply(body: unknown, status = 200): Response {
   });
 }
 
-// what the user sees if something goes wrong. Never names the model or the provider
+// Fixed user-facing error
 function failure(message: string, status: number): Response {
   return reply({ error: message }, status);
 }
@@ -54,7 +42,7 @@ async function rest(path: string, auth: string): Promise<unknown[]> {
   const response = await fetch(`${Deno.env.get("SUPABASE_URL")}/rest/v1/${path}`, {
     headers: { apikey: Deno.env.get("SUPABASE_ANON_KEY") ?? "", Authorization: auth },
   });
-  if (!response.ok) return []; // a missing table (posts) shouldn't sink the whole plan
+  if (!response.ok) return []; // Skip missing tables
   const rows = await response.json();
   return Array.isArray(rows) ? rows : [];
 }
@@ -131,9 +119,7 @@ function shape(properties: Record<string, unknown>) {
   };
 }
 
-// One long reply (every session, all the cards and the whole test) took the free models
-// 40+ seconds, nearly all of it spent writing. So the plan is written in up to three parts
-// at once and put back together here: the wait is roughly the slowest part, not the sum
+// Write plan in parallel parts
 type Part = { name: string; schema: object; brief: string };
 
 function parts(plan: Plan): Part[] {
@@ -187,8 +173,7 @@ function instructions(plan: Plan, materials: string, part: Part): string {
   ].join("\n");
 }
 
-// free models come and go, and not all of them honour a JSON schema, so the schema is also
-// spelled out in the prompt and the reply is read leniently. The app checks every item again
+// Schema in prompt too
 async function ask(
   key: string,
   prompt: string,
@@ -226,7 +211,7 @@ async function ask(
   });
 }
 
-// the first {...} in the reply, so a stray code fence or a sentence around it doesn't matter
+// Extract first JSON object
 function readJson(text: string): Record<string, unknown> {
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
@@ -236,7 +221,7 @@ function readJson(text: string): Record<string, unknown> {
 
 async function attempt(key: string, prompt: string, part: Part, signal: AbortSignal) {
   let response = await ask(key, prompt, part, true, signal);
-  // 400 here usually means the routed model doesn't take response_format: ask again without it
+  // On 400, retry without schema
   if (response.status === 400 || response.status === 404) {
     console.error("study-engine schema refused", part.name, response.status, await response.text());
     response = await ask(key, prompt, part, false, signal);
@@ -254,8 +239,7 @@ async function attempt(key: string, prompt: string, part: Part, signal: AbortSig
   return { json, model: data.model ?? "?" };
 }
 
-// a second try usually lands on a different free model, so a stalled or broken one costs
-// one time limit instead of the whole request
+// Retry on another model
 async function write(key: string, plan: Plan, materials: string, part: Part, deadline: number) {
   const prompt = instructions(plan, materials, part);
   for (let tries = 1; ; tries++) {
@@ -321,7 +305,7 @@ Deno.serve(async (req) => {
     const materials = await courseMaterials(plan, auth);
     return reply(await generate(plan, materials));
   } catch (error) {
-    console.error("study-engine", error); // the details stay in the function logs
+    console.error("study-engine", error); // Details stay in logs
     return failure("The study engine couldn't make materials right now. Try again in a minute.", 502);
   }
 });

@@ -10,9 +10,8 @@ from app.widgets.sketch import sketch
 WEEKDAY_NAMES = ("Su", "Mo", "Tu", "We", "Th", "Fr", "Sa")
 
 
+# Month calendar grid
 class MonthCalendar(ctk.CTkFrame):
-    """A month grid of day buttons. Days in `marks` get an outline (accent, or the colour given
-    for that day), the picked day fills"""
 
     def __init__(
         self,
@@ -25,14 +24,14 @@ class MonthCalendar(ctk.CTkFrame):
     ) -> None:
         super().__init__(master, fg_color="transparent")
         self.on_pick = on_pick
-        self.on_month = on_month  # (year, month) whenever the arrows change the month shown
+        self.on_month = on_month  # Month-change callback
         self.cell_size = cell_size
         self.today = today or date.today()
         self.selected: date | None = None
         self.marks: set[date] = set()
         self.mark_colors: dict[date, str] = {}
         self.year, self.month = self.today.year, self.today.month
-        self._calendar = calendar.Calendar(firstweekday=6)  # Sunday first, like WEEKDAY_NAMES
+        self._calendar = calendar.Calendar(firstweekday=6)  # Sunday first
 
         header = ctk.CTkFrame(self, fg_color="transparent")
         header.pack(fill="x", pady=(0, 6))

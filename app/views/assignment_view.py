@@ -39,8 +39,8 @@ COMMENT_HEIGHT = 80
 ICON_SIZE = (40, 40)
 
 
+# Assignment and dropbox screen
 class AssignmentView(BaseView):
-    """One assignment. Teachers see the dropbox of everyone's submissions, students hand in work"""
 
     def build(self) -> None:
         self.assignment: Assignment | None = None
@@ -175,7 +175,7 @@ class AssignmentView(BaseView):
                 students = fetch_students(url, key, token)
                 enrolled = fetch_enrolled_student_ids(url, key, token, assignment.course_id)
                 folders = None
-                # opened from the dashboard or calendar, the Course is a stand-in with no folders
+                # Stand-in course, no folders
                 if course is not None and not course.folders:
                     folders = fetch_folders(url, key, token, assignment.course_id)
                 return rows, students, enrolled, folders
@@ -205,7 +205,7 @@ class AssignmentView(BaseView):
 
         names = {s["id"]: s["username"] for s in students}
         submissions = {s.student_id: s for s in map(Submission.from_row, rows)}
-        # someone unenrolled after handing in still shows up, with their work
+        # Include unenrolled submitters
         student_ids = sorted(set(enrolled) | set(submissions), key=lambda i: names.get(i, i).lower())
         self.dropbox_submissions = dict(submissions)
         self.dropbox_student_count = len(student_ids)
@@ -309,7 +309,7 @@ class AssignmentView(BaseView):
         ui.set_enabled(button, False)
 
         def on_done(row: dict | None, error: SupabaseError | None) -> None:
-            # a reload since then destroyed this row's button along with the old dropbox
+            # Skip stale buttons
             if load_id != self._load_id or not button.winfo_exists():
                 return
             ui.set_enabled(button, True)
@@ -495,8 +495,7 @@ class AssignmentView(BaseView):
                 )
                 file_path, file_name = path, chosen.name
             elif previous is not None:
-                # the upsert writes every column, so a comment-only resubmit has to bring the
-                # old file along or it gets wiped
+                # Warning, keep old file on resubmit
                 file_path, file_name = previous.file_path, previous.file_name
             else:
                 file_path, file_name = "", ""
@@ -522,16 +521,13 @@ class AssignmentView(BaseView):
         self.app.run_in_background(work, on_done)
 
 
+# Assignment error message
 def assignment_error_text(error: SupabaseError | None, action: str) -> str:
-    """Turn a failed assignment, submission or dropbox request into a message for the user
-
-    `action` finishes "You are not allowed to ...", e.g. "move this assignment"
-    """
     if error is None:
         return "Something went wrong. Try again."
     if error.status == 401:
         return "Your session has expired. Log out and sign in again."
-    # Storage errors carry no Postgres code, hence the string match
+    # Storage errors by text
     if error.code in ("PGRST205", "42P01") or "Bucket not found" in str(error):
         return (
             "Assignments are not set up yet. "

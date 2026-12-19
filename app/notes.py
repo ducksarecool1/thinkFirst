@@ -1,8 +1,4 @@
-"""Sticky notes: plain notes and checklists, with colours, pins, a custom order and reminders
-
-Kept on this computer, one list per username, in config.NOTES_FILE. Nothing here touches
-widgets, so the board and the reminder clock share it
-"""
+# Local sticky notes
 
 import json
 import uuid
@@ -15,7 +11,7 @@ MAX_NOTE_TITLE = 120
 MAX_NOTE_BODY = 5000
 MAX_ITEMS = 60
 
-# dark sticky-note colours, so white text stays readable on every one
+# Dark note colours
 NOTE_COLORS = {
     "default": "#2a302f",
     "coral": "#5c2b29",
@@ -46,7 +42,7 @@ class Note:
     items: list[ChecklistItem] = field(default_factory=list)
     color: str = "default"
     pinned: bool = False
-    remind_at: str = ""  # ISO time with offset, or "" for none
+    remind_at: str = ""  # ISO time or empty
     reminded: bool = False
 
     @classmethod
@@ -80,9 +76,9 @@ class Note:
         self.remind_at = when.astimezone().isoformat(timespec="minutes") if when else ""
         self.reminded = False
 
+    # Reminder title
     @property
     def label(self) -> str:
-        """What a reminder pop-up calls the note"""
         if self.title.strip():
             return self.title.strip()
         if self.checklist and self.items:
@@ -90,8 +86,8 @@ class Note:
         first = self.body.strip().splitlines()[0] if self.body.strip() else ""
         return first[:60] or "A note"
 
+    # Checklist as text
     def to_text(self) -> str:
-        """Checklists as plain text, for turning a list back into a note"""
         return "\n".join(item.text for item in self.items)
 
     def make_checklist(self, on: bool) -> None:
@@ -108,13 +104,13 @@ class Note:
         return not (self.title.strip() or self.body.strip() or self.items)
 
 
+# Pinned first, then order
 def ordered(notes: list[Note]) -> list[Note]:
-    """Pinned notes first; otherwise the order the user dragged them into"""
     return [n for n in notes if n.pinned] + [n for n in notes if not n.pinned]
 
 
+# Move note before another
 def move(notes: list[Note], note_id: str, before_id: str | None) -> list[Note]:
-    """Take a note out and put it back in front of another one (or at the end)"""
     moving = next((n for n in notes if n.id == note_id), None)
     if moving is None or note_id == before_id:
         return notes
@@ -162,7 +158,7 @@ def load(user: str) -> list[Note]:
 
 
 def _from_old_notes_box(user: str) -> list[Note]:
-    # the study screen used to have one plain notes box. Its text becomes the first note
+    # Migrate old notes box
     try:
         old = json.loads(config.STUDY_NOTES_FILE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -186,14 +182,13 @@ def save(user: str, notes: list[Note]) -> bool:
     return True
 
 
+# Shared notes store
 class NotesStore:
-    """The signed-in user's notes, held once for the whole app so the board and the reminder
-    clock never save over each other's changes"""
 
     def __init__(self) -> None:
         self.user = ""
         self.notes: list[Note] = []
-        self.listeners: list = []  # called with no arguments after a change from outside
+        self.listeners: list = []  # Change listeners
 
     def use(self, user: str) -> None:
         if user != self.user:

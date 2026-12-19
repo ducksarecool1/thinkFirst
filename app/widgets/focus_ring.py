@@ -1,4 +1,4 @@
-"""The study timer's dial: a hand-drawn ring that the cyan line eats around as time runs out"""
+# Focus timer ring
 
 import math
 import tkinter as tk
@@ -13,7 +13,7 @@ class FocusRing(tk.Canvas):
     def __init__(self, master, size: float = 200) -> None:
         scale = self.scale = scaling(master)
         self.size = size
-        self.fraction = 1.0  # how much of the time is left
+        self.fraction = 1.0  # Share of time left
         super().__init__(master, width=size * scale, height=size * scale,
                          bg=background_of(master), highlightthickness=0, bd=0)
         self._track = Stroke(self)
@@ -21,7 +21,7 @@ class FocusRing(tk.Canvas):
         self._progress_jitter = Jitter()
         middle = size * scale / 2
         radius = middle - 12 * scale
-        # starts at twelve o'clock and goes clockwise, like a kitchen timer
+        # Clockwise from twelve
         ring = [
             (middle + radius * math.sin(2 * math.pi * i / 72),
              middle - radius * math.cos(2 * math.pi * i / 72))

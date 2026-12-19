@@ -1,5 +1,5 @@
-// Skill: the markdown, maths and pictures the app can draw. Keep in step with app/mathtext.py
-// and app/graphing.py, which read all of this, and docs/diagram_template.md
+// Skill, drawable notation
+// Keep in step with mathtext.py, graphing.py
 export const NOTATION = `# Notation, graphs and diagrams
 Strings are shown with markdown, so you can use **bold**, *italic*, "- " bullet lists and
 "1. " numbered steps. Inside JSON a new line is \\n.

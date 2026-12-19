@@ -1,13 +1,4 @@
-"""Markdown and math symbols for study text
-
-The study engine (and anyone typing) writes plain keyboard maths: x^2, sqrt(x), +-, <=, \\pi.
-symbols() turns that into what it looks like on paper: x², √x, ±, ≤, π. parse() splits a
-piece of text into blocks (paragraphs, headings, lists, code, graphs, diagrams) whose text is
-in styled runs, ready for widgets.markdown to draw. plain() is the one-line version for places
-that only take a string: buttons, checkboxes, radio buttons
-
-Nothing here imports Tk, so it's all testable on its own
-"""
+# Markdown and math symbols
 
 import re
 from dataclasses import dataclass, field
@@ -27,7 +18,7 @@ GREEK = {
     "Sigma": "Σ", "Phi": "Φ", "Psi": "Ψ", "Omega": "Ω",
 }
 
-# \name commands, LaTeX spelling. \sqrt and \frac take arguments and are handled separately
+# LaTeX commands
 COMMANDS = {
     **GREEK,
     "pm": "±", "mp": "∓", "times": "×", "div": "÷", "cdot": "·", "ast": "∗",
@@ -45,7 +36,7 @@ COMMANDS = {
     "quad": "  ", ",": " ", ";": " ", "!": "", "left": "", "right": "",
 }
 
-# keyboard spellings. Order matters: <-> before <= and ->
+# Keyboard spellings, order matters
 ASCII = [
     ("<->", "↔"), ("<=>", "⇔"), ("+-", "±"), ("-+", "∓"), ("<=", "≤"), (">=", "≥"),
     ("!=", "≠"), ("=/=", "≠"), ("~=", "≈"), ("->", "→"), ("=>", "⇒"), ("<-", "←"),
@@ -53,15 +44,14 @@ ASCII = [
 ]
 
 
+# Read one argument
 def _group(text: str, start: int) -> tuple[str, int]:
-    """The argument starting at text[start]: {...} or (...) with nesting, or one character.
-    Returns the inside and the index just past it"""
     if start >= len(text):
         return "", start
     opener = text[start]
     closer = {"{": "}", "(": ")"}.get(opener)
     if closer is None:
-        # a run of digits counts as one exponent: 2^10 is 2¹⁰, not 2¹0
+        # Digit runs as one exponent
         match = re.match(r"-?\d+|\w", text[start:])
         if match is None:
             return text[start], start + 1
@@ -80,7 +70,7 @@ def _group(text: str, start: int) -> tuple[str, int]:
 def _script(inside: str, table: dict[str, str], mark: str, kept_parens: bool) -> str:
     if inside and all(ch in table for ch in inside.replace(" ", "")):
         return "".join(table.get(ch, "") for ch in inside if ch != " ")
-    # no Unicode for some character (a q, a Greek letter, a fraction): keep it readable
+    # Fallback without Unicode
     return f"{mark}({inside})" if kept_parens or len(inside) > 1 else f"{mark}{inside}"
 
 
@@ -89,9 +79,8 @@ VULGAR = {"1/2": "½", "1/3": "⅓", "2/3": "⅔", "1/4": "¼", "3/4": "¾", "1/
           "7/8": "⅞"}
 
 
+# Render a fraction
 def _fraction(top: str, bottom: str, followed: bool) -> str:
-    """\\frac{top}{bottom}. Numbers get a real fraction (½, ¹⁷⁄₂₄); anything else a slash,
-    bracketed when more maths follows so ½mv² doesn't turn into 1/2mv"""
     if top.isdigit() and bottom.isdigit():
         return VULGAR.get(f"{top}/{bottom}") or (
             "".join(SUPERSCRIPT[d] for d in top) + "⁄" + "".join(SUBSCRIPT[d] for d in bottom))
@@ -126,7 +115,7 @@ def _commands(text: str) -> str:
         for name in sorted(COMMANDS, key=len, reverse=True):
             if text.startswith(name, index + 1):
                 after = index + 1 + len(name)
-                # \in must not eat the start of \infty, \pi the start of \pine
+                # Warning, match whole command names
                 if name[-1].isalpha() and after < len(text) and text[after].isalpha():
                     continue
                 out.append(COMMANDS[name])
@@ -138,9 +127,8 @@ def _commands(text: str) -> str:
     return "".join(out)
 
 
+# Keyboard maths to symbols
 def symbols(text: str, math: bool = False) -> str:
-    """Keyboard maths to the symbols it stands for. With math (inside $...$), also the bare
-    words: pi, sqrt, theta, and * as a dot"""
     if not text:
         return text
     if "\\" in text:
@@ -154,7 +142,7 @@ def symbols(text: str, math: bool = False) -> str:
                       lambda m: GREEK[m.group(1)], text)
         text = re.sub(r"\binfinity\b|\binf\b", "∞", text)
         text = re.sub(r"(?<=[\w)²³])\s*\*\s*(?=[\w(√π])", "·", text)
-    # superscripts and subscripts last, once \frac and friends are gone
+    # Super and subscripts last
     out = []
     index = 0
     while index < len(text):
@@ -177,21 +165,21 @@ def symbols(text: str, math: bool = False) -> str:
     return "".join(out)
 
 
-# ---------------------------------------------------------------------------- markdown
+# Markdown
 
 @dataclass
 class Run:
     text: str
-    styles: frozenset = frozenset()  # bold, italic, code, math, strike
+    styles: frozenset = frozenset()  # Inline styles
 
 
 @dataclass
 class Block:
-    kind: str  # paragraph, heading, bullet, number, quote, math, code, graph, diagram, rule
+    kind: str  # Block kind
     runs: list[Run] = field(default_factory=list)
-    level: int = 0  # heading 1-3, list nesting depth
+    level: int = 0  # Heading or list depth
     marker: str = ""  # "1." for numbered items
-    source: str = ""  # the raw text of code, graph and diagram blocks
+    source: str = ""  # Raw block source
 
     @property
     def text(self) -> str:
@@ -204,8 +192,7 @@ BULLET = re.compile(r"^(\s*)[-*+•]\s+(.*)$")
 NUMBER = re.compile(r"^(\s*)(\d{1,3})[.)]\s+(.*)$")
 RULE = re.compile(r"^\s*([-*_])(\s*\1){2,}\s*$")
 
-# one inline token at a time, earliest match wins. Emphasis needs a word edge on the outside
-# and text right against the marks, so 2*3*4 and snake_case stay as they are
+# Inline tokens, word-edge emphasis
 INLINE = re.compile(
     r"(?P<code>`+)(?P<code_text>.+?)(?P=code)"
     r"|(?<![\w$\\])\$(?P<math>[^\s$](?:[^$]*?[^\s$])?)\$(?![\w$])"
@@ -217,8 +204,8 @@ INLINE = re.compile(
 )
 
 
+# Split line into runs
 def inline(text: str, styles: frozenset = frozenset()) -> list[Run]:
-    """Split a line into styled runs. Symbols are applied to every run except code"""
     runs: list[Run] = []
     position = 0
     for match in INLINE.finditer(text):
@@ -240,7 +227,7 @@ def inline(text: str, styles: frozenset = frozenset()) -> list[Run]:
         position = match.end()
     if position < len(text):
         runs.append(Run(symbols(text[position:]), styles))
-    # neighbours with the same style become one run: fewer tags for the widget to place
+    # Merge same-style runs
     merged: list[Run] = []
     for run in runs:
         if merged and merged[-1].styles == run.styles:
@@ -278,7 +265,7 @@ def parse(text: str) -> list[Block]:
             while index < len(lines) and lines[index].strip() != closer:
                 body.append(lines[index])
                 index += 1
-            index += 1  # the closing fence (or the end, if it was never closed)
+            index += 1  # Closing fence or end
             source = "\n".join(body)
             kind = language if language in ("graph", "diagram") else "code"
             if language in ("math", "latex", "tex"):
@@ -350,8 +337,8 @@ def _merge(runs: list[Run]) -> list[Run]:
     return merged
 
 
+# Plain one-line text
 def plain(text: str) -> str:
-    """One line of text, symbols in and markdown out, for widgets that only take a string"""
     parts = []
     for block in parse(text):
         if block.kind == "graph":
@@ -369,8 +356,8 @@ def plain(text: str) -> str:
     return " ".join(" ".join(parts).split())
 
 
+# Needs rich widget
 def has_markup(text: str) -> bool:
-    """Whether text needs the full widget (pictures, lists, styling) or a label will do"""
     return any(block.kind != "paragraph" or any(run.styles for run in block.runs)
                for block in parse(text))
 
@@ -382,9 +369,8 @@ _WORDS = {"√": " sqrt ", "π": " pi ", "±": " pm ", "∓": " mp ", "≤": " l
           "¼": " 1 4 ", "¾": " 3 4 ", "⅓": " 1 3 ", "⅔": " 2 3 "}
 
 
+# Keyboard form for matching
 def typed_form(text: str) -> str:
-    """What text looks like typed on a keyboard: x² is x^2, √x is sqrt x, ≤ is le. For
-    checking a typed answer against a card, whichever way either one was written"""
     out = []
     for ch in plain(text):
         if ch in _BACK:

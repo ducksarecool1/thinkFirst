@@ -1,10 +1,4 @@
-"""A spreadsheet-style gradebook: names down the side, assignments across the top
-
-Six plain canvases share one grid so the header row and the name column stay put while the scores
-scroll under them, the way Infinite Campus and Schoology lay theirs out. Each canvas scrolls with
-Tk's own xview/yview and they are kept in step through the shared scrollbars, so only what moved
-gets repainted. Editable cells open a small entry in place; Enter saves and drops to the next row.
-"""
+# Spreadsheet-style gradebook
 
 import tkinter as tk
 from collections.abc import Callable
@@ -64,8 +58,8 @@ class Row:
     key: object = None
 
 
+# Ellipsize to width
 def fit(font, text: str, width: float) -> str:
-    """Cut text to the width with an ellipsis"""
     if font.measure(text) <= width:
         return text
     while text and font.measure(text + "…") > width:
@@ -164,9 +158,8 @@ class Gradebook(ctk.CTkFrame):
     def font(self, spec: tuple):
         return font_for(self, spec)
 
+    # Show table data
     def set_data(self, columns: list[Column], rows: list[Row], footer: Row | None = None) -> None:
-        """Show a table. Same rows and columns as before keeps the scroll position and any
-        open editor and only changes the text"""
         same = (
             self._xs
             and [c.key for c in columns] == [c.key for c in self.columns]
@@ -285,7 +278,7 @@ class Gradebook(ctk.CTkFrame):
         self.side.configure(scrollregion=(0, 0, side_w, content_h))
         self.foot.configure(scrollregion=(0, 0, content_w, self.row_h))
         self._sync_bars()
-        self.after_idle(self._sync_bars)  # again once Tk has laid the canvases out for real
+        self.after_idle(self._sync_bars)  # Resync after layout
 
     def _draw_cell(self, canvas: tk.Canvas, index: int, middle: float, cell: Cell) -> tuple[int, int]:
         column = self.columns[index]
@@ -338,7 +331,7 @@ class Gradebook(ctk.CTkFrame):
                 bar.grid()
 
     def _wheel(self, event, horizontal: bool = False) -> str:
-        # Windows hands out wheel deltas in multiples of 120
+        # Windows wheel delta
         steps = -1 if event.delta > 0 else 1
         steps *= max(1, abs(event.delta) // 120)
         (self._xview if horizontal else self._yview)("scroll", steps, "units")
@@ -433,8 +426,8 @@ class Gradebook(ctk.CTkFrame):
         if column is not None and self.on_column is not None and self.columns[column].key is not None:
             self.on_column(self.columns[column].key)
 
+    # Open cell editor
     def begin_edit(self, row: int, column: int) -> bool:
-        """Open an entry over a cell. False if the cell cannot be edited"""
         if self.editing is not None and not self.commit_edit():
             return False
         if not self._editable(row, column):
@@ -442,7 +435,7 @@ class Gradebook(ctk.CTkFrame):
         cell = self.rows[row].cells[column]
         width = self.columns[column].width
         self._edit_var = tk.StringVar(value=cell.edit_text)
-        # CTk scales width and height itself, so these stay unscaled. The canvas coords below don't
+        # Warning, CTk scales size itself
         editor = ctk.CTkEntry(
             self.body, textvariable=self._edit_var, width=width - 10, height=ROW_HEIGHT - 8,
             justify="center", font=CELL_FONT, fg_color=config.COLOR_SURFACE,
@@ -462,7 +455,7 @@ class Gradebook(ctk.CTkFrame):
         editor.bind("<Tab>", lambda _e: self._commit_and_move(0, 1))
         editor.bind("<Shift-Tab>", lambda _e: self._commit_and_move(0, -1))
         editor.bind("<Escape>", lambda _e: self.close_editor() or "break")
-        # destroying the editor fires FocusOut as well. _closing stops that from committing twice
+        # Guard double commit
         editor.bind("<FocusOut>", lambda _e: self._closing or self.commit_edit())
         editor.focus_set()
         editor._entry.select_range(0, "end")
@@ -470,8 +463,8 @@ class Gradebook(ctk.CTkFrame):
         self._show_cell(row, column)
         return True
 
+    # Save typed grade
     def commit_edit(self) -> bool:
-        """Save what is typed. False, with the entry left open in pink, if it was refused"""
         if self.editing is None or self._edit_var is None:
             return True
         row, column = self.editing
@@ -514,8 +507,8 @@ class Gradebook(ctk.CTkFrame):
             row, column = row + down, column + right
         return "break"
 
+    # Scroll cell into view
     def _show_cell(self, row: int, column: int) -> None:
-        """Scroll so a cell is fully in view"""
         content_w = self._xs[-1] + self.columns[-1].width * self.scale if self._xs else 1
         content_h = max(len(self.rows) * self.row_h, 1)
         left, right = self._xs[column], self._xs[column] + self.columns[column].width * self.scale
