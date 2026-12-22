@@ -18,7 +18,7 @@ from app.views.base_view import BaseView
 from app.widgets import ui
 from app.widgets.calendar import MonthCalendar
 
-INSTRUCTIONS_HEIGHT = 110  # Minimum instructions height
+INSTRUCTIONS_HEIGHT = 110
 NO_FOLDER = "Materials (no folder)"
 
 
@@ -88,7 +88,6 @@ class CreateAssignmentView(BaseView):
 
         self.folder_choices: dict[str, Folder | None] = {NO_FOLDER: None}
 
-    # Reset assignment form
     def open_for(self, course: Course, folder: Folder | None = None) -> None:
         self.course = course
         self.heading_label.configure(text=f"New assignment in {course.title}")

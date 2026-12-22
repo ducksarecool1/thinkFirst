@@ -9,7 +9,6 @@ from app.widgets import ui
 NO_STUDENTS_TEXT = "No student accounts yet. Students appear here once they sign up."
 
 
-# Add students to course
 class AddStudentView(BaseView):
 
     def build(self) -> None:
@@ -79,7 +78,7 @@ class AddStudentView(BaseView):
             return
         if error is not None or result is None:
             self._show_students([], set(), enrollment_error_text(error))
-            self.app.set_status("Could not load students")
+            self.app.set_status("Couldn't load students")
             return
         students, enrolled = result
         self._show_students(students, enrolled, "" if students else NO_STUDENTS_TEXT)
@@ -137,7 +136,7 @@ class AddStudentView(BaseView):
             ui.set_enabled(button, True)
             button.configure(text="Add")
             self.message_label.configure(text=enrollment_error_text(error))
-            self.app.set_status(f"Could not add {student['username']}")
+            self.app.set_status(f"Couldn't add {student['username']}")
             return
         _mark_added(button)
         self.message_label.configure(text="")
@@ -149,17 +148,16 @@ def _mark_added(button: ctk.CTkButton) -> None:
     ui.set_enabled(button, False)
 
 
-# Enrollment error message
 def enrollment_error_text(error: SupabaseError | None) -> str:
     if error is None:
-        return "Could not load the students."
+        return "Couldn't load the students."
     if error.status == 401:
         return "Your session has expired. Log out and sign in again."
     # Missing script objects
     if error.code in ("PGRST202", "PGRST205", "42P01", "42883"):
         return (
-            "Adding students is not set up yet. "
-            "Run supabase/create_enrollment_policies.sql in Supabase."
+            "Adding students isn't set up yet. Run supabase/create_enrollment_policies.sql in "
+            "Supabase."
         )
     if error.code == "42501" or error.status == 403:
         return "Only the course's teacher can add students to it."

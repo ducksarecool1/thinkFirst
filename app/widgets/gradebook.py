@@ -1,5 +1,3 @@
-# Spreadsheet-style gradebook
-
 import tkinter as tk
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -158,7 +156,6 @@ class Gradebook(ctk.CTkFrame):
     def font(self, spec: tuple):
         return font_for(self, spec)
 
-    # Show table data
     def set_data(self, columns: list[Column], rows: list[Row], footer: Row | None = None) -> None:
         same = (
             self._xs
@@ -426,7 +423,6 @@ class Gradebook(ctk.CTkFrame):
         if column is not None and self.on_column is not None and self.columns[column].key is not None:
             self.on_column(self.columns[column].key)
 
-    # Open cell editor
     def begin_edit(self, row: int, column: int) -> bool:
         if self.editing is not None and not self.commit_edit():
             return False
@@ -455,7 +451,7 @@ class Gradebook(ctk.CTkFrame):
         editor.bind("<Tab>", lambda _e: self._commit_and_move(0, 1))
         editor.bind("<Shift-Tab>", lambda _e: self._commit_and_move(0, -1))
         editor.bind("<Escape>", lambda _e: self.close_editor() or "break")
-        # Guard double commit
+        # closing the editor also fires FocusOut, which would save twice
         editor.bind("<FocusOut>", lambda _e: self._closing or self.commit_edit())
         editor.focus_set()
         editor._entry.select_range(0, "end")
@@ -463,7 +459,6 @@ class Gradebook(ctk.CTkFrame):
         self._show_cell(row, column)
         return True
 
-    # Save typed grade
     def commit_edit(self) -> bool:
         if self.editing is None or self._edit_var is None:
             return True
@@ -507,7 +502,6 @@ class Gradebook(ctk.CTkFrame):
             row, column = row + down, column + right
         return "break"
 
-    # Scroll cell into view
     def _show_cell(self, row: int, column: int) -> None:
         content_w = self._xs[-1] + self.columns[-1].width * self.scale if self._xs else 1
         content_h = max(len(self.rows) * self.row_h, 1)

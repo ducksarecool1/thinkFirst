@@ -1,5 +1,4 @@
 -- Run after create_assignments_table.sql
--- Course update posts
 
 create table if not exists public.posts (
   id bigint generated always as identity primary key,

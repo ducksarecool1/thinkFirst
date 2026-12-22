@@ -1,13 +1,24 @@
-// Skill, plan the days
+// Skill, plan the levels
 export const ROADMAP = `# Planning the roadmap
-- Spread the topic over the days with spaced practice: each subtopic comes back at least
-  twice, a few days apart, and later sessions mix earlier subtopics in with new ones.
+- A plan is extensive practice built up over a long period, split into many levels. Never fold
+  the topic into one session or a quick review. Each level has its own subtopic or skill and
+  its own practice, and builds on the levels before it.
+- The time frame never makes the plan shallower. It only sets how rigorous each level is:
+  - intense (3 days or less): every level is dense. Combine related subtopics, move quickly to
+    hard, multi-step problems, and test under time limits.
+  - demanding (4 to 14 days): one main subtopic per level, with challenging problems and mixed
+    review of earlier levels.
+  - gradual (over 14 days): smaller steps, more repetition and more spaced review, reaching the
+    same final difficulty.
+- Whatever the rigor, tasks still fit the level's minutes.
+- Spread the topic over the levels with spaced practice: each subtopic comes back at least
+  twice, a few days apart or a few levels apart when days are short, and later sessions mix earlier subtopics in with new ones.
 - Order: first sessions cover the basics and new material (learn or flashcards mode), the
   middle ones mix practice across subtopics, the last few are practice tests and review of the
-  weakest areas. The final day before the due date is light review only, nothing new.
+  weakest areas. The final level is review only, nothing new.
 - Pace: "steady" keeps sessions even. "build" starts light and gets harder and longer in what
-  it asks. "final" is a short run before a test: a quick overview first, then mostly practice.
-- Pick each session's mode from the modes the student chose, to suit that point in the plan.
+  it asks. "final" packs the levels in right before a test: a brief overview first, then mostly practice.
+- When the modes are given, keep them and fit each session's tasks to its mode.
 - Tasks are concrete and checkable: an action, what it's on, and how much. "Do problems 3 to 8
   of Factoring and the Quadratic Formula", "Write 5 flashcards on the discriminant", "Take
   the practice test, then redo every question you missed". Never "review the material" or

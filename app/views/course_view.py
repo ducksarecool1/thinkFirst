@@ -226,7 +226,7 @@ class CourseView(BaseView):
             return
         if error is not None or rows is None:
             self.folders_message = folder_error_text(error)
-            self.app.set_status("Could not load materials")
+            self.app.set_status("Couldn't load materials")
         else:
             self.folders_message = ""
             self.course.load_folders(rows)
@@ -322,7 +322,6 @@ class CourseView(BaseView):
                 wraplength=IMAGE_SIZE[0] - 30,
             ).pack(anchor="w", pady=(0, 6))
 
-    # Update stats line
     def _refresh_stats(self) -> None:
         if self.folders_message or self.assignments_message:
             self.stats_label.configure(text="")  # Clear while loading
@@ -410,14 +409,13 @@ class CourseView(BaseView):
         self.app.set_status(f"Added folder {name}")
 
 
-# Folder error message
 def folder_error_text(error: SupabaseError | None) -> str:
     if error is None:
-        return "Could not load the materials."
+        return "Couldn't load the materials."
     if error.status == 401:
         return "Your session has expired. Log out and sign in again."
     if error.code in ("PGRST205", "42P01"):
-        return "Folders are not set up yet. Run supabase/create_folders_table.sql in Supabase."
+        return "Folders aren't set up yet. Run supabase/create_folders_table.sql in Supabase."
     if error.code == "42501" or error.status == 403:
         return "Only the course's teacher can add folders to it."
     return str(error)

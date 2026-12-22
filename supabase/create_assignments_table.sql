@@ -1,5 +1,4 @@
 -- Run after create_folders_table.sql
--- Assignments, submissions, dropbox bucket
 
 create table if not exists public.assignments (
   id bigint generated always as identity primary key,
@@ -61,7 +60,7 @@ create table if not exists public.submissions (
   id bigint generated always as identity primary key,
   assignment_id bigint not null references public.assignments (id) on delete cascade,
   student_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
-  -- Path is course, assignment, student, file
+  -- Path, course assignment student file
   file_path text not null default '',
   file_name text not null default '',
   comment text not null default '',

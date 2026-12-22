@@ -1,5 +1,3 @@
-# New study set screen
-
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog
@@ -7,6 +5,8 @@ from tkinter import filedialog
 import customtkinter as ctk
 
 from app import config
+from app.mathtext import plain
+from app.richtext import Line
 from app.services import SupabaseError, create_study_items, create_study_set
 from app.study_import import FILE_TYPES, ImportProblem, read_notes
 from app.study_sets import (
@@ -18,22 +18,29 @@ from app.views.study_common import (
     GENERATE_STAGES, engine_ready, run_engine, stage_detail, study_set_error_text,
 )
 from app.widgets import ui
-from app.widgets.markdown import Markdown
+from app.widgets.card_maker import CardMaker
+from app.widgets.curtain import redraw_area
+from app.widgets.rich_text import FormatBar, RichText
+from app.widgets.sketch import SketchIcon, mix
 from app.widgets.stage_loader import StageLoader
 
-SOURCES = {"notes": "Paste notes", "file": "Open a file", "topic": "Just a topic"}
+SOURCES = {"notes": "Write notes", "file": "Open a file", "topic": "Just a topic",
+           "cards": "Make cards"}
+SOURCE_ORDER = list(SOURCES)
 COUNTS = ["10", "15", "20", "30", "40"]
 LANGUAGES = ["Same as my notes", "English", "Spanish", "French", "German", "Italian",
              "Portuguese", "Chinese", "Japanese", "Korean", "Hindi", "Arabic"]
-MAKES = {"learn": "Flashcards and Learn (with answer choices)", "flashcards": "Flashcards only"}
-PREVIEW_CHARS = 3000
+MAKES = {"learn": "Flashcards and Learn", "flashcards": "Flashcards only"}
+OPTIONS_WIDTH = 380
+FILE_NOTE = "Word, PDF, text or Markdown. You can edit it here before you make the set."
+TOPIC_IDEAS = ("Photosynthesis, 9th grade", "Causes of World War I", "Solving linear equations",
+               "Parts of a cell", "The water cycle", "Themes in Romeo and Juliet")
 
 
 class CreateStudySetView(BaseView):
     def build(self) -> None:
         self.back_view = "StudyView"
         self.source_kind = "notes"
-        self.file_text = ""
         self.file_name = ""
         self._job = 0
         self._pending: tuple | None = None
@@ -50,125 +57,149 @@ class CreateStudySetView(BaseView):
 
         self.body = ctk.CTkFrame(self, fg_color="transparent")
         self.body.pack(fill="both", expand=True, pady=(config.PADDING, 0))
-        self.body.columnconfigure(0, weight=3)
-        self.body.columnconfigure(1, weight=2)
-        self.body.rowconfigure(0, weight=1)
-
-        form = self.form = ctk.CTkFrame(self.body, fg_color="transparent")
-        form.grid(row=0, column=0, sticky="nsew", padx=(0, config.PADDING))
+        self.body.columnconfigure(0, weight=1)
+        self.body.rowconfigure(1, weight=1)
 
         self.source_var = tk.StringVar(value=SOURCES["notes"])
-        self.source_switch = ctk.CTkSegmentedButton(
-            form, values=list(SOURCES.values()), variable=self.source_var,
-            command=lambda _v: self._sync_source(), font=config.FONT_BODY,
-            selected_color=config.COLOR_ACCENT_HOVER,
-            selected_hover_color=config.COLOR_ACCENT_HOVER,
-            unselected_color=config.COLOR_SURFACE_ALT, unselected_hover_color=config.COLOR_HOVER,
-            text_color=config.COLOR_TEXT, fg_color=config.COLOR_SURFACE_ALT, height=36,
+        self.source_switch = ui.segmented(
+            self.body, list(SOURCES.values()), self.source_var,
+            command=lambda _v: self._pick_source(), height=38, font=config.FONT_BODY,
         )
-        self.source_switch.pack(anchor="w", pady=(0, 10))
+        self.source_switch.grid(row=0, column=0, sticky="w", pady=(0, 10))
 
-        self.source_area = ctk.CTkFrame(form, fg_color="transparent")
-        self.source_area.pack(fill="x")
-        self.notes_box = ui.textbox(self.source_area, 170)
-        self.notes_box.bind("<KeyRelease>", lambda _e: self._refresh_preview(), add="+")
-        self.file_row = ctk.CTkFrame(self.source_area, fg_color="transparent")
-        self.file_btn = ui.primary_button(self.file_row, "Choose a file…", self.choose_file,
-                                          width=150)
+        work = self.work = ctk.CTkFrame(self.body, fg_color="transparent")
+        work.grid(row=1, column=0, sticky="nsew", padx=(0, config.PADDING))
+
+        # Notes page, like a document
+        self.page = ctk.CTkFrame(work, fg_color="transparent")
+        self.file_row = ctk.CTkFrame(self.page, fg_color="transparent")
+        self.file_btn = ui.secondary_button(self.file_row, "Choose a file…", self.choose_file,
+                                            width=150)
         self.file_btn.pack(side="left")
-        self.file_label = ui.body_label(self.file_row, "Markdown (.md), text, PDF or Word.",
-                                        muted=True, wraplength=360)
+        self.file_label = ui.body_label(self.file_row, FILE_NOTE, muted=True, wraplength=520)
         self.file_label.pack(side="left", padx=12)
+        self.notes_box = RichText(self.page, 300, on_change=self._count_words, padding=18,
+                                  hint="Type or paste your notes here")
+        self.format_bar = FormatBar(self.page, [self.notes_box])
+        self.format_bar.pack(fill="x", pady=(0, 8))
+        self.words_label = ui.split_label(self.page, font=config.FONT_SMALL)
+        self.words_label.pack(side="bottom", anchor="w", pady=(6, 0))
+        self.notes_box.pack(fill="both", expand=True)
+
+        # Topic page with ideas
+        self.topic_page = ctk.CTkFrame(work, fg_color="transparent")
+        ui.heading_label(self.topic_page, "What do you want to learn?").pack(anchor="w")
         self.topic_var = tk.StringVar()
-        self.topic_entry = ui.entry(self.source_area, self.topic_var)
-        self.source_hint = ui.body_label(form, "", muted=True, font=config.FONT_SMALL,
-                                         wraplength=520)
-        self.source_hint.pack(anchor="w", pady=(4, 10))
+        self.topic_entry = ui.entry(self.topic_page, self.topic_var, height=54,
+                                    font=(config.FONT_SANS, 20))
+        self.topic_entry.pack(fill="x", pady=(6, 6))
+        ui.body_label(self.topic_page, "Add the level too, like 9th grade.", muted=True,
+                      font=config.FONT_SMALL).pack(anchor="w")
+        ideas_box = ctk.CTkFrame(self.topic_page, fg_color="transparent")
+        ideas_box.pack(fill="both", expand=True)
+        self.ideas = ctk.CTkFrame(ideas_box, fg_color="transparent")
+        self.ideas.place(relx=0.5, rely=0.45, anchor="center")
+        SketchIcon(self.ideas, "question", size=110, width=2.6,
+                   color=mix(config.COLOR_ACCENT, config.COLOR_BG, 0.4)).grid(
+            row=0, column=0, columnspan=3, pady=(0, 14))
+        self.idea_buttons = []
+        for number, idea in enumerate(TOPIC_IDEAS):
+            button = ui.secondary_button(self.ideas, idea, lambda i=idea: self.topic_var.set(i),
+                                         width=230, height=44)
+            button.grid(row=1 + number // 3, column=number % 3, padx=6, pady=6, sticky="ew")
+            self.idea_buttons.append(button)
 
-        options = ctk.CTkFrame(form, fg_color="transparent")
-        options.pack(fill="x")
-        options.columnconfigure(1, weight=1)
+        self.card_maker = CardMaker(work)
 
-        def label(row: int, text: str) -> None:
-            ui.body_label(options, text).grid(row=row, column=0, sticky="w", padx=(0, 12),
-                                              pady=5)
+        # Options beside the page
+        form = self.form = ui.panel(self.body, width=OPTIONS_WIDTH)
+        form.grid(row=0, column=1, rowspan=2, sticky="ns")
+        form.pack_propagate(False)
+        ui.heading_label(form, "Your set").pack(anchor="w", padx=20, pady=(12, 4))
 
-        label(0, "Title")
+        def label(master, text: str) -> None:
+            ui.body_label(master, text, muted=True, font=config.FONT_SMALL).pack(
+                anchor="w", padx=14 if master is not form else 20, pady=(8, 2))
+
+        label(form, "Title")
         self.title_var = tk.StringVar()
-        self.title_entry = ui.entry(options, self.title_var)
-        self.title_entry.grid(row=0, column=1, sticky="ew", pady=(5, 0))
-        self.title_hint = ui.body_label(options, "Leave it blank to name the set from the source.",
-                                        muted=True, font=config.FONT_SMALL)
-        self.title_hint.grid(row=1, column=1, sticky="w", pady=(0, 4))
-        label(2, "Make")
+        self.title_entry = ui.entry(form, self.title_var)
+        self.title_entry.pack(fill="x", padx=20)
+        self.title_hint = ui.body_label(form, "", muted=True, font=config.FONT_SMALL,
+                                        wraplength=OPTIONS_WIDTH - 50)
+        self.title_hint.pack(anchor="w", padx=20)
+
+        options = self.options = ctk.CTkFrame(form, fg_color="transparent")
+        label(options, "Make")
         self.make_var = tk.StringVar(value="learn")
-        makes = ctk.CTkFrame(options, fg_color="transparent")
-        makes.grid(row=2, column=1, sticky="w")
         for value, text in MAKES.items():
-            ui.radio(makes, text, value, self.make_var).pack(anchor="w", pady=1)
-        label(3, "Level")
+            ui.radio(options, text, value, self.make_var).pack(anchor="w", padx=14, pady=2)
+        label(options, "Level")
         row = ctk.CTkFrame(options, fg_color="transparent")
-        row.grid(row=3, column=1, sticky="w")
+        row.pack(anchor="w", padx=14)
         self.difficulty_var = tk.StringVar(value="standard")
         for value, text in DIFFICULTIES.items():
-            ui.radio(row, text, value, self.difficulty_var).pack(side="left", padx=(0, 12))
-        label(4, "How many")
+            ui.radio(row, text, value, self.difficulty_var).pack(side="left", padx=(0, 8))
+        label(options, "How many terms, and in which language")
         row = ctk.CTkFrame(options, fg_color="transparent")
-        row.grid(row=4, column=1, sticky="w")
+        row.pack(anchor="w", padx=14)
         self.count_var = tk.StringVar(value="20")
         ui.option_menu(row, self.count_var, COUNTS).pack(side="left")
-        ui.body_label(row, "terms", muted=True).pack(side="left", padx=8)
         self.language_var = tk.StringVar(value=LANGUAGES[0])
-        ui.option_menu(row, self.language_var, LANGUAGES).pack(side="left", padx=(16, 0))
-        label(5, "Focus on")
+        ui.option_menu(row, self.language_var, LANGUAGES).pack(side="left", padx=(10, 0))
+        label(options, "Focus on (optional)")
         self.focus_var = tk.StringVar()
         self.focus_entry = ui.entry(options, self.focus_var)
-        self.focus_entry.grid(row=5, column=1, sticky="ew", pady=5)
+        self.focus_entry.pack(fill="x", padx=14)
 
-        buttons = ctk.CTkFrame(form, fg_color="transparent")
-        buttons.pack(fill="x", pady=(12, 0))
-        self.submit_btn = ui.primary_button(buttons, "Make my set", self._on_submit, width=150)
-        self.submit_btn.pack(side="right")
-        self.manual_btn = ui.secondary_button(buttons, "Start empty and type my own",
-                                              self._make_empty, width=220)
-        self.manual_btn.pack(side="right", padx=8)
-        self.feedback_label = ui.error_label(form, wraplength=520)
-        self.feedback_label.pack(anchor="w", pady=(8, 0))
+        self.submit_btn = ui.primary_button(form, "Make my set", self._on_submit, height=48)
+        self.submit_btn.pack(side="bottom", fill="x", padx=20, pady=(6, 20))
+        self.feedback_label = ui.error_label(form, wraplength=OPTIONS_WIDTH - 50)
+        self.feedback_label.pack(side="bottom", anchor="w", padx=20)
+        self.options.pack(fill="x", padx=6)
+        # What typed cards become
+        self.uses = ctk.CTkFrame(form, fg_color="transparent")
+        ui.body_label(self.uses, "Your cards work in", muted=True, font=config.FONT_SMALL).pack(
+            anchor="w", pady=(10, 4))
+        for icon, text in (("cards", "Flashcards"), ("bolt", "Learn"),
+                           ("clipboard", "Practice test")):
+            line = ctk.CTkFrame(self.uses, fg_color="transparent")
+            line.pack(anchor="w", pady=5)
+            SketchIcon(line, icon, size=30, color=config.COLOR_ACCENT, width=2.2).pack(side="left")
+            ui.body_label(line, text).pack(side="left", padx=12)
 
-        preview = self.preview_panel = ui.panel(self.body)
-        preview.grid(row=0, column=1, sticky="nsew")
-        ui.heading_label(preview, "Preview").pack(anchor="w", padx=18, pady=(10, 0))
-        self.preview_note = ui.body_label(preview, "", muted=True, font=config.FONT_SMALL,
-                                          wraplength=320)
-        self.preview_note.pack(anchor="w", padx=18)
-        scroller = ui.scrollable(preview)
-        scroller.pack(fill="both", expand=True, padx=(10, 4), pady=(6, 10))
-        self.preview = Markdown(scroller, font=config.FONT_SMALL)
-        self.preview.pack(fill="x", padx=8)
+        self._drafts: dict[str, list[Line]] = {"notes": [], "file": []}
+        self._cards_owner = ""
+        self._again = None  # What Try again does
         self._sync_source()
-
-    # Open the form
 
     def open_for(self, back_view: str = "StudyView", source: str = "notes") -> None:
         self.back_view = back_view
         self._job += 1
-        self.notes_box.delete("1.0", "end")
-        self.file_text = self.file_name = ""
-        self.file_label.configure(text="Markdown (.md), text, PDF or Word.")
+        self._drafts = {"notes": [], "file": []}
+        self.notes_box.set_markdown("")
+        self.file_name = ""
+        self.file_label.configure(text=FILE_NOTE, text_color=config.COLOR_TEXT_MUTED)
         for var in (self.topic_var, self.title_var, self.focus_var):
             var.set("")
+        # Reset cards for new owner
+        if self._cards_owner != (self.app.current_user or ""):
+            self._cards_owner = self.app.current_user or ""
+            self.card_maker.reset()
         self.make_var.set("learn")
         self.difficulty_var.set("standard")
         self.count_var.set("20")
         self.language_var.set(LANGUAGES[0])
-        self.source_var.set(SOURCES.get(source, SOURCES["notes"]))
+        self.source_kind = source if source in SOURCES else "notes"
+        self.source_var.set(SOURCES[self.source_kind])
         self.feedback_label.configure(text="")
         self._show_form()
-        self._sync_source()
+        self._show_source()
         self.app.show_view("CreateStudySetView")
         # Jump straight to the picker
         if source == "file":
-            self.after(150, self.choose_file)
+            self.after(900, lambda: self.app.current_view == "CreateStudySetView"
+                       and self.app.winfo_viewable() and self.choose_file())
 
     def on_show(self) -> None:
         self.app.set_status("New study set")
@@ -185,33 +216,57 @@ class CreateStudySetView(BaseView):
         self._show_form()
         self.app.show_view(self.back_view)
 
-    # Notes source
+    def _pick_source(self) -> None:
+        kind = next(k for k, v in SOURCES.items() if v == self.source_var.get())
+        back = SOURCE_ORDER.index(kind) < SOURCE_ORDER.index(self.source_kind)
+        redraw_area(self.body, self._sync_source, back=back)
 
     def _sync_source(self) -> None:
-        chosen = self.source_var.get()
-        self.source_kind = next(k for k, v in SOURCES.items() if v == chosen)
-        for widget in (self.notes_box, self.file_row, self.topic_entry):
+        kind = next(k for k, v in SOURCES.items() if v == self.source_var.get())
+        # Separate notes and file text
+        if self.source_kind in self._drafts:
+            self._drafts[self.source_kind] = self.notes_box.lines()
+        self.source_kind = kind
+        if kind in self._drafts:
+            self.notes_box.set_lines(self._drafts[kind])
+        self._show_source()
+
+    def _show_source(self) -> None:
+        kind = self.source_kind
+        for widget in (self.page, self.topic_page, self.card_maker, self.options, self.uses):
             widget.pack_forget()
-        if self.source_kind == "notes":
-            self.notes_box.pack(fill="x")
-            hint = ("Paste class notes or a study guide. Markdown is fine: headings, lists, "
-                    "tables, code and $maths$ all carry through.")
-        elif self.source_kind == "file":
-            self.file_row.pack(fill="x")
-            hint = "A Markdown file keeps its formatting on every card and question."
+        shown = {"topic": self.topic_page, "cards": self.card_maker}.get(kind, self.page)
+        shown.pack(fill="both", expand=True)
+        if kind == "file":
+            self.file_row.pack(fill="x", pady=(0, 8), before=self.format_bar)
         else:
-            self.topic_entry.pack(fill="x")
-            hint = ("Name the topic and the level, like Photosynthesis, 9th grade level. The "
-                    "engine writes from standard material.")
-        self.source_hint.configure(text=hint)
-        self._refresh_preview()
+            self.file_row.pack_forget()
+        if kind == "cards":
+            self.uses.pack(anchor="w", padx=20)
+        else:
+            self.options.pack(fill="x", padx=6, after=self.title_hint)
+        self.submit_btn.configure(text="Save my cards" if kind == "cards" else "Make my set")
+        self.title_hint.configure(text="Leave it blank and ThinkFirst picks a name.")
+        self.feedback_label.configure(text="")
+        self._count_words()
+        self.app.set_status("New study set")
+
+    def _count_words(self) -> None:
+        words = len(self.notes_box.text.get("1.0", "end").split())
+        size = len(self.notes_box.text.get("1.0", "end-1c"))
+        text = f"{words:,} word{'' if words == 1 else 's'}"
+        if size > MAX_SOURCE_CHARS:
+            text += f"  |  Only the first {MAX_SOURCE_CHARS:,} characters are used"
+        self.words_label.configure(text=text)
 
     def source_text(self) -> str:
-        if self.source_kind == "notes":
-            return self.notes_box.get("1.0", "end-1c").strip()
-        if self.source_kind == "file":
-            return self.file_text
-        return self.topic_var.get().strip()
+        if self.source_kind == "topic":
+            return self.topic_var.get().strip()
+        if self.source_kind == "cards":
+            return "\n".join(plain(item.term) for item in self.card_maker.items())
+        if self.source_kind == "file" and not self.file_name:
+            return ""
+        return self.notes_box.get().strip()
 
     def choose_file(self) -> None:
         path = filedialog.askopenfilename(parent=self, title="Choose your notes",
@@ -224,11 +279,10 @@ class CreateStudySetView(BaseView):
         try:
             text, cut = read_notes(path)
         except ImportProblem as exc:
-            self.file_text = self.file_name = ""
             self.file_label.configure(text=str(exc), text_color=config.COLOR_ERROR)
-            self._refresh_preview()
             return
-        self.file_text, self.file_name = text, name
+        self.file_name = name
+        self.notes_box.set_markdown(text)
         words = len(text.split())
         note = f"{name}: {words:,} words."
         if cut:
@@ -237,23 +291,6 @@ class CreateStudySetView(BaseView):
         if not self.title_var.get().strip():
             self.title_hint.configure(
                 text=f"Leave it blank to call it “{default_title('file', text, name)}”.")
-        self._refresh_preview()
-
-    def _refresh_preview(self) -> None:
-        text = self.source_text() if self.source_kind != "topic" else ""
-        if not text:
-            note = ("Your notes show here as they'll look on the cards." if self.source_kind != "topic"
-                    else "No preview for a topic: the engine writes it from scratch.")
-            self.preview_note.configure(text=note)
-            self.preview.configure(text="")
-            return
-        shown = text[:PREVIEW_CHARS]
-        more = len(text) - len(shown)
-        self.preview_note.configure(
-            text=f"{len(text.split()):,} words" + (", showing the start" if more else ""))
-        self.preview.configure(text=shown)
-
-    # Generate the set
 
     def build_request(self) -> tuple[StudySet, dict]:
         text = self.source_text()
@@ -280,10 +317,13 @@ class CreateStudySetView(BaseView):
         return study_set, request
 
     def _on_submit(self) -> None:
+        if self.source_kind == "cards":
+            self._save_cards()
+            return
         problem = set_form_problem(self.title_var.get(), self.source_kind, self.source_text())
         if problem:
             self.feedback_label.configure(text=problem)
-            if self.source_kind == "notes":
+            if self.source_kind in self._drafts:
                 ui.mark_invalid(self.notes_box)
             elif self.source_kind == "topic":
                 ui.mark_invalid(self.topic_entry)
@@ -297,10 +337,11 @@ class CreateStudySetView(BaseView):
         self._generate()
 
     def _retry(self) -> None:
-        if self._pending is not None:
-            self._generate()
+        if self._again is not None:
+            self._again()
 
     def _generate(self) -> None:
+        self._again = self._generate
         study_set, request = self._pending
         self._job += 1
         job = self._job
@@ -327,21 +368,31 @@ class CreateStudySetView(BaseView):
             self.app.set_status("Couldn't make the set")
             return
         self.loader.set_stage("saving", f"{len(items)} terms")
+        # Written already, only save again
+        self._again = lambda: self._save_again(study_set, items)
         self._save(job, study_set, items)
 
-    def _make_empty(self) -> None:
-        session = self.app.session or {}
-        if not session.get("access_token") or session.get("offline"):
-            self.feedback_label.configure(text="Log in with a real account to make study sets.")
+    # Typed cards skip the engine
+    def _save_cards(self) -> None:
+        title = self.title_var.get().strip()
+        problem = self.card_maker.problem() or set_form_problem(title, "cards", "x" * 40)
+        if not problem and not engine_ready(self.app):
+            problem = "Log in with a real account to make study sets."
+        self.feedback_label.configure(text=problem)
+        if problem:
             return
-        text = self.source_text()
-        title = self.title_var.get().strip() or (
-            default_title(self.source_kind, text, self.file_name) if text else "My study set")
-        study_set = StudySet(title=title, source_kind="manual")
+        items = self.card_maker.items()
+        study_set = StudySet(title=title or f"{plain(items[0].term)[:60]} and more"
+                             if len(items) > 1 or title else plain(items[0].term)[:60],
+                             source_kind="manual")
+        self._again = lambda: self._save_again(study_set, items)
+        self._save_again(study_set, items)
+
+    def _save_again(self, study_set: StudySet, items: list[StudyItem]) -> None:
         self._job += 1
-        self._show_loader(title)
-        self.loader.set_stage("saving")
-        self._save(self._job, study_set, [])
+        self._show_loader(study_set.title)
+        self.loader.set_stage("saving", f"{len(items)} terms")
+        self._save(self._job, study_set, items)
 
     def _save(self, job: int, study_set: StudySet, items: list[StudyItem]) -> None:
         token = self.app.session["access_token"]
@@ -367,14 +418,14 @@ class CreateStudySetView(BaseView):
         row = {**row, "study_items": [{"count": len(item_rows)}]}
         study_set = StudySet.from_row(row)
         items = [StudyItem.from_row(r) for r in item_rows]
-        self._pending = None
+        self._pending = self._again = None
+        if self.source_kind == "cards":
+            self.card_maker.reset()
         self.app.views["StudyView"].add_set(study_set)
         self.app.set_status(f"Made {study_set.title}: {len(items)} terms")
         self._show_form()
         self.app.views["StudySetView"].open_for(study_set, back_view="StudyView", items=items,
                                                 editing=not items)
-
-    # Form and loader switch
 
     def _show_loader(self, title: str) -> None:
         self.body.pack_forget()

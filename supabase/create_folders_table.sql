@@ -1,5 +1,4 @@
 -- Run after create_enrollment_policies.sql
--- Course folders
 
 create table if not exists public.folders (
   id bigint generated always as identity primary key,
@@ -48,7 +47,6 @@ create policy "Teachers and enrolled students read folders"
     or public.enrolled_in_course(course_id)
   );
 
--- Teacher adds folders
 drop policy if exists "Teachers add folders to their courses" on public.folders;
 create policy "Teachers add folders to their courses"
   on public.folders for insert
@@ -65,7 +63,6 @@ create policy "Teachers rename folders in their courses"
   using (public.teaches_course(course_id))
   with check (public.teaches_course(course_id));
 
--- Cascade to subfolders
 drop policy if exists "Teachers delete folders in their courses" on public.folders;
 create policy "Teachers delete folders in their courses"
   on public.folders for delete

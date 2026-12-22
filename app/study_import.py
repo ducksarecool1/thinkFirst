@@ -22,7 +22,6 @@ class ImportProblem(Exception):
     """Unusable notes file"""
 
 
-# Read notes file
 def read_notes(path: str | Path) -> tuple[str, bool]:
     path = Path(path)
     suffix = path.suffix.lower()

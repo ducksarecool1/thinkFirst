@@ -7,15 +7,15 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from difflib import SequenceMatcher
 
-from app.mathtext import typed_form
+from app.mathtext import plain, typed_form
 
 MAX_PLAN_TITLE_LENGTH = 100
 MAX_TOPIC_LENGTH = 500
 MAX_SESSIONS = 40
+MIN_LEVELS = 6
 MAX_PLAN_DAYS = 180
 
 KINDS = {"test": "Test", "project": "Project"}
-# Session spacing paces
 PACES = {
     "steady": "Steady: evenly spread out",
     "build": "Build up: more sessions as the date gets close",
@@ -25,7 +25,7 @@ MODES = {"flashcards": "Flashcards", "test": "Practice test", "learn": "Learn"}
 
 LEARN_ROUND = 7
 LEARN_CHOICES = 4
-WRITTEN_MATCH = 0.86  # Typo tolerance 0..1
+WRITTEN_MATCH = 0.86  # Typo tolerance, 0 to 1
 
 
 @dataclass
@@ -41,6 +41,8 @@ class Session:
 class Flashcard:
     front: str
     back: str
+    # Plausible wrong answers
+    distractors: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -49,6 +51,17 @@ class Question:
     choices: list[str]
     answer: int
     explanation: str = ""
+
+
+# Free story or excerpt
+@dataclass
+class Reading:
+    title: str
+    author: str
+    text: str
+    source: str = ""  # Web address
+    note: str = ""  # Why this one
+    questions: list[Question] = field(default_factory=list)
 
 
 @dataclass
@@ -69,8 +82,19 @@ class StudyPlan:
     sessions: list[Session] = field(default_factory=list)
     flashcards: list[Flashcard] = field(default_factory=list)
     questions: list[Question] = field(default_factory=list)
+    readings: list[Reading] = field(default_factory=list)
     # Keys done, known, learn, best
     progress: dict = field(default_factory=dict)
+    # Raw engine output
+    materials: dict = field(default_factory=dict)
+    # This run only, never saved
+    owner: str = field(default="", repr=False, compare=False)
+    waiting: bool = False  # Engine still writing
+    fresh: dict = field(default_factory=dict, repr=False, compare=False)
+    note: str = ""  # Why it's a starter
+    saving: bool = False
+    save_problem: str = ""
+    dropped: bool = False
 
     @classmethod
     def from_row(cls, row: dict) -> "StudyPlan":
@@ -94,45 +118,71 @@ class StudyPlan:
         plan.apply_materials(materials)
         return plan
 
-    # Apply engine materials
+    # Made without the engine
+    @property
+    def starter(self) -> bool:
+        return bool(self.materials.get("starter"))
+
+    # Modes these materials can fill
+    @property
+    def open_modes(self) -> list[str]:
+        allowed = self.materials.get("modes")
+        return [m for m in self.modes if not allowed or m in allowed] or list(self.modes)
+
+    # Swap starter for full materials
+    def use_fresh(self) -> None:
+        self.apply_materials(self.fresh)
+        self.fresh, self.note = {}, ""
+        # Card numbers changed
+        for key in ("known", "learn", "best", "last"):
+            self.progress.pop(key, None)
+
     def apply_materials(self, materials: dict) -> None:
+        self.materials = dict(materials or {})
         self.summary = str(materials.get("summary") or "")
-        days = schedule_sessions(self.start_date, self.due_date, self.days_per_week, self.pace)
+        days = level_days(self.start_date, self.due_date, self.days_per_week, self.pace)
         made = [s for s in materials.get("sessions") or [] if isinstance(s, dict)]
+        modes = mix_modes(len(days), self.open_modes)
         self.sessions = []
         for index, day in enumerate(days):
             found = made[index] if index < len(made) else {}
-            mode = found.get("mode") if found.get("mode") in MODES else _fallback_mode(
-                index, len(days), self.modes
-            )
-            if mode not in self.modes and self.modes:
-                mode = _fallback_mode(index, len(days), self.modes)
             self.sessions.append(Session(
                 day=day,
                 title=str(found.get("title") or f"Session {index + 1}"),
                 focus=str(found.get("focus") or ""),
-                mode=mode,
+                mode=modes[index],
                 tasks=[str(t) for t in found.get("tasks") or [] if str(t).strip()][:5],
             ))
         self.flashcards = [
-            Flashcard(str(c["front"]).strip(), str(c["back"]).strip())
+            Flashcard(str(c["front"]).strip(), str(c["back"]).strip(),
+                      _clean_distractors(c.get("distractors"), str(c["back"])))
             for c in materials.get("flashcards") or []
             if isinstance(c, dict) and str(c.get("front", "")).strip()
             and str(c.get("back", "")).strip()
         ]
-        self.questions = []
-        for q in materials.get("practice_test") or []:
-            if not isinstance(q, dict):
-                continue
-            choices = [str(c) for c in q.get("choices") or [] if str(c).strip()]
-            answer = q.get("answer")
-            # Accept index as text
-            if isinstance(answer, str) and answer.strip().isdigit():
-                answer = int(answer.strip())
-            if isinstance(answer, bool) or len(choices) < 2 or not isinstance(answer, int) or not 0 <= answer < len(choices):
-                continue
-            self.questions.append(Question(str(q.get("question", "")), choices, answer,
-                                           str(q.get("explanation") or "")))
+        self.questions = parse_questions(materials.get("practice_test"))
+        self.readings = parse_readings(materials.get("readings"))
+
+    # Learn mode evidence
+    @property
+    def thinking(self) -> dict[str, int]:
+        saved = self.progress.get("thinking")
+        saved = saved if isinstance(saved, dict) else {}
+        return {k: saved[k] if isinstance(saved.get(k), int) else 0
+                for k in ("attempts", "hints", "solo")}
+
+    def count_thinking(self, key: str) -> None:
+        found = self.thinking
+        found[key] += 1
+        self.progress["thinking"] = found
+
+    # Swap in new test questions
+    def replace_questions(self, raw: list) -> int:
+        questions = parse_questions(raw)
+        if questions:
+            self.questions = questions
+            self.materials["practice_test"] = list(raw)
+        return len(questions)
 
     def to_row(self, materials: dict) -> dict:
         return {
@@ -149,8 +199,6 @@ class StudyPlan:
             "materials": materials,
             "progress": self.progress,
         }
-
-    # Progress
 
     @property
     def done_sessions(self) -> set[int]:
@@ -180,7 +228,6 @@ class StudyPlan:
         self.progress["best"] = max(float(self.progress.get("best") or 0), round(percent, 1))
         self.progress["last"] = round(percent, 1)
 
-    # Percent of sessions done
     def percent_done(self) -> int:
         if not self.sessions:
             return 0
@@ -205,15 +252,139 @@ class StudyPlan:
         return [(i, s) for i, s in enumerate(self.sessions) if s.day == day]
 
 
-# Parse course id
+# Clean engine reply, {} when unusable
+def usable_materials(raw) -> dict:
+    if not isinstance(raw, dict):
+        return {}
+
+    def rows(key: str) -> list[dict]:
+        found = raw.get(key)
+        return [dict(r) for r in found if isinstance(r, dict)] if isinstance(found, list) else []
+
+    sessions = rows("sessions")
+    for session in sessions:
+        if not isinstance(session.get("tasks"), list):
+            session["tasks"] = []
+    cards = [c for c in rows("flashcards")
+             if str(c.get("front") or "").strip() and str(c.get("back") or "").strip()]
+    questions = [q for q in rows("practice_test") if isinstance(q.get("choices"), list)]
+    if not cards and not parse_questions(questions):
+        return {}
+    made = {"summary": str(raw.get("summary") or ""), "sessions": sessions, "flashcards": cards,
+            "practice_test": questions}
+    readings = [r for r in rows("readings") if parse_readings([r])]
+    return {**made, "readings": readings} if readings else made
+
+
+def parse_readings(raw) -> list[Reading]:
+    found = []
+    for r in raw if isinstance(raw, list) else []:
+        if not isinstance(r, dict) or len(str(r.get("text") or "").strip()) < 200:
+            continue
+        source = str(r.get("source") or "")
+        questions = r.get("questions")
+        found.append(Reading(
+            str(r.get("title") or "Reading").strip(), str(r.get("author") or "").strip(),
+            str(r["text"]).strip(), source if source.startswith("https://") else "",
+            str(r.get("note") or "").strip(),
+            parse_questions(questions if isinstance(questions, list) else [])))
+    return found
+
+
+# Engine questions, bad ones dropped
+def parse_questions(raw) -> list[Question]:
+    found = []
+    for q in raw or []:
+        if not isinstance(q, dict):
+            continue
+        choices = [str(c) for c in q.get("choices") or [] if str(c).strip()]
+        answer = q.get("answer")
+        # Accept index as text
+        if isinstance(answer, str) and answer.strip().isdigit():
+            answer = int(answer.strip())
+        if isinstance(answer, bool) or len(choices) < 2 or not isinstance(answer, int) \
+                or not 0 <= answer < len(choices) or not str(q.get("question", "")).strip():
+            continue
+        found.append(Question(str(q.get("question", "")), choices, answer,
+                              str(q.get("explanation") or "")))
+    return found
+
+
+def _clean_distractors(raw, answer: str) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    seen = {normalize(answer)}
+    out = []
+    for item in raw:
+        text = str(item).strip()
+        if text and normalize(text) not in seen:
+            seen.add(normalize(text))
+            out.append(text)
+    return out[:4]
+
+
+# Rank look-alike wrong answers
+def _form(text: str) -> tuple:
+    plain_text = typed_form(text).lower()
+    words = set(re.findall(r"[a-z]+", plain_text))
+    return (len(plain_text), bool(re.search(r"\d", plain_text)),
+            bool(re.search(r"[=+^/<>]", plain_text)), words)
+
+
+def similar_answers(target: str, pool: list[str], count: int,
+                    rng: random.Random | None = None) -> list[str]:
+    rng = rng or random.Random()
+    length, digits, maths, words = _form(target)
+    scored = []
+    for text in dict.fromkeys(pool):
+        if normalize(text) == normalize(target):
+            continue
+        other_length, other_digits, other_maths, other_words = _form(text)
+        score = min(length, other_length) / max(1, length, other_length)
+        score += (digits == other_digits) + (maths == other_maths)
+        score += len(words & other_words) / max(1, len(words | other_words))
+        # Small shake, not fixed order
+        scored.append((score + rng.random() * 0.35, text))
+    scored.sort(reverse=True)
+    return [text for _score, text in scored[:count]]
+
+
+def questions_request(plan: "StudyPlan", missed: list[Question], count: int = 8) -> dict:
+    return {
+        "action": "questions",
+        "course_id": course_number(plan.course_id),
+        "title": plan.title,
+        "topic": plan.topic,
+        "kind": plan.kind,
+        "due_date": plan.due_date.isoformat(),
+        "count": count,
+        "cards": [{"front": c.front, "back": c.back} for c in plan.flashcards[:40]],
+        "missed": [q.question for q in missed][:12],
+        "seen": [q.question for q in plan.questions][:30],
+    }
+
+
 def course_number(course_id: str) -> int | None:
     return int(course_id) if str(course_id).isdigit() else None
 
 
-# Default session mode
-def _fallback_mode(index: int, count: int, modes: list[str]) -> str:
-    order = [m for m in ("learn", "flashcards", "test") if m in modes] or list(MODES)
-    return order[min(len(order) - 1, index * len(order) // max(1, count))]
+# Spaced mode mix per level
+def mix_modes(count: int, modes: list[str] | None = None) -> list[str]:
+    allowed = [m for m in ("learn", "flashcards", "test") if not modes or m in modes] or list(MODES)
+    out: list[str] = []
+    last: dict[str, int] = {}
+    for index in range(count):
+        # Learn early, tests late
+        u = (index + 0.5) / count
+        phase = (("learn", "flashcards") if u < 1 / 3 else
+                 ("flashcards", "test") if u >= 2 / 3 else ("learn", "flashcards", "test"))
+        pool = [m for m in phase if m in allowed] or allowed
+        previous = out[-1] if out else None
+        # Least recent first, no repeats
+        mode = min(pool, key=lambda m: (len(pool) > 1 and m == previous, last.get(m, -1)))
+        out.append(mode)
+        last[mode] = index
+    return out
 
 
 # Pick study days
@@ -242,6 +413,13 @@ def schedule_sessions(start: date, due: date, days_per_week: int, pace: str) -> 
     return [available[i] for i in sorted(taken)]
 
 
+# Short plans share days
+def level_days(start: date, due: date, days_per_week: int, pace: str) -> list[date]:
+    days = schedule_sessions(start, due, days_per_week, pace)
+    count = max(MIN_LEVELS, len(days))
+    return [days[i * len(days) // count] for i in range(count)]
+
+
 def plan_form_problem(
     title: str, topic: str, start: date, due: date | None, modes: list[str],
     today: date | None = None,
@@ -268,9 +446,8 @@ def plan_form_problem(
     return ""
 
 
-# Build engine request
 def engine_request(plan: StudyPlan) -> dict:
-    days = schedule_sessions(plan.start_date, plan.due_date, plan.days_per_week, plan.pace)
+    days = level_days(plan.start_date, plan.due_date, plan.days_per_week, plan.pace)
     return {
         "course_id": course_number(plan.course_id),
         "title": plan.title,
@@ -281,12 +458,10 @@ def engine_request(plan: StudyPlan) -> dict:
         "pace": plan.pace,
         "modes": plan.modes,
         "session_dates": [d.isoformat() for d in days],
+        "session_modes": mix_modes(len(days), plan.modes),
     }
 
 
-# Practice tests
-
-# Grade a test
 def grade_test(questions: list[Question], picked: dict[int, int]) -> tuple[int, float]:
     right = sum(1 for i, q in enumerate(questions) if picked.get(i) == q.answer)
     return right, (100 * right / len(questions) if questions else 0.0)
@@ -310,6 +485,16 @@ def answer_matches(typed: str, answer: str) -> bool:
     if re.findall(r"\d+", typed) != re.findall(r"\d+", answer):
         return False
     return SequenceMatcher(None, typed, answer).ratio() >= WRITTEN_MATCH
+
+
+# First letter, then blanks
+def outline(text: str) -> str:
+    text = plain(text)
+    blanks = re.sub(r"\w", "_", text)
+    first = re.search(r"\w", text)
+    if first is None or len(re.findall(r"\w", text)) < 3:
+        return blanks
+    return blanks[:first.start()] + first.group() + blanks[first.end():]
 
 
 @dataclass
@@ -369,20 +554,38 @@ class Learn:
         card = self.cards[index]
         if self.levels[index] >= 1:
             return LearnQuestion(index, True, card.front, card.back)
-        others = list({c.back for i, c in enumerate(self.cards)
-                       if i != index and c.back != card.back})
-        self.rng.shuffle(others)
-        choices = others[:LEARN_CHOICES - 1] + [card.back]
+        # Written wrong answers, then look-alikes
+        others = [c.back for i, c in enumerate(self.cards) if i != index]
+        wrong = list(card.distractors[:LEARN_CHOICES - 1])
+        if len(wrong) < LEARN_CHOICES - 1:
+            wrong += similar_answers(card.back, [o for o in others if o not in wrong],
+                                     LEARN_CHOICES - 1 - len(wrong), self.rng)
+        choices = wrong + [card.back]
         self.rng.shuffle(choices)
         return LearnQuestion(index, False, card.front, card.back, choices)
 
-    def answer(self, question: LearnQuestion, given: str) -> bool:
+    def check(self, question: LearnQuestion, given: str) -> bool:
         if question.written:
-            right = answer_matches(given, question.answer)
-        else:
-            right = given == question.answer
+            return answer_matches(given, question.answer)
+        return given == question.answer
+
+    # Nudge without the answer
+    def hint(self, question: LearnQuestion, given: str) -> str:
+        if question.written:
+            return f"It looks like this: {outline(question.answer)}"
+        mixed = next((c.front for i, c in enumerate(self.cards)
+                      if i != question.card and c.back == given), "")
+        if mixed:
+            return f'That one goes with "{plain(mixed)}". What makes this one different?'
+        return "That one's ruled out. Say why it's wrong, then pick again."
+
+    # Hinted answers never level up
+    def answer(self, question: LearnQuestion, given: str, hinted: bool = False) -> bool:
+        right = self.check(question, given)
         self.queue.pop(0)
-        if right:
+        if right and hinted:
+            self.queue.append(question.card)
+        elif right:
             self.levels[question.card] += 1
             self.round_right += 1
             if self.levels[question.card] < 2:
@@ -410,7 +613,6 @@ def sessions_between(plans: list[StudyPlan], first: date, last: date) -> list[St
     return found
 
 
-# Missed past sessions
 def missed_sessions(plans: list[StudyPlan], today: date) -> list[StudyEvent]:
     found = [
         StudyEvent(plan, i, s)

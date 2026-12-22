@@ -86,7 +86,7 @@ def make_set(app, study_desk, source: str, text: str, make: str = "learn"):
     create = app.views["CreateStudySetView"]
     create.source_var.set(source)
     create._sync_source()
-    if source == "Paste notes":
+    if source == "Write notes":
         create.notes_box.insert("1.0", text)
     else:
         create.topic_var.set(text)
@@ -95,7 +95,6 @@ def make_set(app, study_desk, source: str, text: str, make: str = "learn"):
     return create
 
 
-# Checks
 def check_teacher_desk(app, study):
     desk = signed_in(app, study, "msrivera")
     titles = sorted(s.title for s in desk.study_sets)
@@ -132,7 +131,7 @@ def check_overdue_and_targeted(app, study):
 
 def check_teacher_makes_publishes_assigns(app, study):
     desk = signed_in(app, study, "msrivera")
-    make_set(app, desk, "Paste notes", NOTES)
+    make_set(app, desk, "Write notes", NOTES)
     expect(app.current_view == "StudySetView", f"after making: {app.current_view}")
     page = app.views["StudySetView"]
     terms = [i.term for i in page.items]
@@ -199,7 +198,7 @@ def check_topic_set_flashcards_and_test(app, study):
 
 def check_engine_failure(app, study):
     desk = signed_in(app, study, "msrivera")
-    create = make_set(app, desk, "Paste notes", "Cells: tiny units #fail\nAtom: smallest unit of matter here")
+    create = make_set(app, desk, "Write notes", "Cells: tiny units #fail\nAtom: smallest unit of matter here")
     expect(app.current_view == "CreateStudySetView", app.current_view)
     expect(create.loader.failed, "loader should show the failure")
 

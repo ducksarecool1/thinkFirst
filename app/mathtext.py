@@ -1,5 +1,3 @@
-# Markdown and math symbols
-
 import re
 from dataclasses import dataclass, field
 
@@ -44,7 +42,6 @@ ASCII = [
 ]
 
 
-# Read one argument
 def _group(text: str, start: int) -> tuple[str, int]:
     if start >= len(text):
         return "", start
@@ -79,7 +76,6 @@ VULGAR = {"1/2": "½", "1/3": "⅓", "2/3": "⅔", "1/4": "¼", "3/4": "¾", "1/
           "7/8": "⅞"}
 
 
-# Render a fraction
 def _fraction(top: str, bottom: str, followed: bool) -> str:
     if top.isdigit() and bottom.isdigit():
         return VULGAR.get(f"{top}/{bottom}") or (
@@ -165,20 +161,18 @@ def symbols(text: str, math: bool = False) -> str:
     return "".join(out)
 
 
-# Markdown
-
 @dataclass
 class Run:
     text: str
-    styles: frozenset = frozenset()  # Inline styles
+    styles: frozenset = frozenset()
 
 
 @dataclass
 class Block:
-    kind: str  # Block kind
+    kind: str
     runs: list[Run] = field(default_factory=list)
     level: int = 0  # Heading or list depth
-    marker: str = ""  # "1." for numbered items
+    marker: str = ""  # Number for numbered items
     source: str = ""  # Raw block source
 
     @property
@@ -186,6 +180,7 @@ class Block:
         return "".join(run.text for run in self.runs)
 
 
+PICTURES = ("graph", "diagram", "figure")
 FENCE = re.compile(r"^\s*(```|~~~)\s*([\w-]*)\s*$")
 HEADING = re.compile(r"^(#{1,3})\s+(.*)$")
 BULLET = re.compile(r"^(\s*)[-*+•]\s+(.*)$")
@@ -201,10 +196,11 @@ INLINE = re.compile(
     r"|(?<![\w*])\*(?=[^\s*])(?P<em_text>.+?)(?<=[^\s*])\*(?![\w*])"
     r"|(?<![\w_])_(?=[^\s_])(?P<em2_text>.+?)(?<=[^\s_])_(?![\w_])"
     r"|~~(?=\S)(?P<strike>.+?)(?<=\S)~~"
+    r"|<i>(?P<em3_text>.+?)</i>"
+    r"|<u>(?P<under_text>.+?)</u>"
 )
 
 
-# Split line into runs
 def inline(text: str, styles: frozenset = frozenset()) -> list[Run]:
     runs: list[Run] = []
     position = 0
@@ -224,6 +220,10 @@ def inline(text: str, styles: frozenset = frozenset()) -> list[Run]:
             runs.extend(inline(body, styles | {"italic"}))
         elif match.group("strike") is not None:
             runs.extend(inline(match.group("strike"), styles | {"strike"}))
+        elif match.group("em3_text") is not None:
+            runs.extend(inline(match.group("em3_text"), styles | {"italic"}))
+        elif match.group("under_text") is not None:
+            runs.extend(inline(match.group("under_text"), styles | {"underline"}))
         position = match.end()
     if position < len(text):
         runs.append(Run(symbols(text[position:]), styles))
@@ -267,7 +267,7 @@ def parse(text: str) -> list[Block]:
                 index += 1
             index += 1  # Closing fence or end
             source = "\n".join(body)
-            kind = language if language in ("graph", "diagram") else "code"
+            kind = language if language in PICTURES else "code"
             if language in ("math", "latex", "tex"):
                 blocks.append(Block("math", [Run(symbols(source.strip(), math=True),
                                                  frozenset({"math"}))]))
@@ -343,8 +343,8 @@ def plain(text: str) -> str:
     for block in parse(text):
         if block.kind == "graph":
             parts.append("(graph)")
-        elif block.kind == "diagram":
-            parts.append("(diagram)")
+        elif block.kind in ("diagram", "figure"):
+            parts.append(f"({block.kind})")
         elif block.kind == "rule":
             continue
         elif block.kind == "bullet":

@@ -1,5 +1,3 @@
-# Focus timer ring
-
 import math
 import tkinter as tk
 

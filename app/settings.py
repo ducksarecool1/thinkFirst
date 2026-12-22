@@ -1,5 +1,3 @@
-# Saved display preferences
-
 import json
 import sys
 from dataclasses import asdict, dataclass
@@ -11,6 +9,7 @@ from app import config
 class Settings:
     animations: bool = True
     squiggles: bool = True
+    page_wipe: bool = True
     walkthrough: bool = False
 
 

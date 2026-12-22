@@ -39,7 +39,6 @@ COMMENT_HEIGHT = 80
 ICON_SIZE = (40, 40)
 
 
-# Assignment and dropbox screen
 class AssignmentView(BaseView):
 
     def build(self) -> None:
@@ -355,7 +354,7 @@ class AssignmentView(BaseView):
         if mine is None:
             text = "Not submitted yet."
             if self.assignment.is_past_due():
-                text += " It is past due, but you can still hand it in late."
+                text += " It's past due, but you can still hand it in late."
             self.submit_btn.configure(text="Submit")
         else:
             text = f"Submitted {format_due(mine.submitted_at)}"
@@ -451,7 +450,7 @@ class AssignmentView(BaseView):
         try:
             size = path.stat().st_size
         except OSError:
-            self.app.set_status("Could not open that file")
+            self.app.set_status("Couldn't open that file")
             return
         if size > MAX_UPLOAD_BYTES:
             self.app.set_status(f"Files can be at most {MAX_UPLOAD_BYTES // (1024 * 1024)} MB")
@@ -521,7 +520,6 @@ class AssignmentView(BaseView):
         self.app.run_in_background(work, on_done)
 
 
-# Assignment error message
 def assignment_error_text(error: SupabaseError | None, action: str) -> str:
     if error is None:
         return "Something went wrong. Try again."
@@ -530,11 +528,11 @@ def assignment_error_text(error: SupabaseError | None, action: str) -> str:
     # Storage errors by text
     if error.code in ("PGRST205", "42P01") or "Bucket not found" in str(error):
         return (
-            "Assignments are not set up yet. "
-            "Run supabase/create_assignments_table.sql in Supabase."
+            "Assignments aren't set up yet. Run supabase/create_assignments_table.sql in "
+            "Supabase."
         )
     if error.status == 413 or "too large" in str(error).lower():
         return f"That file is too big. The limit is {MAX_UPLOAD_BYTES // (1024 * 1024)} MB."
     if error.code == "42501" or error.status == 403:
-        return f"You are not allowed to {action}."
+        return f"You can't {action}."
     return str(error)

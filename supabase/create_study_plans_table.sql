@@ -1,10 +1,8 @@
 -- Run after create_courses_table.sql
--- Private study plans
 
 create table if not exists public.study_plans (
   id bigint generated always as identity primary key,
   user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
-  -- Unlink on course delete
   course_id bigint references public.courses (id) on delete set null,
   title text not null,
   topic text not null,

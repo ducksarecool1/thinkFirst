@@ -1,5 +1,4 @@
 -- Run after create_courses_table.sql
--- Teacher enrollment policies
 
 -- List students for teachers
 create or replace function public.list_students()
@@ -53,7 +52,6 @@ $$;
 revoke execute on function public.teaches_course(bigint) from public, anon;
 grant execute on function public.teaches_course(bigint) to authenticated;
 
--- Read course enrollments
 drop policy if exists "Teachers read enrollments in their courses" on public.enrollments;
 create policy "Teachers read enrollments in their courses"
   on public.enrollments for select
@@ -62,7 +60,6 @@ create policy "Teachers read enrollments in their courses"
     public.teaches_course(course_id)
   );
 
--- Teachers enroll into own courses
 drop policy if exists "Teachers enroll students in their courses" on public.enrollments;
 create policy "Teachers enroll students in their courses"
   on public.enrollments for insert

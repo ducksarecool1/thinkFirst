@@ -1,14 +1,11 @@
-// study-engine edge function
-// Warning, OpenRouter key stays server-side
-// Secrets OPENROUTER_API_KEY, optional OPENROUTER_MODEL
-// Prompt skills in skills folder
-// Deploy with supabase functions deploy study-engine
+// Warning, OpenRouter key stays server-side, needs OPENROUTER_API_KEY, OPENROUTER_MODEL optional
 
+import { BOOKS, fetchPassage, readsBooks, shelfText } from "./readings.ts";
 import { skillsFor } from "./skills/index.ts";
 
 const OPENROUTER = "https://openrouter.ai/api/v1";
 const DEFAULT_MODEL = "openrouter/free";
-// Warning, 150 s wall limit, per-try timeouts
+// Warning, 150 s wall limit
 const DEADLINE_MS = 135_000;
 const TRY_MS = 70_000;
 const MATERIALS_LIMIT = 60_000; // Max material characters
@@ -24,6 +21,7 @@ type Plan = {
   pace: string;
   modes: string[];
   session_dates: string[];
+  session_modes: string[];
 };
 
 function reply(body: unknown, status = 200): Response {
@@ -47,7 +45,7 @@ async function rest(path: string, auth: string): Promise<unknown[]> {
   return Array.isArray(rows) ? rows : [];
 }
 
-async function courseMaterials(plan: Plan, auth: string): Promise<string> {
+async function courseMaterials(plan: { course_id: number | null }, auth: string): Promise<string> {
   const only = plan.course_id ? `&id=eq.${plan.course_id}` : "";
   const byCourse = plan.course_id ? `&course_id=eq.${plan.course_id}` : "";
   const [courses, folders, assignments, posts] = await Promise.all([
@@ -95,8 +93,12 @@ const SESSION = {
 const CARD = {
   type: "object",
   additionalProperties: false,
-  required: ["front", "back"],
-  properties: { front: { type: "string" }, back: { type: "string" } },
+  required: ["front", "back", "distractors"],
+  properties: {
+    front: { type: "string" },
+    back: { type: "string" },
+    distractors: { type: "array", items: { type: "string" } },
+  },
 };
 const QUESTION = {
   type: "object",
@@ -122,6 +124,12 @@ function shape(properties: Record<string, unknown>) {
 // Write plan in parallel parts
 type Part = { name: string; schema: object; brief: string };
 
+// Split topic for shorter replies
+const HALVES = [
+  "Cover the first half of the topic, the basics and earlier material.",
+  "Cover the second half of the topic, the later and harder material.",
+];
+
 function parts(plan: Plan): Part[] {
   const dates = plan.session_dates.slice(0, MAX_SESSIONS);
   const list: Part[] = [{
@@ -129,32 +137,56 @@ function parts(plan: Plan): Part[] {
     schema: shape({ summary: { type: "string" }, sessions: { type: "array", items: SESSION } }),
     brief: [
       `- summary: two or three sentences on what to focus on and why, written to the student.`,
-      `- sessions: exactly ${dates.length} items, one per day above in that order. Each has a short ` +
-      `title, a one-sentence focus, a mode from [${plan.modes.join(", ")}] that suits that point in ` +
-      `the plan (learning new material early, practice tests nearer the date), and 2 to 4 concrete ` +
-      `tasks that fit in ${plan.minutes} minutes. Build from basics to harder material, and leave ` +
-      `the last sessions for review.`,
+      `- sessions: exactly ${dates.length} items, one per level above in that order. Each has a short ` +
+      `title, a one-sentence focus, a mode, and 2 to 4 concrete tasks that fit in ${plan.minutes} ` +
+      `minutes. Build from basics to harder material, and leave the last sessions for review.`,
+      modeBrief(plan, dates.length),
     ].join("\n"),
   }];
   if (plan.modes.includes("flashcards") || plan.modes.includes("learn")) {
-    list.push({
-      name: "flashcards",
-      schema: shape({ flashcards: { type: "array", items: CARD } }),
-      brief: "- flashcards: 20 to 30 cards covering the whole topic. Front: a term, question or " +
-        "prompt. Back: a short, exact answer (a few words to one sentence) that could be typed " +
-        "from memory.",
-    });
+    for (const half of HALVES) {
+      list.push({
+        name: "flashcards",
+        schema: shape({ flashcards: { type: "array", items: CARD } }),
+        brief: `- flashcards: 10 to 15 cards. ${half} Front: a term, question or prompt. ` +
+          "Back: a short, exact answer (a few words to one sentence) that could be typed " +
+          "from memory. Distractors: 3 believable wrong answers of the same kind as the back.",
+      });
+    }
   }
   if (plan.modes.includes("test")) {
-    list.push({
-      name: "practice_test",
-      schema: shape({ practice_test: { type: "array", items: QUESTION } }),
-      brief: "- practice_test: 12 to 15 multiple choice questions like the real test, covering the " +
-        "whole topic, each with 4 choices, answer as the 0-based index of the right choice, and " +
-        "a one-sentence explanation.",
-    });
+    for (const half of HALVES) {
+      list.push({
+        name: "practice_test",
+        schema: shape({ practice_test: { type: "array", items: QUESTION } }),
+        brief: `- practice_test: 6 to 8 multiple choice questions like the real test. ${half} ` +
+          "Each has 4 choices, answer as the 0-based index of the right choice, and a " +
+          "one-sentence explanation.",
+      });
+    }
   }
   return list;
+}
+
+// Fixed modes, spaced mix
+function modeBrief(plan: Plan, count: number): string {
+  const fixed = plan.session_modes.slice(0, count);
+  if (fixed.length !== count) {
+    return `  Pick each mode from [${plan.modes.join(", ")}] to suit that point in the plan ` +
+      `(learning new material early, practice tests nearer the date).`;
+  }
+  return `  The modes are already set, in order: ${fixed.join(", ")}. Use exactly these, and make ` +
+    `each session's tasks fit its mode (learn: new material and Learn mode, flashcards: recall ` +
+    `of earlier material, test: the practice test and fixing what was missed). Bring earlier ` +
+    `subtopics back in later sessions so they are spaced out.`;
+}
+
+// Less time, harder levels
+function rigor(plan: Plan): string {
+  const days = Math.round((Date.parse(plan.due_date) - Date.parse(plan.session_dates[0])) / 86_400_000);
+  if (!Number.isFinite(days)) return "";
+  const level = days <= 3 ? "intense" : days <= 14 ? "demanding" : "gradual";
+  return `Time from first level to due date: ${Math.max(0, days)} days. Rigor of each level: ${level}.`;
 }
 
 function instructions(plan: Plan, materials: string, part: Part): string {
@@ -162,8 +194,10 @@ function instructions(plan: Plan, materials: string, part: Part): string {
   return [
     `A student is preparing for a ${plan.kind === "test" ? "test" : "project"} called "${plan.title}", ` +
       `due ${plan.due_date}. What it covers, in their words: ${plan.topic}`,
-    `They will study ${plan.minutes} minutes per session, on these ${dates.length} days: ` +
-      `${dates.join(", ")}. Pace they chose: ${plan.pace}.`,
+    `The plan has ${dates.length} levels of ${plan.minutes} minutes each, on these dates: ` +
+      `${dates.join(", ")}. A repeated date means several levels that day. ` +
+      `Pace they chose: ${plan.pace}.`,
+    rigor(plan),
     "",
     "Write this part of their study materials:",
     part.brief,
@@ -211,7 +245,6 @@ async function ask(
   });
 }
 
-// Extract first JSON object
 function readJson(text: string): Record<string, unknown> {
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
@@ -240,8 +273,7 @@ async function attempt(key: string, prompt: string, part: Part, signal: AbortSig
 }
 
 // Retry on another model
-async function write(key: string, plan: Plan, materials: string, part: Part, deadline: number) {
-  const prompt = instructions(plan, materials, part);
+async function write(key: string, prompt: string, part: Part, deadline: number) {
   for (let tries = 1; ; tries++) {
     const left = deadline - Date.now();
     const started = Date.now();
@@ -258,14 +290,104 @@ async function write(key: string, plan: Plan, materials: string, part: Part, dea
   }
 }
 
+// Reading passage with questions
+async function reading(
+  key: string, plan: Plan, materials: string, deadline: number,
+): Promise<unknown[]> {
+  if (!readsBooks(`${plan.title} ${plan.topic} ${materials.slice(0, 200)}`, materials)) return [];
+  const about = `A student is preparing for "${plan.title}". What it covers, in their words: ` +
+    plan.topic;
+  const pick = await write(key, [
+    about,
+    "",
+    "Pick one work from the shelf for them to practise reading with. Give:",
+    "- id: its number, or 0 if this course isn't about reading.",
+    "- section: the exact name of the story, chapter or scene to read, or \"\" for any part.",
+    "- keywords: 4 to 8 single words likely to appear in the part you mean (names, places, objects).",
+    "- note: one sentence telling the student why this passage.",
+    "",
+    "SHELF",
+    shelfText(),
+    "",
+    "COURSE MATERIALS",
+    materials.slice(0, 15_000) || "(none shared for this course yet)",
+  ].join("\n"), {
+    name: "reading_pick",
+    schema: shape({
+      id: { type: "integer" },
+      section: { type: "string" },
+      keywords: { type: "array", items: { type: "string" } },
+      note: { type: "string" },
+    }),
+    brief: "",
+  }, deadline);
+  const book = BOOKS.find((b) => b.id === Number(pick.id));
+  if (!book) return [];
+  const section = String(pick.section ?? "").slice(0, 120);
+  const found = await fetchPassage(book, section, strings(pick.keywords, 10, 40));
+  if (!found) return [];
+  const made = {
+    title: book.title, author: book.author, text: found.text, source: found.source,
+    note: String(pick.note ?? "").slice(0, 300), questions: [] as unknown[],
+  };
+  if (deadline - Date.now() < 15_000) return [made];
+  // Keep passage without questions
+  try {
+    const asked = await write(key, [
+      about,
+      "",
+      `Write 5 multiple choice questions on this passage from ${book.title} by ${book.author}.`,
+      "Each has 4 choices, answer as the 0-based index of the right one, and a one-sentence explanation.",
+      "",
+      "PASSAGE",
+      found.text,
+    ].join("\n"), {
+      name: "reading_questions",
+      schema: shape({ questions: { type: "array", items: QUESTION } }),
+      brief: "",
+    }, deadline);
+    if (Array.isArray(asked.questions)) made.questions = asked.questions;
+  } catch (error) {
+    console.error("study-engine reading questions skipped", error);
+  }
+  return [made];
+}
+
 async function generate(plan: Plan, materials: string): Promise<unknown> {
   const key = Deno.env.get("OPENROUTER_API_KEY");
   if (!key) throw new Error("OPENROUTER_API_KEY is not set");
   const deadline = Date.now() + DEADLINE_MS;
-  const written = await Promise.all(
-    parts(plan).map((part) => write(key, plan, materials, part, deadline)),
+  const list = parts(plan);
+  const passages = reading(key, plan, materials, deadline).catch((error) => {
+    console.error("study-engine reading skipped", error);
+    return [] as unknown[];
+  });
+  const settled = await Promise.allSettled(
+    list.map((part) => write(key, instructions(plan, materials, part), part, deadline)),
   );
-  return Object.assign({ summary: "", sessions: [], flashcards: [], practice_test: [] }, ...written);
+
+  // Keep finished parts
+  const result: Record<string, unknown> = {
+    summary: "", sessions: [], flashcards: [], practice_test: [],
+  };
+  settled.forEach((outcome, index) => {
+    if (outcome.status === "rejected") {
+      console.error(`study-engine skipped ${list[index].name}`, outcome.reason);
+      return;
+    }
+    // Join halves
+    for (const [name, value] of Object.entries(outcome.value)) {
+      const had = result[name];
+      result[name] = Array.isArray(had) && Array.isArray(value) ? [...had, ...value] : value;
+    }
+  });
+  const written = (name: string) => Array.isArray(result[name]) && (result[name] as unknown[]).length > 0;
+  if (!written("flashcards") && !written("practice_test")) {
+    const failed = settled.find((o) => o.status === "rejected") as PromiseRejectedResult | undefined;
+    throw failed?.reason ?? new Error("no cards or questions written");
+  }
+  result.readings = await passages;
+  return result;
 }
 
 function readPlan(body: any): Plan | string {
@@ -274,8 +396,10 @@ function readPlan(body: any): Plan | string {
   if (!topic) return "Say what the test or project covers.";
   const dates = Array.isArray(body.session_dates) ? body.session_dates.map(String) : [];
   if (!dates.length) return "The plan has no study days.";
-  const modes = (Array.isArray(body.modes) ? body.modes : [])
-    .filter((m: unknown) => ["flashcards", "test", "learn"].includes(String(m)));
+  const known = (m: unknown) => ["flashcards", "test", "learn"].includes(String(m));
+  const modes = (Array.isArray(body.modes) ? body.modes : []).filter(known);
+  const sessionModes = (Array.isArray(body.session_modes) ? body.session_modes : [])
+    .map(String).filter(known);
   return {
     course_id: Number.isInteger(body.course_id) ? body.course_id : null,
     title: String(body.title ?? "").slice(0, 100),
@@ -286,7 +410,101 @@ function readPlan(body: any): Plan | string {
     pace: String(body.pace ?? "steady"),
     modes: modes.length ? modes : ["flashcards", "test", "learn"],
     session_dates: dates.slice(0, MAX_SESSIONS),
+    session_modes: sessionModes.slice(0, MAX_SESSIONS),
   };
+}
+
+type Ask = {
+  course_id: number | null;
+  title: string;
+  topic: string;
+  kind: string;
+  due_date: string;
+  count: number;
+  cards: { front: string; back: string }[];
+  missed: string[];
+  seen: string[];
+};
+
+const strings = (raw: unknown, limit: number, size: number): string[] =>
+  (Array.isArray(raw) ? raw : []).map((t) => String(t).slice(0, size)).filter(Boolean)
+    .slice(0, limit);
+
+function readAsk(body: any): Ask | string {
+  const topic = String(body.topic ?? "").trim();
+  if (!topic) return "Say what the test or project covers.";
+  const cards = (Array.isArray(body.cards) ? body.cards : [])
+    .filter((c: any) => c && typeof c === "object")
+    .map((c: any) => ({ front: String(c.front ?? "").slice(0, 300), back: String(c.back ?? "").slice(0, 300) }))
+    .filter((c: { front: string; back: string }) => c.front && c.back)
+    .slice(0, 40);
+  return {
+    course_id: Number.isInteger(body.course_id) ? body.course_id : null,
+    title: String(body.title ?? "").slice(0, 100),
+    topic: topic.slice(0, 500),
+    kind: body.kind === "project" ? "project" : "test",
+    due_date: String(body.due_date ?? ""),
+    count: Math.max(3, Math.min(10, Number(body.count) || 8)),
+    cards,
+    missed: strings(body.missed, 12, 400),
+    seen: strings(body.seen, 30, 400),
+  };
+}
+
+function askPrompt(ask: Ask, materials: string, focus: string, count: number): string {
+  const list = (items: string[]) => items.map((t) => `- ${t}`).join("\n");
+  return [
+    `A student is preparing for a ${ask.kind} called "${ask.title}", due ${ask.due_date}. ` +
+      `What it covers, in their words: ${ask.topic}`,
+    "",
+    `Write exactly ${count} new multiple choice questions for their practice test. ${focus}`,
+    "Every question must need reasoning, not recall: apply the idea to a new case, predict, " +
+      "interpret a result, or find a mistake in worked steps.",
+    "",
+    ask.missed.length
+      ? `QUESTIONS THEY GOT WRONG (test the same ideas from a new angle, don't repeat them)\n${list(ask.missed)}`
+      : "",
+    ask.seen.length ? `QUESTIONS THEY HAVE ALREADY SEEN (don't repeat)\n${list(ask.seen)}` : "",
+    ask.cards.length
+      ? `THEIR FLASHCARDS\n${ask.cards.map((c) => `- ${c.front}: ${c.back}`).join("\n")}`
+      : "",
+    "",
+    "COURSE MATERIALS",
+    materials || "(none shared for this course yet)",
+  ].filter((line, i, all) => line || all[i - 1]).join("\n");
+}
+
+async function newQuestions(ask: Ask, materials: string): Promise<unknown> {
+  const key = Deno.env.get("OPENROUTER_API_KEY");
+  if (!key) throw new Error("OPENROUTER_API_KEY is not set");
+  const deadline = Date.now() + DEADLINE_MS;
+  const first = Math.ceil(ask.count / 2);
+  // Write two halves at once
+  const focuses = [
+    ask.missed.length
+      ? "Focus on the ideas behind the questions they got wrong."
+      : "Cover the first half of the topic, the basics and earlier material.",
+    "Cover the rest of the topic, at a harder level, with multi-step questions.",
+  ];
+  const settled = await Promise.allSettled([first, ask.count - first].map((count, i) => {
+    const part: Part = {
+      name: "practice_test",
+      schema: shape({ practice_test: { type: "array", items: QUESTION } }),
+      brief: "",
+    };
+    return write(key, askPrompt(ask, materials, focuses[i], count), part, deadline);
+  }));
+  const questions: unknown[] = [];
+  for (const outcome of settled) {
+    if (outcome.status === "rejected") {
+      console.error("study-engine questions half skipped", outcome.reason);
+      continue;
+    }
+    const got = (outcome.value as Record<string, unknown>).practice_test;
+    if (Array.isArray(got)) questions.push(...got);
+  }
+  if (!questions.length) throw new Error("no questions written");
+  return { practice_test: questions };
 }
 
 Deno.serve(async (req) => {
@@ -298,6 +516,16 @@ Deno.serve(async (req) => {
     body = await req.json();
   } catch {
     return failure("Send the plan as JSON.", 400);
+  }
+  if (body && typeof body === "object" && (body as any).action === "questions") {
+    const ask = readAsk(body);
+    if (typeof ask === "string") return failure(ask, 400);
+    try {
+      return reply(await newQuestions(ask, await courseMaterials(ask, auth)));
+    } catch (error) {
+      console.error("study-engine questions", error); // Details stay in logs
+      return failure("The study engine couldn't write new questions right now. Try again in a minute.", 502);
+    }
   }
   const plan = readPlan(body);
   if (typeof plan === "string") return failure(plan, 400);

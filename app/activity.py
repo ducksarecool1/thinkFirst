@@ -36,7 +36,6 @@ def by_assignment(submissions: list[Submission]) -> dict[str, list[Submission]]:
     return found
 
 
-# Build update feed
 def build_updates(
     assignments: list[Assignment],
     submissions: list[Submission],
@@ -95,7 +94,6 @@ def calendar_lists(
     return assigned[:CALENDAR_LIMIT], overdue[:CALENDAR_LIMIT]
 
 
-# Calendar state of one item
 def is_open(assignment: Assignment, handed_in: set[str], is_teacher: bool, now: datetime) -> str:
     if not is_teacher and assignment.id in handed_in:
         return ""
@@ -121,7 +119,6 @@ def calendar_marks(
     return marks
 
 
-# List a day's due work
 def due_on(
     day: date,
     assignments: list[Assignment],
@@ -167,7 +164,6 @@ class Standing:
         return f"{percent:.1f}% {letter(percent)}" if percent is not None else ""
 
 
-# One gradebook cell
 @dataclass
 class Mark:
 
@@ -192,7 +188,6 @@ def mark_for(
     return Mark(assignment, student_id, state, submission.is_late(assignment), submission)
 
 
-# Course gradebook
 @dataclass
 class TeacherBook:
 
@@ -203,7 +198,6 @@ class TeacherBook:
     marks: list[list[Mark]] = field(default_factory=list)
     totals: list[Standing] = field(default_factory=list)
 
-    # Average percent per assignment
     def column_average(self, index: int) -> float | None:
         percents = [
             p for p in (row[index].submission.percent(row[index].assignment)

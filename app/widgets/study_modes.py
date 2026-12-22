@@ -1,5 +1,3 @@
-# Study plan modes
-
 import random
 import tkinter as tk
 from collections.abc import Callable
@@ -8,21 +6,19 @@ import customtkinter as ctk
 
 from app import config
 from app.mathtext import plain
-from app.study import Learn, LearnQuestion, StudyPlan, grade_test
+from app.study import Learn, LearnQuestion, Reading, StudyPlan, grade_test
 from app.widgets import ui
 from app.widgets.markdown import Markdown
-from app.widgets.sketch import sketch
+from app.widgets.sketch import SketchBar, sketch
 
 CARD_HEIGHT = 230
-# Short picture cards
 PICTURE_CARD_HEIGHT = 400
 PICTURE_HEIGHT = 170
-LEARN_NEXT_MS = 900  # Auto-advance delay
+LEARN_NEXT_MS = 900
 
 
-def _progress_bar(master) -> ctk.CTkProgressBar:
-    bar = ctk.CTkProgressBar(master, height=10, corner_radius=5, fg_color=config.COLOR_SURFACE_ALT,
-                             progress_color=config.COLOR_ACCENT)
+def _progress_bar(master) -> SketchBar:
+    bar = SketchBar(master, height=10)
     bar.set(0)
     return bar
 
@@ -52,7 +48,7 @@ class FlashcardDeck(ctk.CTkFrame):
                                  corner_radius=config.RADIUS_CARD, border_width=0,
                                  border_color=config.COLOR_BORDER, cursor="hand2")
         sketch(self.card, width=1.6, strokes=2, hover=True, hover_color=config.COLOR_ACCENT)
-        self.card.pack(fill="x", pady=(10, 10))
+        self.card.pack(fill="both", expand=True, pady=(10, 10))
         self.card.pack_propagate(False)
         self.side_label = ctk.CTkLabel(self.card, text="", font=config.FONT_SMALL,
                                        text_color=config.COLOR_TEXT_MUTED)
@@ -162,10 +158,12 @@ class FlashcardDeck(ctk.CTkFrame):
 
 
 class PracticeTest(ctk.CTkFrame):
-    def __init__(self, master, plan: StudyPlan, on_change: Callable[[], None]) -> None:
+    def __init__(self, master, plan: StudyPlan, on_change: Callable[[], None],
+                 on_new: Callable[[list], None] | None = None) -> None:
         super().__init__(master, fg_color="transparent")
         self.plan = plan
         self.on_change = on_change
+        self.on_new = on_new  # Ask engine, pass missed
         self.answers: dict[int, tk.IntVar] = {}
         self.choice_buttons: dict[int, list[ctk.CTkRadioButton]] = {}
         self.explanations: dict[int, Markdown] = {}
@@ -178,10 +176,25 @@ class PracticeTest(ctk.CTkFrame):
         self.submit_btn = ui.primary_button(top, "Check my answers", self.check, width=150)
         self.submit_btn.pack(side="right")
         self.retake_btn = ui.secondary_button(top, "Retake", self.retake, width=90)
+        self.new_btn = ui.primary_button(top, "New questions", self._ask_new, width=140)
 
-        self.list = ui.scrollable(self)
-        self.list.pack(fill="both", expand=True)
-        for number, question in enumerate(plan.questions):
+        self.list = self._make_list()
+        self._build_questions()
+
+    def _make_list(self) -> ctk.CTkFrame:
+        found = ui.scrollable(self)
+        found.pack(fill="both", expand=True)
+        return found
+
+    def _to_top(self) -> None:
+        self.list._parent_canvas.yview_moveto(0)
+
+    # Question blocks from the plan
+    def _build_questions(self) -> None:
+        for child in self.list.winfo_children():
+            child.destroy()
+        self.answers, self.choice_buttons, self.explanations = {}, {}, {}
+        for number, question in enumerate(self.plan.questions):
             block = ctk.CTkFrame(self.list, fg_color="transparent")
             block.pack(fill="x", pady=(0, 14))
             # Bold number, not list
@@ -234,9 +247,39 @@ class PracticeTest(ctk.CTkFrame):
             text_color=config.COLOR_ACCENT if percent >= 80 else config.COLOR_TEXT,
         )
         self.submit_btn.pack_forget()
+        if self.on_new is not None:
+            self.new_btn.pack(side="right", padx=(8, 0))
         self.retake_btn.pack(side="right")
-        self.list._parent_canvas.yview_moveto(0)
+        self._to_top()
         return right, percent
+
+    def missed(self) -> list:
+        return [q for i, q in enumerate(self.plan.questions)
+                if self.answers[i].get() != q.answer]
+
+    def _ask_new(self) -> None:
+        if self.on_new is None:
+            return
+        ui.set_enabled(self.new_btn, False)
+        ui.set_enabled(self.retake_btn, False)
+        self.score_label.configure(text="Writing new questions on what you missed...",
+                                   text_color=config.COLOR_ACCENT_SOFT)
+        self.on_new(self.missed())
+
+    # New set arrived, or failed
+    def new_questions_ready(self, error: str = "") -> None:
+        ui.set_enabled(self.new_btn, True)
+        ui.set_enabled(self.retake_btn, True)
+        if error:
+            self.score_label.configure(text=error, text_color=config.COLOR_ERROR)
+            return
+        self.graded = False
+        self.new_btn.pack_forget()
+        self.retake_btn.pack_forget()
+        self.submit_btn.pack(side="right")
+        ui.set_enabled(self.submit_btn, True)
+        self._build_questions()
+        self._to_top()
 
     def retake(self) -> None:
         self.graded = False
@@ -246,6 +289,7 @@ class PracticeTest(ctk.CTkFrame):
                 button.configure(state="normal", text_color=config.COLOR_TEXT)
             self.explanations[number].pack_forget()
         self.retake_btn.pack_forget()
+        self.new_btn.pack_forget()
         self.submit_btn.pack(side="right")
         self._show_best()
 
@@ -260,7 +304,40 @@ class PracticeTest(ctk.CTkFrame):
         self.score_label.configure(text=text, text_color=config.COLOR_TEXT_MUTED)
 
 
-# Learn panel
+# Attempt, hint, mastery steps
+class ThinkingTrail(ctk.CTkFrame):
+
+    STEPS = ("Attempt", "Hint", "Mastery")
+
+    def __init__(self, master) -> None:
+        super().__init__(master, fg_color="transparent")
+        self.chips: dict[str, ctk.CTkLabel] = {}
+        for index, name in enumerate(self.STEPS):
+            if index:
+                ctk.CTkLabel(self, text="→", font=config.FONT_BODY,
+                             text_color=config.COLOR_TEXT_MUTED).pack(side="left", padx=6)
+            chip = ctk.CTkLabel(self, text=name, font=config.FONT_SMALL, height=28,
+                                corner_radius=14)
+            chip.pack(side="left")
+            self.chips[name] = chip
+        self.counts = ui.split_label(self, font=config.FONT_SMALL)
+        self.counts.pack(side="right")
+        self.lit = ""
+
+    def show(self, step: str) -> None:
+        self.lit = step
+        for name, chip in self.chips.items():
+            on = name == step
+            chip.configure(fg_color=config.COLOR_ACCENT if on else config.COLOR_BLUE_MID,
+                           text_color=config.COLOR_ON_ACCENT if on else config.COLOR_TEXT_MUTED)
+
+    def count(self, thinking: dict[str, int]) -> None:
+        def some(key: str, word: str) -> str:
+            return f"{thinking[key]} {word}{'' if thinking[key] == 1 else 's'}"
+        self.counts.configure(text=f"{some('attempts', 'attempt')}  |  {some('hints', 'hint')}  |  "
+                                   f"{thinking['solo']} solved alone")
+
+
 class LearnPanel(ctk.CTkFrame):
 
     def __init__(self, master, plan: StudyPlan, on_change: Callable[[], None],
@@ -271,7 +348,10 @@ class LearnPanel(ctk.CTkFrame):
         self.learn = Learn(plan.flashcards, plan.progress.get("learn"), seed)
         self.question: LearnQuestion | None = None
         self._next_after: str | None = None
+        self.hinted = False
 
+        self.trail = ThinkingTrail(self)
+        self.trail.pack(fill="x", pady=(0, 6))
         self.bar = _progress_bar(self)
         self.bar.pack(fill="x", pady=(4, 2))
         self.progress_label = ui.body_label(self, muted=True, font=config.FONT_SMALL)
@@ -315,6 +395,7 @@ class LearnPanel(ctk.CTkFrame):
         total = len(self.plan.flashcards)
         self.bar.set(self.learn.learned / total if total else 0)
         self.progress_label.configure(text=f"Learned {self.learn.learned} of {total}")
+        self.trail.count(self.plan.thinking)
 
     def advance(self) -> None:
         if self._next_after is not None:
@@ -322,6 +403,8 @@ class LearnPanel(ctk.CTkFrame):
             self._next_after = None
         self._clear_answers()
         self._show_progress()
+        self.hinted = False
+        self.trail.show("Mastery" if self.learn.finished and self.plan.flashcards else "Attempt")
         if not self.plan.flashcards:
             self.kind_label.configure(text="")
             self.prompt_label.configure(text="No cards to learn in this plan.")
@@ -388,21 +471,34 @@ class LearnPanel(ctk.CTkFrame):
         q = self.question
         if q is None:
             return False
-        right = self.learn.answer(q, given)
+        if given.strip():
+            self.plan.count_thinking("attempts")
+        right = self.learn.check(q, given)
+        # First miss, hint not answer
+        if not right and not self.hinted:
+            self._give_hint(q, given)
+            return False
+        if right and not self.hinted:
+            self.plan.count_thinking("solo")
+        self.learn.answer(q, given, hinted=self.hinted)
         self.question = None
         self._save()
         for button in self.choice_buttons:
             text = self.choice_values.get(button, button.cget("text"))
             if text == q.answer:
-                button.configure(border_color=config.COLOR_ACCENT,
-                                 text_color=config.COLOR_ACCENT)
+                ui.mark_choice(button, True)
             elif text == given:
-                button.configure(border_color=config.COLOR_ERROR, text_color=config.COLOR_ERROR)
+                ui.mark_choice(button, False)
             ui.set_enabled(button, False)
         if self.typed_entry is not None:
             self.typed_entry.configure(state="disabled")
         if right:
-            self.feedback_label.configure(text="✓ Right!", text_color=config.COLOR_ACCENT)
+            mastered = self.learn.levels[q.card] >= 2
+            text = ("✓ Right! Try it again later without the hint." if self.hinted else
+                    "✓ Mastered without a hint." if mastered else "✓ Right!")
+            self.feedback_label.configure(text=text, text_color=config.COLOR_ACCENT)
+            if mastered:
+                self.trail.show("Mastery")
             self._next_after = self.after(LEARN_NEXT_MS, self.advance)
         else:
             self.feedback_label.configure(
@@ -413,6 +509,93 @@ class LearnPanel(ctk.CTkFrame):
         self._show_progress()
         return right
 
+    def _give_hint(self, q: LearnQuestion, given: str) -> None:
+        self.hinted = True
+        self.plan.count_thinking("hints")
+        self.trail.show("Hint")
+        for button in self.choice_buttons:
+            if self.choice_values.get(button) == given:
+                ui.mark_choice(button, False)
+                ui.set_enabled(button, False)
+        if self.typed_entry is not None:
+            self.typed_entry.focus_set()
+        opener = "Not quite. Try again." if given.strip() else "Here's a hint."
+        self.feedback_label.configure(text=f"{opener} {self.learn.hint(q, given)}",
+                                      text_color=config.COLOR_ACCENT_SOFT)
+        self._save()
+        self._show_progress()
+
     def _save(self) -> None:
         self.plan.progress["learn"] = self.learn.saved_levels()
         self.on_change()
+
+
+# Save reading scores with plan
+class _ReadingScore:
+    def __init__(self, plan: StudyPlan, reading: Reading) -> None:
+        self.questions = reading.questions
+        saved = plan.progress.get("readings")
+        scores = dict(saved) if isinstance(saved, dict) else {}
+        plan.progress["readings"] = scores
+        self.scores, self.key = scores, reading.title
+        best = scores.get(self.key)
+        self.progress = {"best": best} if isinstance(best, (int, float)) else {}
+
+    def record_test(self, percent: float) -> None:
+        self.progress["best"] = max(float(self.progress.get("best") or 0), round(percent, 1))
+        self.scores[self.key] = self.progress["best"]
+
+
+class _ReadingQuestions(PracticeTest):
+    # Scroll page, not list
+    def _make_list(self) -> ctk.CTkFrame:
+        found = ctk.CTkFrame(self, fg_color="transparent")
+        found.pack(fill="x")
+        return found
+
+    def _to_top(self) -> None:
+        pass
+
+
+# Story beside its questions
+class ReadingPanel(ctk.CTkFrame):
+
+    def __init__(self, master, plan: StudyPlan, on_change: Callable[[], None]) -> None:
+        super().__init__(master, fg_color="transparent")
+        self.plan = plan
+        self.on_change = on_change
+        self.questions: PracticeTest | None = None
+        names = [r.title for r in plan.readings]
+        self.pick_var = tk.StringVar(value=names[0] if names else "")
+        if len(names) > 1:
+            self.picker = ui.option_menu(self, self.pick_var, names, command=self._pick)
+            self.picker.pack(anchor="w", pady=(0, 8))
+        self.page = ui.scrollable(self)
+        self.page.pack(fill="both", expand=True)
+        if plan.readings:
+            self.show(plan.readings[0])
+
+    def _pick(self, name: str) -> None:
+        self.show(next(r for r in self.plan.readings if r.title == name))
+
+    def show(self, reading: Reading) -> None:
+        for child in self.page.winfo_children():
+            child.destroy()
+        ui.heading_label(self.page, reading.title).pack(anchor="w", padx=(8, 0))
+        by = f"by {reading.author}" if reading.author else ""
+        credit = "Free to read, from Project Gutenberg" if "gutenberg.org" in reading.source else ""
+        line = ui.split_label(self.page, ui.SEPARATOR.join(t for t in (by, credit) if t),
+                              font=config.FONT_SMALL)
+        line.pack(anchor="w", padx=(8, 0))
+        if reading.note:
+            ui.body_label(self.page, reading.note, muted=True, wraplength=720).pack(
+                anchor="w", padx=(8, 0), pady=(6, 0))
+        Markdown(self.page, reading.text, font=(config.FONT_SANS, 18)).pack(
+            fill="x", padx=(8, 60), pady=(14, 18))
+        self.questions = None
+        if reading.questions:
+            ui.heading_label(self.page, "About the passage").pack(anchor="w", padx=(8, 0))
+            self.questions = _ReadingQuestions(self.page, _ReadingScore(self.plan, reading),
+                                               self.on_change)
+            self.questions.pack(fill="x", padx=(8, 20), pady=(0, 20))
+        self.page._parent_canvas.yview_moveto(0)

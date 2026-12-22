@@ -1,18 +1,14 @@
-# Stage loader and skeleton
-
-import tkinter as tk
 from collections.abc import Callable
 
 import customtkinter as ctk
 
-from app import config, settings
+from app import config
 from app.widgets import ui
-from app.widgets.sketch import Animator, background_of, mix, rounded_outline
+from app.widgets.sketch import Animator, SketchBar
 
 PENDING, ACTIVE, DONE = "pending", "active", "done"
 
 
-# Staged loading screen
 class StageLoader(ctk.CTkFrame):
 
     def __init__(self, master, stages: list[tuple[str, str]], on_retry: Callable[[], None],
@@ -42,7 +38,7 @@ class StageLoader(ctk.CTkFrame):
             detail.pack(side="left", padx=(10, 0))
             self.rows[key] = (mark, name, detail)
 
-        self.bar = ctk.CTkProgressBar(self, width=360, height=8, corner_radius=4,
+        self.bar = SketchBar(self, width=360, height=8,
                                       fg_color=config.COLOR_SURFACE_ALT,
                                       progress_color=config.COLOR_ACCENT)
         self.bar.pack(pady=(16, 0))
@@ -135,82 +131,3 @@ class StageLoader(ctk.CTkFrame):
         self.buttons.pack()
         self.status_text = message
         self.retry_btn.focus_set()
-
-
-# Placeholder skeleton blocks
-class Skeleton(tk.Canvas):
-
-    PULSE_MS = 1400
-
-    def __init__(self, master, kind: str = "cards", count: int = 6, height: int = 300) -> None:
-        self.base = background_of(master)
-        super().__init__(master, height=height, bg=self.base, highlightthickness=0, bd=0)
-        self.kind = kind
-        self.count = count
-        self.items: list[int] = []
-        self._running = False
-        self.bind("<Configure>", lambda _e: self._draw(), add="+")
-
-    def show(self, **pack_options) -> None:
-        self.pack(fill="both", expand=True, **pack_options)
-        self._running = True
-        self._draw()
-        self._pulse()
-
-    def hide(self) -> None:
-        self._running = False
-        self.pack_forget()
-
-    def _blocks(self, width: float) -> list[tuple[float, float, float, float, float]]:
-        scale = ctk.ScalingTracker.get_widget_scaling(self)
-        gap = 16 * scale
-        blocks = []
-        if self.kind == "cards":
-            card_w, card_h = 214 * scale, 136 * scale
-            columns = max(1, int((width + gap) // (card_w + gap)))
-            for n in range(self.count):
-                row, col = divmod(n, columns)
-                x, y = col * (card_w + gap), row * (card_h + gap)
-                blocks.append((x, y, x + card_w, y + card_h, 22 * scale))
-                blocks.append((x + 18 * scale, y + 18 * scale, x + 90 * scale, y + 30 * scale, 5 * scale))
-                blocks.append((x + 18 * scale, y + 40 * scale, x + card_w - 30 * scale,
-                               y + 60 * scale, 6 * scale))
-        elif self.kind == "rows":
-            for n in range(self.count):
-                y = n * 58 * scale
-                blocks.append((0, y, 40 * scale, y + 40 * scale, 12 * scale))
-                blocks.append((54 * scale, y + 4 * scale, width * 0.55, y + 18 * scale, 6 * scale))
-                blocks.append((54 * scale, y + 26 * scale, width * 0.35, y + 36 * scale, 5 * scale))
-        else:
-            blocks.append((0, 0, width, 220 * scale, 22 * scale))
-            for n in range(self.count):
-                y = 240 * scale + n * 26 * scale
-                blocks.append((0, y, width * (0.9 - 0.12 * (n % 3)), y + 14 * scale, 6 * scale))
-        return blocks
-
-    def _draw(self) -> None:
-        self.delete("all")
-        width = max(self.winfo_width(), 200)
-        self.items = []
-        for x0, y0, x1, y1, radius in self._blocks(width):
-            points = rounded_outline(x0, y0, x1, y1, min(radius, (y1 - y0) / 2))
-            self.items.append(self.create_polygon(
-                *[v for point in points for v in point], fill=config.COLOR_SURFACE_ALT,
-                outline="", smooth=False,
-            ))
-
-    def _pulse(self) -> None:
-        if not self._running or not self.winfo_exists():
-            return
-        if not settings.current.animations:
-            return  # Static, no pulse
-
-        def step(t: float) -> None:
-            # Pulse 0 to 1 to 0
-            amount = 1 - abs(1 - 2 * t)
-            color = mix(config.COLOR_SURFACE_ALT, config.COLOR_HOVER, amount * 0.9)
-            for item in self.items:
-                self.itemconfigure(item, fill=color)
-
-        Animator.of(self).tween(self.PULSE_MS, step, lambda t: t, key=(id(self), "pulse"),
-                                done=self._pulse)

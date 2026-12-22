@@ -1,5 +1,3 @@
-# Graph and diagram widgets
-
 import math
 import tkinter as tk
 
@@ -9,9 +7,10 @@ from app import config
 from app.widgets import ui
 from app.mathtext import symbols
 from app.graphing import (
-    Diagram, DiagramNode, Graph, fit_y, format_number, nice_step, parse_diagram, parse_graph,
+    Diagram, DiagramNode, Figure, Graph, fit_y, format_number, nice_step, parse_diagram,
+    parse_figure, parse_graph,
 )
-from app.widgets.sketch import font_for, mix
+from app.widgets.sketch import font_for, mix, sketch_slider
 
 CURVE_COLORS = (config.COLOR_ACCENT, config.COLOR_ERROR, "#ffd166", "#7ee081", "#b39dfa",
                 "#ff9f43")
@@ -19,8 +18,8 @@ NODE_COLORS = {"accent": config.COLOR_ACCENT, "pink": config.COLOR_ERROR, "yello
                "green": "#7ee081", "muted": config.COLOR_TEXT_MUTED}
 GRAPH_HEIGHT = 260
 DIAGRAM_HEIGHT = 280
-SAMPLE_PX = 2  # Sample spacing px
-HOVER_PX = 36  # Hover reach px
+SAMPLE_PX = 2
+HOVER_PX = 36
 ZOOM_STEP = 1.25
 FAR = 1e5  # Clamp far coordinates
 
@@ -72,7 +71,6 @@ class GraphView(ctk.CTkFrame):
             row.pack(fill="x", padx=12, pady=(2, 0))
             ctk.CTkLabel(row, text=slider.name, width=18, font=(config.FONT_SANS_ITALIC, 13),
                          text_color=config.COLOR_TEXT).pack(side="left")
-            # Round slider steps
             step = slider.step or nice_step(slider.high - slider.low, 60)
             steps = round((slider.high - slider.low) / step)
             widget = ctk.CTkSlider(
@@ -82,6 +80,7 @@ class GraphView(ctk.CTkFrame):
                 command=lambda value, s=slider: self.set_slider(s.name, value),
             )
             widget.set(slider.value)
+            sketch_slider(widget)
             widget.pack(side="left", fill="x", expand=True, padx=8)
             value = ctk.CTkLabel(row, text=format_number(slider.value), width=44,
                                  font=config.FONT_SMALL, text_color=config.COLOR_TEXT_MUTED)
@@ -109,7 +108,6 @@ class GraphView(ctk.CTkFrame):
         self.canvas.bind("<Leave>", lambda _e: self._hover_at(None), add="+")
         self.canvas.bind("<Control-MouseWheel>", self._wheel, add="+")
 
-    # View changes
     def set_slider(self, name: str, value: float) -> None:
         for slider in self.graph.sliders:
             if slider.name == name:
@@ -159,7 +157,6 @@ class GraphView(ctk.CTkFrame):
         self._hover = None if event is None else (event.x, event.y)
         self.redraw()
 
-    # Drawing
     def _size(self) -> tuple[int, int]:
         return max(2, self.canvas.winfo_width()), max(2, self.canvas.winfo_height())
 
@@ -506,7 +503,121 @@ class DiagramView(ctk.CTkFrame):
             canvas.tag_raise(texts[ident])
 
 
-# Box edge point
+class FigureView(ctk.CTkFrame):
+    MARGIN = 34
+
+    def __init__(self, master, figure: Figure | str, height: int = DIAGRAM_HEIGHT) -> None:
+        super().__init__(master, fg_color=config.COLOR_SURFACE, corner_radius=14)
+        self.figure = parse_figure(figure) if isinstance(figure, str) else figure
+        if self.figure.title:
+            ctk.CTkLabel(self, text=self.figure.title, font=(config.FONT_SANS_BOLD, 13, "bold"),
+                         text_color=config.COLOR_TEXT).pack(anchor="w", padx=14, pady=(8, 0))
+        self.canvas = tk.Canvas(self, height=height, bg=config.COLOR_SURFACE,
+                                highlightthickness=0, bd=0)
+        self.canvas.pack(fill="x", padx=8, pady=8)
+        self.canvas.bind("<Configure>", lambda _e: self.redraw(), add="+")
+
+    def redraw(self) -> None:
+        canvas = self.canvas
+        width, height = canvas.winfo_width(), canvas.winfo_height()
+        canvas.delete("all")
+        if width < 20 or height < 20:
+            return
+        font = _small_font(canvas)
+        if not self.figure.parts:
+            canvas.create_text(width / 2, height / 2, text="Couldn't draw this figure.",
+                               font=font, fill=config.COLOR_TEXT_MUTED)
+            return
+        left, bottom, right, top = self.figure.bounds()
+        # Same scale both ways
+        unit = min((width - 2 * self.MARGIN) / max(right - left, 1e-6),
+                   (height - 2 * self.MARGIN) / max(top - bottom, 1e-6))
+        unit = max(unit, 1e-6)
+        off_x = (width - (right - left) * unit) / 2
+        off_y = (height - (top - bottom) * unit) / 2
+
+        def at(point) -> tuple[float, float]:
+            return off_x + (point[0] - left) * unit, height - off_y - (point[1] - bottom) * unit
+
+        labels = []
+        for part in self.figure.parts:
+            color = config.COLOR_TEXT if part.color == "white" else NODE_COLORS.get(
+                part.color, config.COLOR_ACCENT)
+            fill = mix(config.COLOR_SURFACE, color, 0.3 if part.filled else 0.08)
+            dash = (6, 5) if part.dashed else ()
+            spots = [at(p) for p in part.points]
+            x, y = spots[0]
+            flat = [v for spot in spots for v in spot]
+            style = {"width": 2.2, "dash": dash}
+            label_at = (x, y)
+            if part.kind in ("line", "arrow"):
+                canvas.create_line(*flat, fill=color, **style, capstyle="round",
+                                   arrow="last" if part.kind == "arrow" else "none",
+                                   arrowshape=(12, 14, 5))
+                (ax, ay), (bx, by) = spots[0], spots[-1]
+                length = max(1.0, math.hypot(bx - ax, by - ay))
+                # Beside the middle, outward
+                nx, ny = (by - ay) / length, -(bx - ax) / length
+                mx, my = (ax + bx) / 2, (ay + by) / 2
+                if (mx - width / 2) * nx + (my - height / 2) * ny < 0:
+                    nx, ny = -nx, -ny
+                push = 12 + 0.5 * abs(nx) * _text_width(canvas, part.label, font)
+                label_at = (mx + nx * push, my + ny * push)
+            elif part.kind == "polygon":
+                canvas.create_polygon(*flat, outline=color, fill=fill, **style)
+                label_at = (sum(flat[::2]) / len(spots), sum(flat[1::2]) / len(spots))
+            elif part.kind in ("circle", "ellipse"):
+                rx = part.sizes[0] * unit
+                ry = part.sizes[1] * unit if part.kind == "ellipse" else rx
+                canvas.create_oval(x - rx, y - ry, x + rx, y + ry, outline=color, fill=fill,
+                                   **style)
+            elif part.kind == "box":
+                w, h = part.sizes[0] * unit, part.sizes[1] * unit
+                canvas.create_rectangle(x, y - h, x + w, y, outline=color, fill=fill, **style)
+                label_at = (x + w / 2, y - h / 2)
+            elif part.kind == "arc":
+                r, start, end = part.sizes[0] * unit, part.sizes[1], part.sizes[2]
+                canvas.create_arc(x - r, y - r, x + r, y + r, start=start, extent=end - start,
+                                  style="arc", outline=color, **style)
+                middle = math.radians((start + end) / 2)
+                label_at = (x + (r + 16) * math.cos(middle), y - (r + 16) * math.sin(middle))
+            elif part.kind == "angle":
+                # Corner is the middle point
+                (ax, ay), (x, y), (bx, by) = spots[:3]
+                first = math.degrees(math.atan2(y - ay, ax - x))
+                extent = (math.degrees(math.atan2(y - by, bx - x)) - first + 180) % 360 - 180
+                r = 24
+                if abs(abs(extent) - 90) < 0.5:
+                    turn, other = math.radians(first), math.radians(first + extent)
+                    k = 13
+                    a = (x + k * math.cos(turn), y - k * math.sin(turn))
+                    b = (x + k * math.cos(other), y - k * math.sin(other))
+                    canvas.create_line(*a, a[0] + b[0] - x, a[1] + b[1] - y, *b, fill=color,
+                                       width=1.8)
+                else:
+                    canvas.create_arc(x - r, y - r, x + r, y + r, start=first, extent=extent,
+                                      style="arc", outline=color, width=1.8)
+                middle = math.radians(first + extent / 2)
+                label_at = (x + (r + 18) * math.cos(middle), y - (r + 14) * math.sin(middle))
+            elif part.kind == "point":
+                canvas.create_oval(x - 4, y - 4, x + 4, y + 4, fill=color, outline="")
+                label_at = (x, y - 14)
+            if part.label:
+                labels.append((label_at, part.label, config.COLOR_TEXT if part.kind == "label"
+                               else mix(color, "#ffffff", 0.35)))
+        # Keep text above shapes
+        for (x, y), text, color in labels:
+            item = canvas.create_text(x, y, text=text, font=font, fill=color, width=170,
+                                      justify="center")
+            x0, y0, x1, y1 = canvas.bbox(item)
+            canvas.move(item, max(4 - x0, 0) + min(width - 4 - x1, 0),
+                        max(2 - y0, 0) + min(height - 2 - y1, 0))
+
+
+def _text_width(canvas, text: str, font) -> float:
+    return font.measure(text) if text and hasattr(font, "measure") else 7.0 * len(text)
+
+
 def _edge_point(box, toward_x: float, toward_y: float) -> tuple[float, float]:
     x0, y0, x1, y1 = box
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2

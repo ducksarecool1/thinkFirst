@@ -110,7 +110,7 @@ class SignUpView(BaseView):
             self._show_error(*_signup_error(error))
             return
         if result is None:
-            self._show_error("Could not create the account.", [])
+            self._show_error("Couldn't create the account.", [])
             return
 
         self.username_var.set("")
@@ -143,7 +143,7 @@ def _form_problem(username: str, email: str, password: str, confirm: str) -> Pro
     if len(password) < MIN_PASSWORD_LENGTH:
         return f"Password must be at least {MIN_PASSWORD_LENGTH} characters.", ["password"]
     if password != confirm:
-        return "Passwords do not match.", ["confirm"]
+        return "Passwords don't match.", ["confirm"]
     return None
 
 

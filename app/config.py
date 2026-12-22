@@ -34,12 +34,12 @@ def read_env_file(path: Path) -> dict[str, str]:
     return values
 
 
-# Team project defaults, never service_role key
+# Warning, never service_role key here
 DEFAULT_SUPABASE_URL = "https://wewmxxpatckfwudifgsh.supabase.co"
 DEFAULT_SUPABASE_ANON_KEY = "sb_publishable_iFVAk_JZ9HxMBy_n1dcZsw_4yfee0P_"
 
 _env_file = read_env_file(BASE_DIR / ".env")
-# Env, .env, defaults, blanks skip
+# a blank value falls through to the next source
 SUPABASE_URL = (
     os.environ.get("SUPABASE_URL") or _env_file.get("SUPABASE_URL") or DEFAULT_SUPABASE_URL
 )
@@ -80,8 +80,10 @@ FONT_DISPLAY = (FONT_HANDWRITTEN, 46)
 FONT_TITLE = (FONT_HANDWRITTEN, 36)
 FONT_HEADING = (FONT_HANDWRITTEN, 26)
 FONT_CARD_TITLE = (FONT_HANDWRITTEN, 22)
-FONT_BODY = (FONT_SANS, 14)
-FONT_SMALL = (FONT_SANS, 12)
+FONT_BODY = (FONT_SANS, 16)
+FONT_SMALL = (FONT_SANS, 13)
+FONT_BUTTON = (FONT_SANS_BOLD, 16, "bold")
+FONT_STAT = (FONT_SANS_BOLD, 28, "bold")
 FONT_NOTE = (FONT_SANS_ITALIC, 13)
 FONT_ROLE = (FONT_SANS, 34)
 FONT_CODE = (FONT_SANS, 56)
@@ -99,10 +101,23 @@ COLOR_BORDER = "#5a6765"
 COLOR_LINE = "#ffffff"
 COLOR_ACCENT = "#5ce1e6"
 COLOR_ACCENT_SOFT = "#8ef0f3"
+COLOR_ACCENT_DEEP = "#2a9ea3"
+# Blue card shades
+COLOR_BLUE_DEEP = "#11262e"
+COLOR_BLUE = "#15303b"
+COLOR_BLUE_MID = "#1a3a47"
+COLOR_BLUE_LIGHT = "#204656"
+COLOR_BLUE_HOVER = "#27566a"
 COLOR_ACCENT_HOVER = "#21393a"
 COLOR_ON_ACCENT = "#0f2526"
 COLOR_ERROR = "#ff66c4"
 COLOR_SCROLLBAR = "#dfe5e4"
+# Level colours per study mode
+COLOR_LEARN = "#5ce1e6"
+COLOR_FLASHCARDS = "#6fb4ff"
+COLOR_TEST = "#8f9dff"
+COLOR_LOCKED = "#2c3a3e"
+COLOR_TROPHY = "#ffd25e"
 
 RADIUS_CARD = 22
 RADIUS_FIELD = 18

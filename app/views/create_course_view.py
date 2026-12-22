@@ -9,9 +9,9 @@ from app.views.base_view import BaseView
 from app.views.course_list_view import course_error_text
 from app.widgets import ui
 
-DESCRIPTION_HEIGHT = 140  # Minimum description height
+DESCRIPTION_HEIGHT = 140
 PREVIEW_WIDTH = 300
-PREVIEW_DESCRIPTION = 220  # Preview description length
+PREVIEW_DESCRIPTION = 220
 
 
 class CreateCourseView(BaseView):
@@ -70,7 +70,7 @@ class CreateCourseView(BaseView):
         )
         self.preview_description.pack(anchor="w", padx=20)
         ui.body_label(
-            preview, "Once it's made, open it to add students and assignments.",
+            preview, "After you create it, open it to add students and assignments.",
             font=config.FONT_SMALL, muted=True, wraplength=PREVIEW_WIDTH - 44,
         ).pack(side="bottom", anchor="w", padx=20, pady=(0, 18))
 
@@ -124,7 +124,7 @@ class CreateCourseView(BaseView):
             self._show_error("Log in again to create a course.")
             return
         if self.app.session.get("offline"):
-            self._show_error("The testteach login is offline, so it cannot save courses.")
+            self._show_error("The testteach login is offline, so it can't save courses.")
             return
 
         token = self.app.session["access_token"]
@@ -144,7 +144,7 @@ class CreateCourseView(BaseView):
             self._show_error(course_error_text(error))
             return
         if row is None:
-            self._show_error("Could not create the course.")
+            self._show_error("Couldn't create the course.")
             return
 
         course = Course.from_row(row)
@@ -156,7 +156,6 @@ class CreateCourseView(BaseView):
         self.app.set_status("Course not created")
 
 
-# Validate course form
 def _form_problem(title: str, description: str) -> tuple[str, str] | None:
     if not title:
         return "Enter a title for the course.", "title"

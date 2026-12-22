@@ -1,5 +1,3 @@
-# Sticky notes board
-
 import tkinter as tk
 from collections.abc import Callable
 from datetime import date, datetime, time, timedelta
@@ -13,14 +11,13 @@ from app.notes import (
 )
 from app.widgets import ui
 from app.widgets.calendar import MonthCalendar
-from app.widgets.sketch import mix, sketch
+from app.widgets.sketch import mix, sketch, sketch_toggle
 
 CARD_WIDTH = 236
 CARD_GAP = 12
 SAVE_MS = 400
 
 
-# Borderless note entry
 def _flat_entry(master, color: str, font=config.FONT_BODY, **kwargs) -> ctk.CTkEntry:
     kwargs.setdefault("text_color", config.COLOR_TEXT)
     return ctk.CTkEntry(master, fg_color=color, border_width=0, font=font, corner_radius=6,
@@ -60,7 +57,7 @@ class NoteCard(ctk.CTkFrame):
         )
         self.pin_btn.pack(side="right")
 
-        # No textvariable for placeholder
+        # CTk hides the placeholder when a textvariable is set
         self.title_entry = _flat_entry(self, color, font=(config.FONT_SANS_BOLD, 15, "bold"),
                                        placeholder_text="Title")
         if note.title:
@@ -125,8 +122,6 @@ class NoteCard(ctk.CTkFrame):
         lines = sum(max(1, -(-len(line) // 24)) for line in self.note.body.split("\n"))
         return max(3, min(14, lines + 1)) * 20
 
-    # Checklist
-
     def _build_checklist(self) -> None:
         self.item_vars: list[tk.BooleanVar] = []
         todo = [i for i, item in enumerate(self.note.items) if not item.done]
@@ -155,6 +150,7 @@ class NoteCard(ctk.CTkFrame):
             checkmark_color=config.COLOR_ON_ACCENT,
             command=lambda: self.board.check_item(self.note.id, index, var.get()),
         )
+        sketch_toggle(box)
         box.pack(side="left")
         text_var = tk.StringVar(value=item.text)
         entry = _flat_entry(row, self.color, textvariable=text_var,
@@ -175,8 +171,6 @@ class NoteCard(ctk.CTkFrame):
         if index < len(self.note.items):
             self.note.items[index].text = text
             self.board.queue_save()
-
-    # In-place edits
 
     def _title_changed(self) -> None:
         self.note.title = self.title_entry.get()[:MAX_NOTE_TITLE]
@@ -203,7 +197,6 @@ class NoteCard(ctk.CTkFrame):
                        else mix(self.color, config.COLOR_LINE, 0.35))
 
 
-# Reminder picker dialog
 class ReminderDialog(ctk.CTkToplevel):
 
     def __init__(self, master, note: Note, on_pick: Callable[[datetime | None], None]) -> None:
@@ -270,6 +263,16 @@ class ReminderDialog(ctk.CTkToplevel):
         self.destroy()
 
 
+TEMPLATES = {
+    "Homework list": ("Homework", "storm", ("Write down what's due", "Do the hardest one first",
+                                            "Pack it for tomorrow")),
+    "Test checklist": ("Before the test", "sage", (
+        "List what it covers", "Go through my flashcards", "Take a practice test",
+        "Redo what I missed")),
+    "Ask in class": ("Questions to ask", "dusk", ()),
+}
+
+
 class NotesBoard(ctk.CTkFrame):
     def __init__(self, master, store: NotesStore, on_saved: Callable[[], None] | None = None,
                  ) -> None:
@@ -298,9 +301,11 @@ class NotesBoard(ctk.CTkFrame):
 
         self.grid_area = ui.scrollable(self)
         self.grid_area.pack(fill="both", expand=True)
+        self.fill = ui.fill_under(self.grid_area, "note", "Start from a template", [
+            (name, lambda n=name: self.add_template(n)) for name in TEMPLATES])
         self.empty = ui.EmptyState(self, config.ASSIGNMENT_ICON_FILE)
-        self.empty.set_text("No notes yet. Make a note or a checklist, add a reminder, and "
-                            "drag them into whatever order works for you.")
+        self.empty.set_text("No notes yet. Add a note or a checklist, set reminders, and drag "
+                            "notes to reorder them.")
         self.bind("<Configure>", lambda _e: self._maybe_relayout(), add="+")
         store.listeners.append(self._outside_change)
 
@@ -315,8 +320,6 @@ class NotesBoard(ctk.CTkFrame):
                 self.render()
         except tk.TclError:
             pass
-
-    # Layout
 
     def _column_count(self) -> int:
         width = self.grid_area.winfo_width() or self.winfo_width()
@@ -350,8 +353,6 @@ class NotesBoard(ctk.CTkFrame):
             row, column = divmod(index, self._columns)
             card.grid(row=row, column=column, padx=(0, CARD_GAP), pady=(0, CARD_GAP), sticky="n")
 
-    # Saving
-
     def queue_save(self) -> None:
         if self._save_after is not None:
             self.after_cancel(self._save_after)
@@ -371,8 +372,6 @@ class NotesBoard(ctk.CTkFrame):
         self.render()
         self.save_now()
 
-    # Card edits
-
     def add(self, checklist: bool) -> Note:
         note = Note(checklist=checklist)
         pinned = sum(1 for n in self.store.notes if n.pinned)
@@ -382,6 +381,14 @@ class NotesBoard(ctk.CTkFrame):
         card = self.cards.get(note.id)
         if card is not None:
             card.title_entry.focus_set()
+        return note
+
+    def add_template(self, name: str) -> Note:
+        title, color, items = TEMPLATES[name]
+        note = self.add(True)
+        note.title, note.color = title, color
+        note.items = [ChecklistItem(text) for text in items]
+        self._changed()
         return note
 
     def delete(self, note_id: str) -> None:
@@ -437,8 +444,6 @@ class NotesBoard(ctk.CTkFrame):
         if note is not None:
             note.set_reminder(when)
             self._changed()
-
-    # Dragging
 
     def _card_at(self, x_root: int, y_root: int) -> NoteCard | None:
         widget = self.winfo_containing(x_root, y_root)

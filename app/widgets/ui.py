@@ -1,15 +1,21 @@
 import tkinter as tk
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 import customtkinter as ctk
 from PIL import Image, ImageDraw
 
 from app import config
 from app.courses import Course
-from app.widgets.sketch import PencilLoader, SketchHeading, Squiggle, sketch
+from app.widgets.curtain import redraw_area
+from app.widgets.sketch import (
+    PencilLoader, SketchHeading, Squiggle, background_of, card_face, count_up, mix,
+    install_sketch_scrollbars, press_face, sketch, SketchIcon, sketch_chevron, sketch_toggle,
+)
+
+install_sketch_scrollbars()
 
 COURSE_GRID_COLUMNS = 3
-COURSE_CARD_SIZE = (210, 118)
+COURSE_CARD_SIZE = (240, 150)
 # Warning, Entry covers sketched inset
 FIELD_INSET = 8
 
@@ -21,7 +27,6 @@ def title_label(
     return SketchHeading(master, text=text, font=font, underline=underline, align=align)
 
 
-# Handwritten heading
 def heading_label(master, text: str = "", **kwargs) -> ctk.CTkLabel:
     return ctk.CTkLabel(
         master, text=text, font=config.FONT_HEADING, text_color=config.COLOR_TEXT,
@@ -126,37 +131,52 @@ def error_label(master, **kwargs) -> ctk.CTkLabel:
     )
 
 
-def _button(master, text: str, command, color: str, hover: str, **kwargs) -> ctk.CTkButton:
-    kwargs.setdefault("height", 38)
+def _button(master, text: str, command, face: str, text_color: str, outline: str,
+            **kwargs) -> ctk.CTkButton:
+    kwargs.setdefault("height", 42)
     kwargs.setdefault("corner_radius", config.RADIUS_BUTTON)
-    kwargs.setdefault("font", config.FONT_BODY)
+    kwargs.setdefault("font", config.FONT_BUTTON)
     button = ctk.CTkButton(
         master,
         text=text,
         command=command,
-        fg_color="transparent",
-        hover_color=hover,
-        text_color=color if color != config.COLOR_BORDER else config.COLOR_TEXT,
+        fg_color=face,
+        hover_color=face,
+        text_color=text_color,
         text_color_disabled=config.COLOR_TEXT_MUTED,
         # Sketch draws the border
         border_width=0,
-        border_color=color,
+        border_color=outline,
         **kwargs,
     )
-    sketch(button, width=1.8 if color == config.COLOR_ACCENT else 1.4, hover=True,
-           hover_color=config.COLOR_ACCENT_SOFT)
+    press_face(button, face)
+    sketch(button, width=1.6)
     return button
 
 
+# One per view
 def primary_button(master, text: str, command, **kwargs) -> ctk.CTkButton:
-    return _button(master, text, command, config.COLOR_ACCENT, config.COLOR_ACCENT_HOVER, **kwargs)
+    return _button(master, text, command, config.COLOR_ACCENT, config.COLOR_ON_ACCENT,
+                   config.COLOR_ACCENT_DEEP, **kwargs)
 
 
 def secondary_button(master, text: str, command, **kwargs) -> ctk.CTkButton:
-    return _button(master, text, command, config.COLOR_BORDER, config.COLOR_HOVER, **kwargs)
+    return _button(master, text, command, config.COLOR_BLUE_MID, config.COLOR_TEXT,
+                   config.COLOR_BORDER, **kwargs)
 
 
-# Quiet text button
+# Right or wrong answer face
+def mark_choice(button, right: bool) -> None:
+    face = config.COLOR_ACCENT if right else config.COLOR_ERROR
+    button.configure(text_color=config.COLOR_ON_ACCENT, text_color_disabled=config.COLOR_ON_ACCENT,
+                     border_color=mix(face, config.COLOR_BG, 0.4))
+    found = getattr(button, "_press_face", None)
+    if found is not None:
+        found.keep = True
+        found.set_face(face)
+        found.pop()
+
+
 def link_button(master, text: str, command, **kwargs) -> ctk.CTkButton:
     kwargs.setdefault("font", config.FONT_BODY)
     return ctk.CTkButton(
@@ -203,16 +223,18 @@ def textbox(master, height: int) -> ctk.CTkTextbox:
 
 
 def option_menu(master, variable, values: list[str], command=None) -> ctk.CTkOptionMenu:
-    return ctk.CTkOptionMenu(
+    back = background_of(master)
+    menu = ctk.CTkOptionMenu(
         master,
         variable=variable,
         values=values,
         command=command,
         font=config.FONT_BODY,
         dropdown_font=config.FONT_BODY,
-        fg_color=config.COLOR_SURFACE_ALT,
-        button_color=config.COLOR_SURFACE_ALT,
-        button_hover_color=config.COLOR_HOVER,
+        # Sketch draws outline and arrow
+        fg_color=back,
+        button_color=back,
+        button_hover_color=back,
         dropdown_fg_color=config.COLOR_SURFACE_ALT,
         dropdown_hover_color=config.COLOR_HOVER,
         dropdown_text_color=config.COLOR_TEXT,
@@ -220,31 +242,171 @@ def option_menu(master, variable, values: list[str], command=None) -> ctk.CTkOpt
         corner_radius=config.RADIUS_BUTTON,
         height=36,
     )
+    sketch(menu, width=1.4, hover=True, hover_color=config.COLOR_ACCENT_SOFT,
+           color=config.COLOR_BORDER)
+    sketch_chevron(menu)
+    return menu
+
+
+# Sketched segmented picker
+def segmented(master, values: list[str], variable, command=None, height: int = 32,
+              font: tuple = config.FONT_SMALL) -> ctk.CTkSegmentedButton:
+    back = background_of(master)
+    switch = ctk.CTkSegmentedButton(
+        master, values=values, variable=variable, command=command, font=font, height=height,
+        fg_color=back, selected_color=config.COLOR_BLUE_LIGHT,
+        selected_hover_color=config.COLOR_BLUE_HOVER, unselected_color=back,
+        unselected_hover_color=config.COLOR_HOVER, text_color=config.COLOR_TEXT,
+        border_width=0, corner_radius=config.RADIUS_BUTTON,
+    )
+    # CTk makes new buttons when the values change, so sketch those too
+    rebuild, regrid = switch._create_buttons_from_values, switch._create_button_grid
+
+    def sketch_buttons() -> None:
+        for value in switch._value_list:
+            button = switch._buttons_dict[value]
+            button.configure(background_corner_colors=None)
+            sketch(button, width=1.4, hover=True, hover_color=config.COLOR_ACCENT_SOFT,
+                   color=lambda v=value: (config.COLOR_ACCENT if switch.get() == v
+                                          else config.COLOR_BORDER))
+
+    def grid_buttons() -> None:
+        regrid()
+        # Gap between sketched pills
+        for index, value in enumerate(switch._value_list):
+            switch._buttons_dict[value].grid_configure(padx=(0 if index == 0 else 6, 0))
+
+    # Old and new pills re-ink
+    choose = switch._select_button_by_value
+
+    def select(value) -> None:
+        choose(value)
+        for button in switch._buttons_dict.values():
+            button._sketch.safe_redraw()
+
+    switch._select_button_by_value = select
+    switch._create_buttons_from_values = lambda: (rebuild(), sketch_buttons())
+    switch._create_button_grid = grid_buttons
+    sketch_buttons()
+    grid_buttons()
+    return switch
 
 
 def checkbox(master, text: str, variable) -> ctk.CTkCheckBox:
-    return ctk.CTkCheckBox(
+    box = ctk.CTkCheckBox(
         master, text=text, variable=variable, font=config.FONT_BODY,
         text_color=config.COLOR_TEXT, fg_color=config.COLOR_ACCENT,
         hover_color=config.COLOR_ACCENT_SOFT, border_color=config.COLOR_BORDER,
         checkmark_color=config.COLOR_ON_ACCENT, corner_radius=6, border_width=2,
     )
+    sketch_toggle(box, "check")
+    return box
 
 
 def radio(master, text: str, value: str, variable) -> ctk.CTkRadioButton:
-    return ctk.CTkRadioButton(
+    button = ctk.CTkRadioButton(
         master, text=text, value=value, variable=variable, font=config.FONT_BODY,
         text_color=config.COLOR_TEXT, fg_color=config.COLOR_ACCENT,
         hover_color=config.COLOR_ACCENT_SOFT, border_color=config.COLOR_BORDER,
     )
+    sketch_toggle(button, "radio")
+    return button
 
 
-# Sketched panel
+class ChoiceTile(ctk.CTkFrame):
+
+    def __init__(self, master, icon: str, title: str, hint: str = "", command=None,
+                 height: int | None = None) -> None:
+        super().__init__(master, fg_color=config.COLOR_BLUE_DEEP, corner_radius=16,
+                         border_width=0, cursor="hand2", **({"height": height} if height else {}))
+        self.command = command
+        self.selected = False
+        card_face(self)
+        sketch(self, width=1.3, hover=True, hover_color=config.COLOR_ACCENT_SOFT,
+               color=lambda: config.COLOR_ACCENT if self.selected else config.COLOR_BORDER)
+        self.icon = SketchIcon(self, icon, size=20, color=config.COLOR_TEXT_MUTED, width=1.8)
+        self.icon.pack(side="left", padx=(12, 8), pady=10)
+        words = ctk.CTkFrame(self, fg_color="transparent")
+        words.pack(side="left", fill="x", expand=True, padx=(0, 12), pady=8)
+        self.title_label = ctk.CTkLabel(words, text=title, font=(config.FONT_SANS_BOLD, 16, "bold"),
+                                        text_color=config.COLOR_TEXT, anchor="w", height=20)
+        self.title_label.pack(anchor="w")
+        parts = [self, self.icon, words, self.title_label]
+        if hint:
+            self.hint_label = ctk.CTkLabel(words, text=hint, font=config.FONT_SMALL, anchor="w",
+                                           justify="left", text_color=config.COLOR_TEXT_MUTED,
+                                           height=16)
+            self.hint_label.pack(anchor="w")
+            parts.append(self.hint_label)
+        for part in parts:
+            part.bind("<Button-1>", lambda _e: self.invoke(), add="+")
+
+    def invoke(self) -> None:
+        if self.command is not None:
+            self.command()
+
+    def select(self, on: bool) -> None:
+        if on == self.selected:
+            return
+        self.selected = on
+        fill = config.COLOR_BLUE_LIGHT if on else config.COLOR_BLUE_DEEP
+        self.configure(fg_color=fill)
+        self.icon.set_color(config.COLOR_ACCENT if on else config.COLOR_TEXT_MUTED, fill)
+        if on:
+            self._sketch.kick(0.7)
+
+
+def stat_chip(master, note: str, fg_color: str = config.COLOR_BLUE_MID):
+    chip = ctk.CTkFrame(master, fg_color=fg_color, corner_radius=16, border_width=0)
+    card_face(chip)
+    sketch(chip, width=1.2)
+    value = ctk.CTkLabel(chip, text="–", font=config.FONT_STAT,
+                         text_color=config.COLOR_ACCENT, anchor="w")
+    value.pack(anchor="w", padx=16, pady=(10, 0))
+    ctk.CTkLabel(chip, text=note, font=config.FONT_SMALL, text_color=config.COLOR_TEXT_MUTED,
+                 anchor="w", height=18).pack(anchor="w", padx=16, pady=(0, 14))
+    return chip, value
+
+
+def stat_tile(master, icon: str, note: str, fg_color: str = config.COLOR_BLUE_MID,
+              icon_color: str = config.COLOR_ACCENT, hover: bool = False):
+    tile = ctk.CTkFrame(master, fg_color=fg_color, corner_radius=16, border_width=0,
+                        border_color=config.COLOR_BORDER)
+    card_face(tile)
+    sketch(tile, width=1.2, hover=hover, hover_color=config.COLOR_ACCENT)
+    tile.icon = icon_mark(tile, icon, size=24, color=icon_color, width=2.2)
+    tile.icon.pack(side="left", padx=(16, 10), pady=(14, 18))
+    value = ctk.CTkLabel(tile, text="–", font=config.FONT_STAT, text_color=config.COLOR_TEXT,
+                         anchor="w")
+    value.pack(side="left", padx=(0, 10), pady=(10, 14))
+    label = ctk.CTkLabel(tile, text=note, font=config.FONT_SMALL, anchor="w", justify="left",
+                         text_color=config.COLOR_TEXT_MUTED, wraplength=130)
+    label.pack(side="left", padx=(0, 14), pady=(10, 14))
+    return tile, value, label
+
+
+# Number ticks up when shown
+def show_stat(label, text: str, **kwargs) -> None:
+    old = label.cget("text")
+    label.configure(text=text, **kwargs)
+    digits = text.rstrip("%")
+    if text == old or not digits.isdigit() or int(digits) == 0:
+        return
+    try:
+        if not label.winfo_viewable():
+            return
+    except tk.TclError:
+        return
+    suffix = text[len(digits):]
+    count_up(label, int(digits), lambda v: f"{round(v)}{suffix}", duration_ms=600)
+
+
 def panel(master, strokes: int = 1, radius: int = config.RADIUS_CARD, **kwargs) -> ctk.CTkFrame:
     frame = ctk.CTkFrame(
         master, fg_color=kwargs.pop("fg_color", config.COLOR_PANEL), border_width=0,
         border_color=config.COLOR_BORDER, corner_radius=radius, **kwargs,
     )
+    card_face(frame)
     sketch(frame, width=1.3, strokes=strokes)
     return frame
 
@@ -282,7 +444,7 @@ def _hide_idle_scrollbar(frame: ctk.CTkScrollableFrame) -> None:
         nonlocal pending
         if not pending:
             pending = True
-            frame.after_idle(sync)  # Sync after scrollregion
+            frame.after_idle(sync)
 
     frame.bind("<Configure>", later, add="+")
     canvas.bind("<Configure>", later, add="+")
@@ -295,7 +457,6 @@ EMPTY_PICTURES = {
 }
 
 
-# Empty-list state
 class EmptyState(ctk.CTkFrame):
 
     def __init__(self, master, picture: str, action_text: str = "", action=None) -> None:
@@ -327,7 +488,77 @@ class EmptyState(ctk.CTkFrame):
         return super().cget(key)
 
 
-# Loading pencil
+def clip(text: str, length: int) -> str:
+    return text if len(text) <= length else text[:length - 1].rstrip() + "…"
+
+
+# Fill leftover room
+class SpaceFill(ctk.CTkFrame):
+    GAP = 26  # Least room above and below
+
+    def __init__(self, host, used: Callable[[], int], watch: Sequence, icon: str,
+                 title: str = "", actions: Sequence[tuple[str, Callable[[], None]]] = (),
+                 size: int = 92, wrap: int = 420) -> None:
+        super().__init__(host, fg_color="transparent")
+        self.used = used
+        self.size, self.wrap = size, wrap
+        self.shown = False
+        self.title_text = ""
+        self.buttons: list[ctk.CTkButton] = []
+        self._pending = False
+        self.set(icon, title, actions)
+        for widget in (host, *watch):
+            tk.Misc.bind(widget, "<Configure>", lambda _e: self.fit(), add="+")
+
+    def set(self, icon: str, title: str,
+            actions: Sequence[tuple[str, Callable[[], None]]] = ()) -> None:
+        for child in self.winfo_children():
+            child.destroy()
+        self.title_text = title
+        self.buttons = []
+        back = background_of(self)
+        SketchIcon(self, icon, size=self.size, color=mix(config.COLOR_ACCENT, back, 0.45),
+                   width=2.6).pack()
+        if title:
+            ctk.CTkLabel(self, text=title, font=config.FONT_CARD_TITLE, justify="center",
+                         text_color=config.COLOR_TEXT, wraplength=self.wrap).pack(pady=(4, 0))
+        if actions:
+            row = ctk.CTkFrame(self, fg_color="transparent")
+            row.pack(pady=(12, 4))
+            for text, command in actions:
+                button = secondary_button(row, text, command, width=20, height=38)
+                button.pack(side="left", padx=5)
+                self.buttons.append(button)
+        self.fit()
+
+    def fit(self) -> None:
+        if not self._pending:
+            self._pending = True
+            self.after_idle(self._fit)
+
+    def _fit(self) -> None:
+        self._pending = False
+        if not self.winfo_exists():
+            return
+        gap = self._apply_widget_scaling(self.GAP)
+        top, height = self.used(), self.master.winfo_height()
+        need = self.winfo_reqheight()
+        wide = self.winfo_reqwidth() <= self.master.winfo_width()
+        self.shown = bool(self.title_text) and wide and height - top >= need + 2 * gap
+        if self.shown:
+            tk.Place.place_configure(self, relx=0.5, y=top + (height - top) // 2, anchor="center")
+            tk.Misc.tkraise(self)
+        else:
+            tk.Place.place_forget(self)
+
+
+def fill_under(scroller: ctk.CTkScrollableFrame, icon: str, title: str = "", actions=(),
+               **kwargs) -> SpaceFill:
+    host, canvas = scroller._parent_frame, scroller._parent_canvas
+    return SpaceFill(host, lambda: canvas.winfo_y() + scroller.winfo_reqheight(),
+                     (scroller, canvas), icon, title, actions, **kwargs)
+
+
 def loader(master, text: str = "Loading", small: bool = False) -> PencilLoader:
     if small:
         return PencilLoader(master, text, font=(config.FONT_HANDWRITTEN, 18), line_width=2.6)
@@ -346,7 +577,11 @@ def show_body(
         if loading:
             pencil.show(expand=True, pady=(0, 48))
             return
-        pencil.hide()
+        if pencil.winfo_manager():
+            # Finish word, draw page in
+            pencil.after_lap(lambda: redraw_area(content.master, lambda: (
+                pencil.hide(), show_body(content, empty, text, label, label_pad))))
+            return
     if text:
         empty.set_text(text)
         # Lift off center
@@ -357,7 +592,6 @@ def show_body(
     content.pack(fill="both", expand=True)
 
 
-# Flag invalid fields
 def mark_invalid(*widgets) -> None:
     for widget in widgets:
         widget.configure(border_color=config.COLOR_ERROR)
@@ -378,7 +612,6 @@ def is_invalid(widget) -> bool:
     return widget.cget("border_color") == config.COLOR_ERROR
 
 
-# Sketched hairline
 def separator(master) -> Squiggle:
     return Squiggle(master, width=None, color=config.COLOR_BORDER, thickness=1.4, wave=1.2,
                     hook=False, height=8)
@@ -392,38 +625,107 @@ def set_enabled(widget, enabled: bool) -> None:
     widget.configure(state="normal" if enabled else "disabled")
 
 
-# Fill course grid
-def fill_course_grid(frame, courses: list[Course], on_open: Callable[[Course], None]) -> None:
+def fill_course_grid(frame, courses: list[Course], on_open: Callable[[Course], None],
+                     meta: Callable[[Course], str] | None = None) -> None:
     for child in frame.winfo_children():
         child.destroy()
 
     for index, course in enumerate(courses):
         row, col = divmod(index, COURSE_GRID_COLUMNS)
-        card = course_card(frame, course.title, lambda c=course: on_open(c))
+        card = course_card(frame, course.title, lambda c=course: on_open(c),
+                           meta(course) if meta else course.description, course.image_path)
         card.grid(
             row=row, column=col, padx=(0, config.PADDING), pady=(0, config.PADDING), sticky="nw"
         )
 
 
-# Course card
-def course_card(master, title: str, command=None) -> ctk.CTkButton:
-    width, height = COURSE_CARD_SIZE
-    card = ctk.CTkButton(
-        master,
-        text=title,
-        command=command,
-        width=width,
-        height=height,
-        corner_radius=config.RADIUS_CARD,
-        font=config.FONT_CARD_TITLE,
-        fg_color=config.COLOR_SURFACE_ALT,
-        hover_color=config.COLOR_HOVER,
-        text_color=config.COLOR_TEXT,
-        border_width=0,
-        border_color=config.COLOR_BORDER,
-    )
-    sketch(card, width=1.4, hover=True, hover_color=config.COLOR_ACCENT)
-    return card
+THUMB_COLORS = (config.COLOR_LEARN, config.COLOR_FLASHCARDS, config.COLOR_TEST)
+
+
+class CourseCard(ctk.CTkFrame):
+
+    def __init__(self, master, title: str, command=None, meta: str = "",
+                 image_path: str = "") -> None:
+        width, height = COURSE_CARD_SIZE
+        super().__init__(master, fg_color=config.COLOR_BLUE_MID, corner_radius=config.RADIUS_CARD,
+                         border_width=0, border_color=config.COLOR_BORDER, width=width,
+                         height=height, cursor="hand2")
+        self.pack_propagate(False)
+        self.command = command
+        card_face(self)
+        sketch(self, width=1.4, hover=True, hover_color=config.COLOR_ACCENT)
+        self.band = ctk.CTkFrame(self, corner_radius=14, height=64, border_width=0)
+        self.band.pack(fill="x", padx=12, pady=(12, 0))
+        self.band.pack_propagate(False)
+        # Course picture, else classroom icon
+        if image_path:
+            picture = _cover(_load(image_path), (width - 24, 64))
+            art = ctk.CTkImage(light_image=picture, dark_image=picture, size=(width - 24, 64))
+            self.mark = ctk.CTkLabel(self.band, text="", image=art, corner_radius=14)
+            self.mark.pack(fill="both", expand=True)
+        else:
+            self.mark = ImageIcon(self.band, config.CLASSROOM_FILE, 52)
+            self.mark.pack(side="left", padx=12)
+        self.title_label = ctk.CTkLabel(self, text="", font=(config.FONT_SANS_BOLD, 17, "bold"),
+                                        text_color=config.COLOR_TEXT, anchor="w", justify="left")
+        self.title_label.pack(fill="x", padx=16, pady=(10, 0))
+        self.meta_label = ctk.CTkLabel(self, text=meta, font=config.FONT_SMALL, anchor="w",
+                                       text_color=config.COLOR_TEXT_MUTED, height=18)
+        self.meta_label.pack(fill="x", padx=16)
+        self.text = ""
+        self.configure(text=title)
+        for part in (self, self.band, self.mark, self.title_label, self.meta_label):
+            part.bind("<Button-1>", lambda _e: self.invoke(), add="+")
+
+    def configure(self, require_redraw=False, **kwargs):
+        text = kwargs.pop("text", None)
+        color = kwargs.pop("text_color", None)
+        if kwargs or require_redraw:
+            super().configure(require_redraw=require_redraw, **kwargs)
+        if color is not None:
+            self.title_label.configure(text_color=color)
+        if text is not None:
+            self.text = text
+            self.title_label.configure(text=_clip(text, 24))
+            # Same title, same band tint
+            face = THUMB_COLORS[_thumb_pick(text)]
+            self.band.configure(fg_color=mix(face, config.COLOR_BG, 0.62))
+
+    config = configure
+
+    def cget(self, attribute_name: str):
+        if attribute_name == "text":
+            return self.text
+        if attribute_name == "text_color":
+            return self.title_label.cget("text_color")
+        return super().cget(attribute_name)
+
+    def invoke(self) -> None:
+        if self.command is not None:
+            self.command()
+
+
+# Crop picture to fill box
+def _cover(picture: Image.Image, box: tuple[int, int]) -> Image.Image:
+    ratio = max(box[0] / picture.width, box[1] / picture.height)
+    resized = picture.resize((round(picture.width * ratio), round(picture.height * ratio)))
+    left = (resized.width - box[0]) // 2
+    top = (resized.height - box[1]) // 2
+    return resized.crop((left, top, left + box[0], top + box[1]))
+
+
+# Same title, same thumbnail
+def _thumb_pick(title: str) -> int:
+    return sum(map(ord, title)) % len(THUMB_COLORS)
+
+
+def _clip(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+
+
+def course_card(master, title: str, command=None, meta: str = "",
+                image_path: str = "") -> CourseCard:
+    return CourseCard(master, title, command, _clip(meta, 34), image_path)
 
 
 def _load(path) -> Image.Image:
@@ -436,7 +738,29 @@ def image(file_name: str, size: tuple[int, int]) -> ctk.CTkImage:
     return ctk.CTkImage(light_image=picture, dark_image=picture, size=size)
 
 
-# Assignment paper icon
+# Picture icon like SketchIcon
+class ImageIcon(ctk.CTkLabel):
+
+    def __init__(self, master, file_name: str, size: float = 20) -> None:
+        picture = _load(config.ASSETS_DIR / file_name)
+        # Make pictures slightly larger
+        scale = (size + 4) / max(picture.size)
+        shape = (round(picture.width * scale), round(picture.height * scale))
+        self.picture = ctk.CTkImage(light_image=picture, dark_image=picture, size=shape)
+        super().__init__(master, text="", image=self.picture, width=size + 4, height=size + 4)
+
+    def set_color(self, color: str, background: str | None = None) -> None:
+        """Pictures keep their colours"""
+
+
+# Drawn or png icon
+def icon_mark(master, icon: str, size: float = 20, color: str = config.COLOR_ACCENT,
+              width: float = 1.6):
+    if icon.endswith(".png"):
+        return ImageIcon(master, icon, size)
+    return SketchIcon(master, icon, size=size, color=color, width=width)
+
+
 def assignment_icon(size: tuple[int, int] = (32, 32), overdue: bool = False) -> ctk.CTkImage:
     name = config.ASSIGNMENT_OVERDUE_ICON_FILE if overdue else config.ASSIGNMENT_ICON_FILE
     path = config.ASSETS_DIR / name

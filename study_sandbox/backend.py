@@ -6,7 +6,6 @@ from datetime import datetime, timezone
 
 from app.services import SupabaseError
 
-# Shared tables
 DB: dict = {}
 LOCK = threading.RLock()
 PASSWORD = "study"
@@ -24,7 +23,7 @@ def reset() -> None:
 reset()
 
 
-# Helpers
+# Shared helpers
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -169,7 +168,7 @@ def enroll_student(url, key, access_token, course_id, student_id):
     DB["enrollments"].add(pair)
 
 
-# Folders
+# Course folders
 def fetch_folders(url, key, access_token, course_id):
     return [{k: r[k] for k in ("id", "parent_id", "name")}
             for r in DB["folders"] if r["course_id"] == n(course_id)]
@@ -264,7 +263,7 @@ def save_grade(url, key, access_token, assignment_id, student_id, grade):
     raise SupabaseError("Only the course's teacher can grade this work.", 403, "42501")
 
 
-# Posts
+# Course posts
 def fetch_posts(url, key, access_token):
     ids = visible_course_ids(uid(access_token))
     rows = [{**r, "courses": {"title": course_title(r["course_id"])}}
@@ -309,6 +308,12 @@ def save_study_progress(url, key, access_token, plan_id, progress):
     for r in DB["plans"]:
         if r["id"] == n(plan_id):
             r["progress"] = progress
+
+
+def save_study_materials(url, key, access_token, plan_id, materials):
+    for r in DB["plans"]:
+        if r["id"] == n(plan_id):
+            r["materials"] = materials
 
 
 def delete_study_plan(url, key, access_token, plan_id):

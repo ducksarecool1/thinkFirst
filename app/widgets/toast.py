@@ -1,5 +1,3 @@
-# Reminder clock and pop-up
-
 import sys
 import tkinter as tk
 from collections.abc import Callable

@@ -1,5 +1,5 @@
 import tkinter as tk
-from datetime import date
+from datetime import date, datetime
 
 import customtkinter as ctk
 
@@ -25,11 +25,14 @@ from app.views.assignment_view import assignment_error_text
 from app.views.base_view import BaseView
 from app.widgets import ui
 from app.widgets.calendar import MonthCalendar
+from app.widgets.curtain import redraw_area
 from app.widgets.gradebook import Cell, Column, Gradebook, Row
-from app.widgets.sketch import TabBar, mix, sketch
+from app.widgets.nav_rail import NavRail
+from app.widgets.sketch import mix, sketch
 
 STUDY_TAB = "Study"
 TABS = (STUDY_TAB, "Updates", "Courses", "Grades")  # Study tab first
+TAB_ICONS = ("bolt", "note", config.CLASSROOM_FILE, "star")
 SIDE_WIDTH = 312
 SIDE_UPCOMING = 4  # Upcoming items before scroll
 BUBBLE_TAIL = 22
@@ -37,7 +40,6 @@ ROW_ICON = (30, 34)
 MARK_COLORS = {
     "overdue": config.COLOR_ERROR, "due": config.COLOR_ACCENT, "done": config.COLOR_BORDER,
 }
-# Missing table codes
 MISSING_TABLE = ("PGRST205", "42P01")
 NO_COURSES = "No courses yet"
 TEACHER_LEGEND = (
@@ -47,7 +49,6 @@ TEACHER_LEGEND = (
 STUDENT_LEGEND = "L handed in late.  Your course grade counts scored work only."
 
 
-# Course dashboard screen
 class CourseListView(BaseView):
 
     is_teacher = False
@@ -60,19 +61,37 @@ class CourseListView(BaseView):
         self.columnconfigure(0, weight=1)
         self.rowconfigure(0, weight=1)
 
+        self.columnconfigure(1, weight=1)
+        self.columnconfigure(0, weight=0)
+        # Left nav, main, calendar rail
+        self.tab_bar = NavRail(self, "Dashboard", list(zip(TABS, TAB_ICONS)), self._on_tab,
+                               selected=TABS.index("Updates"))
+        self.tab_bar.grid(row=0, column=0, sticky="ns", padx=(0, config.PADDING))
         self.main = ui.panel(self, strokes=2)
-        self.main.grid(row=0, column=0, sticky="nsew", padx=(0, config.PADDING))
+        self.main.grid(row=0, column=1, sticky="nsew", padx=(0, config.PADDING))
         self.side = ui.panel(self, width=SIDE_WIDTH)
-        self.side.grid(row=0, column=1, sticky="ns")
+        self.side.grid(row=0, column=2, sticky="ns")
         self.side.pack_propagate(False)
 
-        tab_shell = ui.panel(self.main, radius=26)
-        tab_shell.pack(anchor="w", padx=18, pady=(16, 10))
-        self.tab_bar = TabBar(tab_shell, TABS, self._on_tab, selected=TABS.index("Updates"))
-        self.tab_bar.pack(padx=(22, 16), pady=(10, 12))
+        head = ctk.CTkFrame(self.main, fg_color="transparent")
+        head.pack(fill="x", padx=24, pady=(18, 0))
+        self.greeting_label = ui.title_label(head, "", font=config.FONT_HEADING)
+        self.greeting_label.pack(anchor="w")
+        self.summary_label = ui.split_label(head, "")
+        self.summary_label.pack(anchor="w", pady=(2, 0))
+        tiles = ctk.CTkFrame(self.main, fg_color="transparent")
+        tiles.pack(fill="x", padx=24, pady=(14, 4))
+        self.stat_values: dict[str, ctk.CTkLabel] = {}
+        for key, note, icon in self.stat_cards():
+            tile, value, _note = ui.stat_tile(tiles, icon, note)
+            tile.pack(side="left", padx=(0, 12), fill="x", expand=True)
+            self.stat_values[key] = value
+        self.section_label = ui.split_label(self.main, "Updates", muted=False,
+                                            font=config.FONT_CARD_TITLE)
+        self.section_label.pack(anchor="w", padx=24, pady=(12, 6))
 
         self.tab_area = ctk.CTkFrame(self.main, fg_color="transparent")
-        self.tab_area.pack(fill="both", expand=True, padx=(20, 14), pady=(0, 16))
+        self.tab_area.pack(fill="both", expand=True, padx=(24, 14), pady=(0, 16))
         # Study tab opens screen
         self.tab_frames = {
             name: ctk.CTkFrame(self.tab_area, fg_color="transparent")
@@ -88,17 +107,24 @@ class CourseListView(BaseView):
         self.updates_list = ui.scrollable(updates)
         self.updates_list.pack(fill="both", expand=True)
         self.updates_empty = ui.EmptyState(updates, self.empty_picture)
-        self.updates_pencil = ui.loader(updates, "Catching up")
+        self.updates_pencil = ui.loader(updates, "Loading updates")
 
         courses_tab = self.tab_frames["Courses"]
-        courses_bar = ctk.CTkFrame(courses_tab, fg_color="transparent")
+        courses_bar = ctk.CTkFrame(courses_tab, fg_color="transparent", height=1)
         courses_bar.pack(fill="x", pady=(0, 8))
         self.courses_label = ui.heading_label(courses_bar, self.courses_heading)
-        self.courses_label.pack(side="left")
+        # Section label names the tab
         self.build_course_actions(courses_bar)
         self.courses_message = ui.body_label(courses_tab, muted=True)
         self.courses_frame = ui.scrollable(courses_tab)
         self.courses_frame.pack(fill="both", expand=True)
+        self.courses_fill = ui.fill_under(
+            self.courses_frame, "board" if self.is_teacher else "stack",
+            "Make something for your classes" if self.is_teacher else "Study for a class",
+            [("Make a study set", lambda: self._new_study("CreateStudySetView")),
+             ("Open Study", self._open_study)] if self.is_teacher else
+            [("Plan for a test", lambda: self._new_study("CreateStudyPlanView")),
+             ("Make a study set", lambda: self._new_study("CreateStudySetView"))])
         self.courses_empty = ui.EmptyState(courses_tab, self.empty_picture, *self.empty_action())
         self.courses_pencil = ui.loader(courses_tab, "Loading courses")
 
@@ -145,10 +171,10 @@ class CourseListView(BaseView):
         self.books: list = []
         self._book_labels: dict[str, int] = {}
         self._activity_ready = False
+        self._update_count = 0
         self._load_id = 0
         self._activity_id = 0
 
-    # Teacher post composer
     def _build_composer(self, master) -> None:
         self.composer = ctk.CTkFrame(
             master, fg_color="transparent", corner_radius=config.RADIUS_CARD, border_width=0,
@@ -177,19 +203,21 @@ class CourseListView(BaseView):
         self.post_error.pack(side="left", fill="x")
         self._post_courses: dict[str, Course] = {}
 
+    # Summary card key, note, icon
+    def stat_cards(self) -> tuple:
+        return (("courses", "courses", config.CLASSROOM_FILE), ("upcoming", "due soon", "calendar"),
+                ("overdue", "overdue", "clipboard"), ("updates", "new updates", "note"))
+
     def build_course_actions(self, bar) -> None:
         """New course action"""
 
-    # Empty list action
     def empty_action(self) -> tuple:
         return ()
 
     def _build_side(self) -> None:
-        title = ctk.CTkLabel(
-            self.side, text="[Calendar]:", font=config.FONT_TITLE, text_color=config.COLOR_TEXT,
-            cursor="hand2",
-        )
-        title.pack(anchor="w", padx=18, pady=(12, 0))
+        title = ui.title_label(self.side, "Calendar", font=config.FONT_HEADING)
+        title.configure(cursor="hand2")
+        title.pack(anchor="w", padx=18, pady=(14, 0))
         title.bind("<Button-1>", lambda _e: self._open_calendar())
 
         self.side_calendar = MonthCalendar(
@@ -202,6 +230,8 @@ class CourseListView(BaseView):
         self.calendar_btn.pack(side="bottom", anchor="w", padx=14, pady=(0, 12))
         events = ui.scrollable(self.side)
         events.pack(fill="both", expand=True, padx=(6, 4), pady=(4, 4))
+        self.side_fill = ui.fill_under(events, "check", "Nothing else coming up", size=56,
+                                       wrap=220)
         self.day_heading = ctk.CTkLabel(
             events, text="", font=config.FONT_CARD_TITLE, text_color=config.COLOR_TEXT, anchor="w",
         )
@@ -228,21 +258,38 @@ class CourseListView(BaseView):
         self.app.home_dashboard = type(self).__name__
         user = self.app.current_user or "Guest"
         self.app.set_status(f"Signed in as {user}")
+        hour = datetime.now().hour
+        part = "morning" if hour < 12 else "afternoon" if hour < 18 else "evening"
+        self.greeting_label.configure(text=f"Good {part}, {self.app.current_user or 'there'}")
         self._load_courses()
         self._load_activity()
+
+    def _open_study(self) -> None:
+        self.app.views["StudyView"].open_for(type(self).__name__, self.is_teacher)
+
+    # Straight into making something
+    def _new_study(self, name: str) -> None:
+        if name == "CreateStudyPlanView":
+            self.app.views[name].open_for(self.courses, back_view=type(self).__name__)
+        else:
+            self.app.views[name].open_for(back_view=type(self).__name__)
 
     def _on_tab(self, index: int) -> None:
         if TABS[index] == STUDY_TAB:
             # Reset underline on return
             self.tab_bar.select(self._tab_index, notify=False)
-            self.app.views["StudyView"].open_for(type(self).__name__, self.is_teacher)
+            self._open_study()
             return
-        self._tab_index = index
-        for frame in self.tab_frames.values():
-            frame.pack_forget()
+        back, self._tab_index = index < self._tab_index, index
         shown = self.tab_frames[TABS[index]]
-        shown.pack(fill="both", expand=True)
-        self.app.animator.play_entrance(shown)
+
+        def change() -> None:
+            self._show_section_label()
+            for frame in self.tab_frames.values():
+                frame.pack_forget()
+            shown.pack(fill="both", expand=True)
+
+        redraw_area(shown.master, change, entrance=shown, back=back)
         self.app.set_status(TABS[index])
 
     def _open_calendar(self) -> None:
@@ -272,7 +319,7 @@ class CourseListView(BaseView):
             return
         if error is not None:
             self._show_courses([], course_error_text(error))
-            self.app.set_status("Could not load courses")
+            self.app.set_status("Couldn't load courses")
             return
         courses = [Course.from_row(row) for row in rows or []]
         self._show_courses(courses, "" if courses else self.empty_text)
@@ -286,9 +333,21 @@ class CourseListView(BaseView):
         ui.show_body(self.courses_frame._parent_frame, self.courses_empty,
                      message if message == self.empty_text else "", self.courses_message,
                      pencil=self.courses_pencil, loading=loading)
-        ui.fill_course_grid(self.courses_frame, courses, self._on_open_course)
+        ui.fill_course_grid(self.courses_frame, courses, self._on_open_course, self._course_meta)
+        self._fill_stats()
         if self.is_teacher:
             self._sync_composer()
+
+    # Card meta line
+    def _course_meta(self, course: Course) -> str:
+        if not self._activity_ready:
+            return course.description
+        work = [a for a in self.assignments if a.course_id == course.id]
+        assigned, _overdue = activity.calendar_lists(work, self.submissions, self.is_teacher)
+        parts = [f"{len(work)} assignment{'' if len(work) == 1 else 's'}"]
+        if assigned:
+            parts.append(f"{len(assigned)} due soon")
+        return "  |  ".join(parts)
 
     def _on_open_course(self, course: Course) -> None:
         self.app.views["CourseView"].set_course(course, back_view=type(self).__name__)
@@ -316,7 +375,7 @@ class CourseListView(BaseView):
             submissions = fetch_all_submissions(url, key, token)
             students = fetch_students(url, key, token) if is_teacher else []
             enrollments = fetch_enrollments(url, key, token) if is_teacher else []
-            # Survive missing posts table
+            # older projects may not have the posts table yet
             try:
                 posts = fetch_posts(url, key, token)
             except SupabaseError as exc:
@@ -346,6 +405,8 @@ class CourseListView(BaseView):
         self.posts = [Post.from_row(row) for row in post_rows or []]
         self._activity_ready = True
         self._show_activity("")
+        ui.fill_course_grid(self.courses_frame, self.courses, self._on_open_course,
+                            self._course_meta)
         if self.is_teacher:
             self._sync_composer()
 
@@ -353,6 +414,42 @@ class CourseListView(BaseView):
         self._fill_updates(message)
         self._fill_grades(message)
         self._fill_calendar(message)
+        self._fill_stats()
+
+    # Summary cards and counts
+    def stat_numbers(self) -> dict[str, int]:
+        assigned, overdue = activity.calendar_lists(
+            self.assignments, self.submissions, self.is_teacher
+        )
+        return {"courses": len(self.courses), "upcoming": len(assigned),
+                "overdue": len(overdue), "updates": self._update_count}
+
+    def _fill_stats(self) -> None:
+        ready = self._activity_ready
+        numbers = self.stat_numbers()
+        for key, label in self.stat_values.items():
+            if key != "courses" and not ready:
+                ui.show_stat(label, "–", text_color=config.COLOR_TEXT)
+                continue
+            value = numbers.get(key, 0)
+            warn = key == "overdue" and value
+            ui.show_stat(label, str(value), text_color=config.COLOR_ERROR if warn
+                         else config.COLOR_ACCENT if value else config.COLOR_TEXT_MUTED)
+        today = date.today()
+        overdue = numbers.get("overdue", 0) if ready else 0
+        summary = [f"{today:%A}, {today:%B} {today.day}"]
+        if overdue:
+            summary.append(f"{overdue} overdue, start there")
+        self.summary_label.configure(text=" | ".join(summary))
+        self.tab_bar.set_count(TABS.index("Updates"), self._update_count if ready else None)
+        self.tab_bar.set_count(TABS.index("Courses"), len(self.courses))
+        self._show_section_label()
+
+    def _show_section_label(self) -> None:
+        name = TABS[self._tab_index]
+        count = {"Updates": self._update_count if self._activity_ready else 0,
+                 "Courses": len(self.courses)}.get(name)
+        self.section_label.configure(text=f"{name} | {count}" if count else name)
 
     def _fill_updates(self, message: str) -> None:
         for child in self.updates_list.winfo_children():
@@ -360,6 +457,7 @@ class CourseListView(BaseView):
         updates = [] if message else activity.build_updates(
             self.assignments, self.submissions, self.names, self.is_teacher, self.posts
         )
+        self._update_count = len(updates)
         empty = "" if message or updates else self.no_updates_text
         loading = message == LOADING
         self.updates_message.configure(text="" if loading else message or empty)
@@ -440,9 +538,9 @@ class CourseListView(BaseView):
             self.post_course_var.set(values[0])
         session = self.app.session or {}
         if session.get("offline"):
-            reason = "Posting needs a real account."
+            reason = "Log in with a real account to post."
         elif self.posts_missing:
-            reason = "Posting is not set up yet. Run supabase/create_posts_table.sql in Supabase."
+            reason = "Posting isn't set up yet. Run supabase/create_posts_table.sql in Supabase."
         elif not labels:
             reason = "Make a course first, then post updates to it."
         else:
@@ -475,7 +573,7 @@ class CourseListView(BaseView):
         ui.set_enabled(self.post_btn, True)
         if error is not None or row is None:
             self.post_error.configure(text=post_error_text(error, "post to this course"))
-            self.app.set_status("Could not post")
+            self.app.set_status("Couldn't post")
             return
         post = Post.from_row(row)
         post.course_title = post.course_title or course.title
@@ -484,7 +582,6 @@ class CourseListView(BaseView):
         self.app.set_status(f"Posted to {course.title}")
         self._fill_updates("")
 
-    # Two-click delete
     def _ask_delete(self, button, post: Post) -> None:
         if not getattr(button, "_armed", False):
             button._armed = True
@@ -549,7 +646,6 @@ class CourseListView(BaseView):
         index = self._book_labels.get(self.grades_course_var.get())
         return self.books[index] if index is not None else None
 
-    # Show gradebook
     def _show_book(self, message: str = "") -> None:
         book = self.current_book()
         empty = ""
@@ -623,7 +719,6 @@ class CourseListView(BaseView):
             text=f"Course grade {standing.text()}" if standing.text() else "No scores yet"
         )
 
-    # Save typed grade
     def _on_grade_edit(self, key, text: str):
         assignment_id, student_id = key
         assignment = next((a for a in self.assignments if a.id == assignment_id), None)
@@ -658,7 +753,7 @@ class CourseListView(BaseView):
     def _on_grade_saved(self, submission: Submission, grade, error: SupabaseError | None) -> None:
         if error is not None:
             self.grades_error.configure(text=assignment_error_text(error, "grade this work"))
-            self.app.set_status("Could not save the score")
+            self.app.set_status("Couldn't save the score")
         else:
             submission.grade = grade
             self.app.set_status("Score saved")
@@ -719,7 +814,6 @@ class CourseListView(BaseView):
             heading.pack(anchor="w", padx=6, pady=(8, 0))
             rows.pack(fill="x")
 
-    # Add calendar row
     def _add_calendar_row(
         self, frame, assignment: Assignment, state: str, with_date: bool = False
     ) -> None:
@@ -773,7 +867,6 @@ LOADING = "Loading..."  # Pencil stand-in text
 OFFLINE_TEXT = "The testteach login is offline, so no courses load. Use a real account for data."
 
 
-# Course error message
 def course_error_text(error: SupabaseError) -> str:
     if error.status == 401:
         return "Your session has expired. Log out and sign in again."
@@ -786,7 +879,7 @@ def course_error_text(error: SupabaseError) -> str:
 
 def post_error_text(error: SupabaseError | None, action: str) -> str:
     if error is not None and error.code in MISSING_TABLE:
-        return "Posting is not set up yet. Run supabase/create_posts_table.sql in Supabase."
+        return "Posting isn't set up yet. Run supabase/create_posts_table.sql in Supabase."
     return assignment_error_text(error, action)
 
 
@@ -795,7 +888,6 @@ def short_date(assignment: Assignment) -> str:
     return f"{local:%b} {local.day}"
 
 
-# Gradebook cell text
 def teacher_cell(mark: activity.Mark) -> Cell:
     late = "L" if mark.late else ""
     key = (mark.assignment.id, mark.student_id)

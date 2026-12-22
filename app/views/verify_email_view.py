@@ -13,7 +13,6 @@ CODE_LENGTH = 6
 BOX_SIZE = (150, 170)
 
 
-# Six-digit code screen
 class VerifyEmailView(BaseView):
 
     def build(self) -> None:
@@ -23,7 +22,7 @@ class VerifyEmailView(BaseView):
 
         body = ctk.CTkFrame(self, fg_color="transparent")
         body.pack(fill="x", expand=True)
-        ui.note_label(body, "We need to verify that this email is yours:").pack(
+        ui.note_label(body, "Confirm that this email is yours:").pack(
             anchor="w", padx=12
         )
         self.sent_to_label = RichText(body, font=config.FONT_TITLE, width=900)
@@ -77,13 +76,12 @@ class VerifyEmailView(BaseView):
 
     def _show_sent_to(self) -> None:
         self.sent_to_label.set_runs([
-            ("A ", config.COLOR_TEXT),
+            ("We sent a ", config.COLOR_TEXT),
             (f"{CODE_LENGTH} digit code", config.COLOR_ACCENT),
-            (" has been sent to ", config.COLOR_TEXT),
+            (" to ", config.COLOR_TEXT),
             (self.email, config.COLOR_ACCENT),
         ])
 
-    # Spread code to boxes
     def _spread_code(self) -> None:
         # Stop trace ping-pong
         if self._syncing:
@@ -170,7 +168,7 @@ class VerifyEmailView(BaseView):
                 ui.mark_invalid(*self.code_boxes)
             return
         if result is None:
-            self._show_error("Could not confirm the email.")
+            self._show_error("Couldn't confirm the email.")
             return
 
         session, profile = result

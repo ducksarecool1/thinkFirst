@@ -1,13 +1,11 @@
-# Markdown study text widget
-
 import tkinter as tk
 from collections.abc import Callable
 
 import customtkinter as ctk
 
 from app import config
-from app.mathtext import Block, parse
-from app.widgets.graph_view import DiagramView, GraphView
+from app.mathtext import PICTURES, Block, parse
+from app.widgets.graph_view import DiagramView, FigureView, GraphView
 from app.widgets.sketch import background_of, font_for
 
 # Math font, not Cambria Math
@@ -71,7 +69,7 @@ class Markdown(ctk.CTkFrame):
         self.text = ""
         self._click: Callable[[], None] | None = None
         self.text_widgets: list[_TextRun] = []
-        self.pictures_shown: list[GraphView | DiagramView] = []
+        self.pictures_shown: list[GraphView | DiagramView | FigureView] = []
         self.set(text)
 
     def cget(self, key):
@@ -98,8 +96,7 @@ class Markdown(ctk.CTkFrame):
         self.pictures_shown = []
         group: list[Block] = []
         for block in parse(self.text):
-            if block.kind in TEXT_KINDS or (not self.pictures and block.kind in ("graph",
-                                                                                   "diagram")):
+            if block.kind in TEXT_KINDS or (not self.pictures and block.kind in PICTURES):
                 group.append(block)
                 continue
             self._text_group(group)
@@ -110,15 +107,13 @@ class Markdown(ctk.CTkFrame):
             self.bind_click(self._click)
 
     def has_pictures(self) -> bool:
-        return any(block.kind in ("graph", "diagram") for block in parse(self.text))
+        return any(block.kind in PICTURES for block in parse(self.text))
 
-    # Bind click to text
     def bind_click(self, callback: Callable[[], None]) -> None:
         self._click = callback
         for widget in [self, *self.text_widgets]:
             widget.bind("<Button-1>", lambda _e: callback(), add="+")
 
-    # Text
     def _fonts(self, widget) -> dict:
         family, size = self.font_spec[0], self.font_spec[1]
         handwritten = family == config.FONT_HANDWRITTEN
@@ -159,6 +154,7 @@ class Markdown(ctk.CTkFrame):
                              foreground=config.COLOR_ACCENT_SOFT)
         widget.tag_configure("math", font=fonts["math"])
         widget.tag_configure("strike", overstrike=True)
+        widget.tag_configure("underline", underline=True)
         widget.tag_configure("mathblock", font=fonts["mathblock"], justify="center",
                              spacing1=6, spacing3=6)
         widget.tag_configure("quote", foreground=config.COLOR_TEXT_MUTED, lmargin1=14,
@@ -188,7 +184,7 @@ class Markdown(ctk.CTkFrame):
                 base.append("quote")
             elif block.kind == "math":
                 base.append("mathblock")
-            elif block.kind in ("graph", "diagram"):  # Pictures off
+            elif block.kind in PICTURES:  # Pictures off
                 widget.insert("end", f"({block.kind})", (*base, "muted"))
                 continue
             for run in block.runs:
@@ -200,7 +196,7 @@ class Markdown(ctk.CTkFrame):
                     tags.append("bold")
                 elif "italic" in styles:
                     tags.append("italic")
-                for style in ("code", "math", "strike"):
+                for style in ("code", "math", "strike", "underline"):
                     if style in styles and block.kind != "math":
                         tags.append(style)
                 widget.insert("end", run.text, tuple(tags))
@@ -208,7 +204,6 @@ class Markdown(ctk.CTkFrame):
         widget.configure(state="normal")
         widget.fit()
 
-    # Pictures and code
     def _height(self) -> dict:
         return {} if self.picture_height is None else {"height": self.picture_height}
 
@@ -221,9 +216,13 @@ class Markdown(ctk.CTkFrame):
             view = DiagramView(self, block.source, **self._height())
             view.pack(fill="x", pady=6)
             self.pictures_shown.append(view)
+        elif block.kind == "figure":
+            view = FigureView(self, block.source, **self._height())
+            view.pack(fill="x", pady=6)
+            self.pictures_shown.append(view)
         elif block.kind == "rule":
             tk.Frame(self, height=1, bg=config.COLOR_BORDER).pack(fill="x", pady=8)
-        else:  # Code
+        else:
             box = ctk.CTkFrame(self, fg_color=config.COLOR_SURFACE_ALT, corner_radius=10)
             box.pack(fill="x", pady=4)
             holder = tk.Frame(box, bg=config.COLOR_SURFACE_ALT, height=20)

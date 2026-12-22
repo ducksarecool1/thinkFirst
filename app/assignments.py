@@ -81,13 +81,12 @@ class Submission:
         return self.grade / assignment.points * 100
 
 
-# Parse grade text
 def parse_grade(text: str, points: float) -> float | None:
     try:
         value = float(text.strip())
     except ValueError:
         return None
-    if value != value or value < 0 or value > points:  # Catch NaN
+    if value != value or value < 0 or value > points:  # NaN fails every comparison but this one
         return None
     return round(value, 2)
 
@@ -96,13 +95,11 @@ def format_number(value: float) -> str:
     return f"{value:g}" if value == int(value) else f"{value:.2f}".rstrip("0")
 
 
-# Format grade
 def format_grade(grade: float, points: float) -> str:
     percent = grade / points * 100 if points > 0 else 0
     return f"{format_number(grade)}/{format_number(points)} ({percent:.1f}%)"
 
 
-# Summarize grades
 def grade_summary(submissions: list[Submission], assignment: Assignment) -> str:
     grades = [s.grade for s in submissions if s.grade is not None]
     if not grades:
@@ -115,16 +112,14 @@ def grade_summary(submissions: list[Submission], assignment: Assignment) -> str:
     )
 
 
-# Parse Postgres timestamp
 def parse_timestamp(text: str) -> datetime:
-    # Older Python Z workaround
+    # fromisoformat only accepts a trailing Z from Python 3.11 on
     value = datetime.fromisoformat(text.replace("Z", "+00:00"))
     if value.tzinfo is None:
         value = value.astimezone()
     return value.astimezone()
 
 
-# Parse due time
 def parse_due_time(text: str) -> time | None:
     match = re.fullmatch(r"\s*(\d{1,2}):(\d{2})\s*", text)
     if not match:
@@ -139,21 +134,18 @@ def local_due_at(day: date, at: time) -> datetime:
     return datetime.combine(day, at).astimezone()
 
 
-# Format 12-hour time
 def format_time(value: datetime) -> str:
-    # No %-I on Windows
+    # strftime has no %-I on Windows
     hour = value.strftime("%I").lstrip("0") or "12"
     return f"{hour}:{value:%M %p}"
 
 
-# Format due date
 def format_due(value: datetime) -> str:
     local = value.astimezone()
     hour = local.strftime("%I").lstrip("0") or "12"
     return f"{local:%a %b} {local.day}, {hour}:{local:%M %p}"
 
 
-# Storage-safe file name
 def safe_file_name(name: str) -> str:
     cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", name).strip("._")
     return cleaned[:120] or "file"
@@ -163,7 +155,6 @@ def submission_path(course_id: str, assignment_id: str, student_id: str, file_na
     return f"{course_id}/{assignment_id}/{student_id}/{safe_file_name(file_name)}"
 
 
-# Validate assignment form
 def assignment_form_problem(
     title: str, instructions: str, day: date | None, due_time: str, now: datetime | None = None
 ) -> tuple[str, str] | None:
@@ -182,5 +173,5 @@ def assignment_form_problem(
     if at is None:
         return "Type the due time as hours and minutes, like 23:59.", "time"
     if local_due_at(day, at) <= (now or datetime.now().astimezone()):
-        return "Pick a due date and time that has not passed yet.", "date"
+        return "Pick a due date and time in the future.", "date"
     return None

@@ -17,7 +17,8 @@ from app.study_sets import (
 )
 from app.widgets import ui
 from app.widgets.markdown import Markdown
-from app.widgets.sketch import Animator, background_of, ease_out_expo, mix, sketch
+from app.widgets.rich_text import FormatBar, RichText
+from app.widgets.sketch import Animator, SketchBar, ease_out_expo, mix, sketch
 
 CARD_HEIGHT = 250
 PICTURE_CARD_HEIGHT = 400
@@ -46,14 +47,12 @@ class SetHost(Protocol):
     def open_mode(self, mode: str) -> None: ...
 
 
-def progress_bar(master, height: int = 10) -> ctk.CTkProgressBar:
-    bar = ctk.CTkProgressBar(master, height=height, corner_radius=height // 2,
-                             fg_color=config.COLOR_SURFACE_ALT, progress_color=config.COLOR_ACCENT)
+def progress_bar(master, height: int = 10) -> SketchBar:
+    bar = SketchBar(master, height=height)
     bar.set(0)
     return bar
 
 
-# Pop-in message
 def pop(label: ctk.CTkLabel, text: str, color: str) -> None:
     label.configure(text=text, text_color=color)
     if not settings.current.animations:
@@ -68,38 +67,22 @@ def pop(label: ctk.CTkLabel, text: str, color: str) -> None:
 
 
 # Three-part mastery bar
-class MasteryBar(tk.Canvas):
+class MasteryBar(SketchBar):
 
     def __init__(self, master, height: int = 12) -> None:
-        super().__init__(master, height=height, bg=background_of(master), highlightthickness=0,
-                         bd=0)
-        self.parts = (0, 0, 0)
-        self.bind("<Configure>", lambda _e: self._draw(), add="+")
+        super().__init__(master, height=height)
+        self.counts = (0, 0, 0)
 
     def set(self, new: int, familiar: int, mastered: int) -> None:
-        self.parts = (new, familiar, mastered)
-        self._draw()
-
-    def _draw(self) -> None:
-        self.delete("all")
-        width, height = self.winfo_width(), self.winfo_height()
-        total = sum(self.parts)
-        self.create_rectangle(0, 0, width, height, fill=config.COLOR_SURFACE_ALT, outline="")
-        if not total or width < 4:
+        self.counts = (new, familiar, mastered)
+        total = new + familiar + mastered
+        if not total:
+            self.set_parts([])
             return
-        new, familiar, mastered = self.parts
-        x = 0.0
-        for count, color in ((mastered, config.COLOR_ACCENT),
-                             (familiar, mix(config.COLOR_ACCENT, config.COLOR_BG, 0.55))):
-            w = width * count / total
-            if w > 0:
-                self.create_rectangle(x, 0, x + w, height, fill=color, outline="")
-            x += w
+        self.set_parts([(mastered / total, config.COLOR_ACCENT),
+                        (familiar / total, mix(config.COLOR_ACCENT, config.COLOR_BG, 0.55))])
 
 
-# Flashcards mode
-
-# Flipping card
 class FlipCard(ctk.CTkFrame):
 
     def __init__(self, master, on_click: Callable[[], None], on_star: Callable[[], None]) -> None:
@@ -144,7 +127,6 @@ class FlipCard(ctk.CTkFrame):
                                 text_color=config.COLOR_ACCENT if starred
                                 else config.COLOR_TEXT_MUTED)
 
-    # Flip card over
     def turn(self, swap: Callable[[], None]) -> None:
         if not settings.current.animations or self._turning:
             swap()
@@ -192,9 +174,9 @@ class SetFlashcards(ctk.CTkFrame):
         self.starred_box.pack(side="right", padx=12)
 
         self.card = FlipCard(self, self.flip, self.toggle_star)
-        self.card.pack(fill="x", pady=(10, 8))
+        self.card.pack(fill="both", expand=True, pady=(10, 8))
 
-        # Editor boxes built on first edit
+        # Build editors on first edit
         self.editor = ctk.CTkFrame(self, fg_color="transparent")
         self.term_box = None
 
@@ -236,8 +218,6 @@ class SetFlashcards(ctk.CTkFrame):
         ui.secondary_button(done_buttons, "Learn these", lambda: host.open_mode("learn"),
                             width=120).pack(side="left", padx=8)
         self.restart()
-
-    # Run a pass
 
     def restart(self) -> None:
         self._log_session()
@@ -304,12 +284,11 @@ class SetFlashcards(ctk.CTkFrame):
             return False
         return True
 
-    # Edit card
-
-    # Build card editor
     def _build_editor(self) -> None:
-        self.term_box = ui.textbox(self.editor, 70)
-        self.definition_box = ui.textbox(self.editor, 90)
+        self.term_box = RichText(self.editor, 70)
+        self.definition_box = RichText(self.editor, 90)
+        FormatBar(self.editor, [self.term_box, self.definition_box], headings=False).pack(
+            fill="x")
         ui.body_label(self.editor, "Term", muted=True, font=config.FONT_SMALL).pack(anchor="w")
         self.term_box.pack(fill="x")
         ui.body_label(self.editor, "Definition", muted=True,
@@ -344,7 +323,7 @@ class SetFlashcards(ctk.CTkFrame):
         self.editing = False
         self.editor.pack_forget()
         if not self.card.winfo_manager():
-            self.card.pack(fill="x", pady=(10, 8), after=self.count_label.master)
+            self.card.pack(fill="both", expand=True, pady=(10, 8), after=self.count_label.master)
 
     def _save_edit(self) -> None:
         if self.run is None or self.run.current is None:
@@ -364,8 +343,6 @@ class SetFlashcards(ctk.CTkFrame):
 
         self.host.edit_item(item, term, definition, done)
 
-    # Draw card
-
     def _show(self) -> None:
         run = self.run
         assert run is not None
@@ -382,7 +359,7 @@ class SetFlashcards(ctk.CTkFrame):
                 title, text = "No cards yet", "Add a term to this set to start studying it."
             elif self.starred_var.get() and run.rated == 0 and not run.order:
                 title, text = "No starred cards", ("Star a card (S, or the star in its corner) "
-                                                   "to study just the hard ones.")
+                                                   "to study it here.")
             else:
                 title = "Pass done"
                 text = (f"You remembered {run.remembered} card"
@@ -394,7 +371,7 @@ class SetFlashcards(ctk.CTkFrame):
             self.status_label.configure(text="")
             return
         if not self.editing:
-            self.card.pack(fill="x", pady=(10, 8), after=self.count_label.master)
+            self.card.pack(fill="both", expand=True, pady=(10, 8), after=self.count_label.master)
         self.controls.pack(fill="x", after=self.card if not self.editing else self.editor)
         item = run.current
         assert item is not None
@@ -430,8 +407,6 @@ def _short(p: ItemProgress) -> str:
     text = next_review_text(p)
     return text.replace("Again in ", "").replace("Due now", "now")
 
-
-# Learn mode
 
 class SetLearn(ctk.CTkFrame):
     def __init__(self, master, items: list[StudyItem], progress: dict[str, ItemProgress],
@@ -490,8 +465,6 @@ class SetLearn(ctk.CTkFrame):
         self.typed_var = tk.StringVar()
         self.typed_entry: ctk.CTkEntry | None = None
         self.advance()
-
-    # Question flow
 
     def leave(self) -> None:
         if self._answered:
@@ -627,8 +600,6 @@ class SetLearn(ctk.CTkFrame):
         self.run.round_number = 0
         self.advance()
 
-    # Answer checking
-
     def pick(self, choice: str) -> None:
         q = self.question
         if q is None or q.kind != "mc" or self.actions.winfo_manager():
@@ -637,9 +608,9 @@ class SetLearn(ctk.CTkFrame):
         for button in self.choice_buttons:
             value = button._choice
             if value == q.answer:
-                button.configure(border_color=config.COLOR_ACCENT, text_color=config.COLOR_ACCENT)
+                ui.mark_choice(button, True)
             elif value == choice:
-                button.configure(border_color=config.COLOR_ERROR, text_color=config.COLOR_ERROR)
+                ui.mark_choice(button, False)
                 button._sketch.kick(1.0)
             ui.set_enabled(button, False)
         self._apply(q, right, choice)
@@ -651,9 +622,9 @@ class SetLearn(ctk.CTkFrame):
         right = value == q.statement_true
         for button in self.choice_buttons:
             if button._choice == q.statement_true:
-                button.configure(border_color=config.COLOR_ACCENT, text_color=config.COLOR_ACCENT)
+                ui.mark_choice(button, True)
             elif button._choice == value:
-                button.configure(border_color=config.COLOR_ERROR, text_color=config.COLOR_ERROR)
+                ui.mark_choice(button, False)
             ui.set_enabled(button, False)
         given = q.statement if value else f"not: {q.statement}"
         self._apply(q, right, given)
@@ -775,8 +746,6 @@ class SetLearn(ctk.CTkFrame):
         return False
 
 
-# Practice test mode
-
 class SetTest(ctk.CTkFrame):
     def __init__(self, master, items: list[StudyItem], progress: dict[str, ItemProgress],
                  host: SetHost, last_score: float | None = None) -> None:
@@ -802,8 +771,6 @@ class SetTest(ctk.CTkFrame):
         self._build_taking()
         self._build_results()
         self.show_setup()
-
-    # Test setup
 
     def _build_setup(self) -> None:
         s = self.setup
@@ -892,8 +859,6 @@ class SetTest(ctk.CTkFrame):
     def _local(self, options: dict) -> list[TestQuestion]:
         return build_test(self.items, options["count"], options["types"],
                           focus_item_ids=set(options.get("focus_ids") or []))
-
-    # Take the test
 
     def _build_taking(self) -> None:
         t = self.taking
@@ -1048,8 +1013,6 @@ class SetTest(ctk.CTkFrame):
 
         self.host.ask_grade(q.prompt, q.answer_text, q.accepted, str(result.response or ""),
                             judged)
-
-    # Test results
 
     def _build_results(self) -> None:
         r = self.results_view

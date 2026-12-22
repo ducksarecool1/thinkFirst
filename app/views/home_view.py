@@ -6,6 +6,7 @@ from app import config, saved_session, settings
 from app.services import SupabaseError, fetch_profile, refresh_session, sign_in
 from app.views.base_view import BaseView
 from app.widgets import ui
+from app.widgets.curtain import redraw_area
 from app.widgets.sketch import (
     ArrowNote, LogoMark, RichText, SketchSwitch, WavyDivider, hop, sketch,
 )
@@ -14,7 +15,6 @@ ROLE_VIEWS = {
     "student": "DashboardView",
     "teacher": "TeacherDashboardView",
 }
-# Offline debug teacher login
 DEBUG_TEACHER_LOGIN = ("testteach", "testteach")
 DEBUG_TEACHER_SESSION = {
     "access_token": "debug-testteach", "user": {"id": "debug-testteach"}, "offline": True,
@@ -28,7 +28,6 @@ ICON_ROW_HEIGHT = 140 + HOP_ROOM
 FORM_WIDTH = 440
 
 
-# Role choice card
 class RoleCard(ctk.CTkFrame):
 
     def __init__(self, master, role: str, command, icon) -> None:
@@ -180,11 +179,16 @@ class HomeView(BaseView):
             (self.choose_page, self.login_page) if step == "choose"
             else (self.login_page, self.choose_page)
         )
-        hidden.pack_forget()
-        shown.pack(fill="both", expand=True)
+
+        def change() -> None:
+            hidden.pack_forget()
+            shown.pack(fill="both", expand=True)
+
         if self.app.current_view == "HomeView":
+            redraw_area(self, change, entrance=shown, back=step == "choose")
             self.app.refresh_chrome()
-            self.app.animator.play_entrance(shown)
+        else:
+            change()
         if step == "login":
             self.email_entry.focus_set()
 
@@ -228,7 +232,6 @@ class HomeView(BaseView):
         if self.step == "login":
             self.email_entry.focus_set()
 
-    # Restore saved session
     def restore_saved_session(self) -> None:
         token = saved_session.load()
         if token is None:
@@ -240,7 +243,7 @@ class HomeView(BaseView):
     def _on_restore_done(self, result: tuple[dict, dict] | None, error: SupabaseError | None) -> None:
         ui.set_enabled(self.login_btn, True)
         if error is not None:
-            # Keep token on network errors
+            # no status means a network problem, so the saved token may still be good
             if error.status is not None:
                 saved_session.clear()
                 self._show_login_error("Your saved sign-in has expired. Log in again.")
@@ -309,7 +312,7 @@ class HomeView(BaseView):
             return
 
         if result is None:
-            self._show_login_error("Login failed.")
+            self._show_login_error("Couldn't log in.")
             return
 
         session, profile = result
@@ -332,7 +335,7 @@ class HomeView(BaseView):
 
     def _show_login_error(self, text: str, *fields) -> None:
         self.feedback_label.configure(text=text)
-        self.app.set_status("Login failed")
+        self.app.set_status("Couldn't log in")
         ui.mark_invalid(*fields)
 
 

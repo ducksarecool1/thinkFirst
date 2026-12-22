@@ -5,11 +5,13 @@
 #   python study.py --login          start on the login screen
 #   python study.py --tours          turn the guided tours on
 #   python study.py --check          run the automated sandbox checks
+#   python study.py --reload         reload the window when you save
 #
 # Offline, fake data, temporary app folder
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import tempfile
 import urllib.request
@@ -17,16 +19,31 @@ from pathlib import Path
 
 from app import config
 
+ROOT = Path(__file__).resolve().parent
+SANDBOX_DIR_ENV = "THINKFIRST_SANDBOX_DIR"  # Shared across reload restarts
+STATE_FILE = Path(tempfile.gettempdir()) / "thinkfirst-study-dev-state.json"
+
 # Temporary app data
-TEMP = tempfile.TemporaryDirectory(prefix="thinkfirst-sandbox-")
-DATA = Path(TEMP.name)
-config.DATA_DIR = DATA
-config.SESSION_FILE = DATA / "session.json"
-config.SETTINGS_FILE = DATA / "settings.json"
-config.NOTES_FILE = DATA / "notes.json"
-config.STUDY_NOTES_FILE = DATA / "study_notes.json"
-config.SUPABASE_URL = "https://sandbox.invalid"
-config.SUPABASE_ANON_KEY = "sandbox"
+if os.environ.get(SANDBOX_DIR_ENV):
+    TEMP = None
+    DATA = Path(os.environ[SANDBOX_DIR_ENV])
+else:
+    TEMP = tempfile.TemporaryDirectory(prefix="thinkfirst-sandbox-")
+    DATA = Path(TEMP.name)
+
+
+# Point config at sandbox
+def apply_config() -> None:
+    config.DATA_DIR = DATA
+    config.SESSION_FILE = DATA / "session.json"
+    config.SETTINGS_FILE = DATA / "settings.json"
+    config.NOTES_FILE = DATA / "notes.json"
+    config.STUDY_NOTES_FILE = DATA / "study_notes.json"
+    config.SUPABASE_URL = "https://sandbox.invalid"
+    config.SUPABASE_ANON_KEY = "sandbox"
+
+
+apply_config()
 
 
 # Block real network calls
@@ -37,7 +54,7 @@ def _no_network(*_args, **_kwargs):
 urllib.request.urlopen = _no_network
 
 import app.services as services  # noqa: E402
-from app import settings  # noqa: E402
+from app import dev_reload, settings  # noqa: E402
 from app.application import Application  # noqa: E402
 from study_sandbox import backend, engine, seed  # noqa: E402
 
@@ -106,7 +123,12 @@ def main() -> None:
     parser.add_argument("--tours", action="store_true", help="turn the guided tours on")
     parser.add_argument("--fast", action="store_true", help="no pauses in the fake engine")
     parser.add_argument("--check", action="store_true", help="run the sandbox checks and exit")
+    parser.add_argument("--reload", action="store_true", help="reload the window when you save")
     args = parser.parse_args()
+
+    if args.reload:
+        run_with_reload()
+        return
 
     if args.check:
         from study_sandbox import check
@@ -115,14 +137,49 @@ def main() -> None:
     if args.fast:
         engine.STAGE_DELAY = 0
     app = build(tours=args.tours)
-    print_accounts()
-    if not args.login:
+    reloading = bool(os.environ.get(dev_reload.STATE_ENV_VAR))
+    if reloading:
+        watch_sandbox()
+    restoring = reloading and Path(os.environ[dev_reload.STATE_ENV_VAR]).is_file()
+    if not restoring:
+        print_accounts()
+    if not args.login and not restoring:
         user = user_named(args.student or args.teacher)
         app.after(150, lambda: sign_in_as(app, user))
+    if reloading:
+        # Order matters, fakes before views, paths before settings
+        dev_reload.AFTER_MODULE["app.config"] = [apply_config]
+        dev_reload.AFTER_RELOAD[:] = [install_fakes, lambda: keep_tours(args.tours)]
+        dev_reload.install(app)
     try:
         app.mainloop()
     finally:
-        TEMP.cleanup()
+        if TEMP is not None:
+            TEMP.cleanup()
+
+
+def keep_tours(tours: bool) -> None:
+    sys.modules["app.settings"].current.walkthrough = tours
+
+
+# Sandbox edits restart the window
+def watch_sandbox() -> None:
+    dev_reload.EXTRA_ROOTS[:] = [ROOT / "study_sandbox"]
+    dev_reload.RESTART_FILES.add(ROOT / "study.py")
+
+
+# Run under the dev runner
+def run_with_reload() -> None:
+    import dev
+
+    watch_sandbox()
+    args = [a for a in sys.argv[1:] if a != "--reload"]
+    env = {**os.environ, SANDBOX_DIR_ENV: str(DATA)}
+    try:
+        dev.supervise([sys.executable, str(ROOT / "study.py"), *args], env, STATE_FILE)
+    finally:
+        if TEMP is not None:
+            TEMP.cleanup()
 
 
 if __name__ == "__main__":

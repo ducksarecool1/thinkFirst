@@ -1,7 +1,4 @@
-// study-generate edge function
-// Warning, OpenRouter key stays server-side, Authorization header only
-// Secrets OPENROUTER_API_KEY, optional OPENROUTER_MODEL
-// Deploy with supabase functions deploy study-generate
+// Warning, OpenRouter key stays server-side, needs OPENROUTER_API_KEY, OPENROUTER_MODEL optional
 
 import { ENGINE } from "../study-engine/skills/engine.ts";
 import { FLASHCARDS } from "../study-engine/skills/flashcards.ts";
@@ -9,6 +6,7 @@ import { GROUNDING } from "../study-engine/skills/grounding.ts";
 import { NOTATION } from "../study-engine/skills/notation.ts";
 import { PRACTICE_TEST } from "../study-engine/skills/practice_test.ts";
 import { PROSE } from "../study-engine/skills/prose.ts";
+import { VISUALS } from "../study-engine/skills/visuals.ts";
 
 // Model choice, OPENROUTER_MODEL overrides
 const DEFAULT_MODEL = "openrouter/free";
@@ -190,6 +188,7 @@ const SCHEMAS: Record<string, Json> = {
 function systemPrompt(kind: string): string {
   const skills = [ENGINE, PROSE, NOTATION];
   if (HEAVY.has(kind)) skills.splice(1, 0, GROUNDING);
+  if (HEAVY.has(kind)) skills.push(VISUALS);
   if (kind === "flashcards" || kind === "learn") skills.push(FLASHCARDS);
   if (kind === "test") skills.push(PRACTICE_TEST);
   return [
@@ -371,7 +370,6 @@ function checkSmall(kind: string, json: Json): Json {
   return { explanation };
 }
 
-// Extract first JSON object
 function readJson(content: string): Json {
   const start = content.indexOf("{");
   const end = content.lastIndexOf("}");
@@ -457,7 +455,6 @@ async function readStream(response: Response, progress: (soFar: string) => void)
   return { content, model: used, finish };
 }
 
-// One model attempt
 async function attempt(
   kind: string,
   messages: Json[],
@@ -536,8 +533,6 @@ async function generate(
     }
   }
 }
-
-// Run one request
 
 async function handle(body: Json, auth: string, emit: Emit): Promise<Json> {
   const kind = String(body.type ?? "");

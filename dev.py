@@ -19,14 +19,14 @@ def wait_for_change() -> None:
         time.sleep(0.5)
 
 
-def main() -> None:
-    # Debug login, no Supabase
-    env = {**os.environ, STATE_ENV_VAR: str(STATE_FILE), "THINKFIRST_DEBUG_LOGIN": "1"}
-    STATE_FILE.unlink(missing_ok=True)
+# Rerun child on reload exits
+def supervise(command: list[str], env: dict[str, str], state_file: Path) -> None:
+    env = {**env, STATE_ENV_VAR: str(state_file)}
+    state_file.unlink(missing_ok=True)
     print("[dev] Live reload on. Save a file to restart the app, Ctrl+C to stop.")
     try:
         while True:
-            code = subprocess.call([sys.executable, str(ROOT / "main.py")], cwd=ROOT, env=env)
+            code = subprocess.call(command, cwd=ROOT, env=env)
             if code == RELOAD_EXIT_CODE:  # Restart on request
                 continue
             if code == 0:
@@ -37,7 +37,13 @@ def main() -> None:
     except KeyboardInterrupt:
         pass
     finally:
-        STATE_FILE.unlink(missing_ok=True)
+        state_file.unlink(missing_ok=True)
+
+
+def main() -> None:
+    # Debug login, no Supabase
+    env = {**os.environ, "THINKFIRST_DEBUG_LOGIN": "1"}
+    supervise([sys.executable, str(ROOT / "main.py")], env, STATE_FILE)
 
 
 if __name__ == "__main__":

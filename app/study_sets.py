@@ -7,13 +7,14 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 
 from app.assignments import parse_timestamp
-from app.study import answer_matches, normalize
+from app.study import answer_matches, normalize, similar_answers
 
 MAX_SET_TITLE_LENGTH = 100
 MAX_DESCRIPTION_LENGTH = 2000
 MAX_TERM_LENGTH = 2000
 MAX_DEFINITION_LENGTH = 4000
 MAX_SOURCE_CHARS = 60_000
+MAX_SET_ITEMS = 300  # Cards typed in one go
 MAX_TOPIC_PROMPT_LENGTH = 500
 MAX_ASSIGNMENT_TITLE_LENGTH = 100
 
@@ -112,7 +113,6 @@ def item_problem(term: str, definition: str) -> str:
     return ""
 
 
-# Clean engine items
 def items_from_engine(result: dict) -> list[StudyItem]:
     found, seen = [], set()
     for raw in (result or {}).get("items") or []:
@@ -182,7 +182,6 @@ class StudySet:
         return f"From your {kind.lower()}" if self.source_kind == "notes" else kind
 
 
-# Validate new set form
 def set_form_problem(title: str, source_kind: str, source_text: str) -> str:
     if len(title) > MAX_SET_TITLE_LENGTH:
         return f"Keep the title under {MAX_SET_TITLE_LENGTH} characters."
@@ -195,7 +194,7 @@ def set_form_problem(title: str, source_kind: str, source_text: str) -> str:
     if source_kind == "file" and not source_text.strip():
         return "Choose a file first: .md, .txt, .pdf or .docx."
     if len(source_text.strip()) < 40:
-        return "Paste a bit more: a paragraph or two of notes is enough to work from."
+        return "Write a bit more: a paragraph or two of notes is enough to work from."
     return ""
 
 
@@ -212,8 +211,6 @@ def default_title(source_kind: str, source_text: str, source_name: str) -> str:
             return line[:60]
     return "My study set"
 
-
-# Progress and spaced repetition
 
 @dataclass
 class ItemProgress:
@@ -331,7 +328,6 @@ def next_review_text(progress: ItemProgress, now: datetime | None = None) -> str
     return f"Again in {days} day{'' if days == 1 else 's'}"
 
 
-# Order cards for review
 def review_order(
     items: list[StudyItem], progress: dict[str, ItemProgress], now: datetime,
     starred_only: bool = False,
@@ -351,7 +347,6 @@ def review_order(
     return sorted(chosen, key=key)
 
 
-# Flashcard pass
 class FlashcardRun:
 
     def __init__(self, items: list[StudyItem], progress: dict[str, ItemProgress],
@@ -421,16 +416,14 @@ class FlashcardRun:
         return p
 
 
-# Learn mode
-
 @dataclass
 class LearnQuestion:
     index: int  # Index into LearnRun.items
-    kind: str  # "mc", "tf" or "typed"
+    kind: str  # mc, tf or typed
     prompt: str
     answer: str
     choices: list[str] = field(default_factory=list)
-    statement: str = ""  # True or false statement
+    statement: str = ""
     statement_true: bool = True
 
 
@@ -494,11 +487,9 @@ class LearnRun:
 
     def _wrong_answers(self, item: StudyItem, count: int) -> list[str]:
         own = [d for d in item.distractors if normalize(d) != normalize(item.definition)]
-        others = list(dict.fromkeys(
-            other.definition for other in self.items
-            if other is not item and normalize(other.definition) != normalize(item.definition)
-        ))
-        self.rng.shuffle(others)
+        others = [other.definition for other in self.items if other is not item]
+        # Look-alikes after written ones
+        others = similar_answers(item.definition, others, count, self.rng)
         pool = list(dict.fromkeys(own + others))
         return pool[:count]
 
@@ -559,8 +550,6 @@ def check_typed(given: str, expected: str, accepted: list[str] | None = None) ->
         return "typo"
     return "unsure"
 
-
-# Practice tests
 
 @dataclass
 class TestQuestion:
@@ -642,7 +631,6 @@ def questions_from_engine(result: dict) -> list[TestQuestion]:
     return found
 
 
-# Build test from terms
 def build_test(
     items: list[StudyItem], count: int, types: list[str], rng: random.Random | None = None,
     focus_item_ids: set[str] | None = None,
@@ -670,9 +658,8 @@ def build_test(
 
     def wrong_for(item: StudyItem, n: int) -> list[str]:
         own = [d for d in item.distractors if normalize(d) != normalize(item.definition)]
-        others = [o.definition for o in usable
-                  if o is not item and normalize(o.definition) != normalize(item.definition)]
-        rng.shuffle(others)
+        others = similar_answers(item.definition, [o.definition for o in usable if o is not item],
+                                 n, rng)
         return list(dict.fromkeys(own + others))[:n]
 
     questions: list[TestQuestion] = []
@@ -779,7 +766,6 @@ def grade_question(q: TestQuestion, response) -> QuestionResult:
     return QuestionResult(q, response, None)
 
 
-# Score a test
 def test_score(results: list[QuestionResult]) -> tuple[float, int, int]:
     if not results:
         return 0.0, 0, 0
@@ -788,7 +774,6 @@ def test_score(results: list[QuestionResult]) -> tuple[float, int, int]:
     return round(100 * earned / len(results), 1), right, len(results)
 
 
-# Find weak topics
 def weak_topics(results: list[QuestionResult]) -> list[tuple[str, int, int]]:
     asked: Counter = Counter()
     earned: Counter = Counter()
@@ -807,8 +792,6 @@ def weak_topics(results: list[QuestionResult]) -> list[tuple[str, int, int]]:
 def missed_item_ids(results: list[QuestionResult]) -> set[str]:
     return {r.question.item_id for r in results if not r.right and r.question.item_id}
 
-
-# Assignments
 
 @dataclass
 class StudyAssignment:
@@ -934,11 +917,10 @@ class StudentReport:
     submission: StudySubmission | None
 
 
-# Teacher's assignment report
 @dataclass
 class AssignmentReport:
     students: list[StudentReport]
-    completion_rate: float  # 0..1
+    completion_rate: float  # Share from 0 to 1
     average_score: float | None
     missed: list[tuple[StudyItem, int, int]]  # Term, students missed, wrong count
 
@@ -946,7 +928,6 @@ class AssignmentReport:
         return sum(1 for s in self.students if s.status == status)
 
 
-# Build assignment report
 def assignment_report(
     assignment: StudyAssignment, roster: list[tuple[str, str]],
     submissions: list[StudySubmission], items: list[StudyItem],
@@ -983,9 +964,6 @@ def assignment_report(
     )
 
 
-# Dashboard numbers
-
-# Count study streak
 def study_streak(days: set[date], today: date | None = None) -> int:
     today = today or date.today()
     day = today if today in days else today - timedelta(days=1)
@@ -1001,7 +979,6 @@ def due_for_review(progress: list[ItemProgress], now: datetime | None = None) ->
     return sorted((p for p in progress if p.is_due(now)), key=lambda p: p.due_at)
 
 
-# Count mastered terms
 def mastery_summary(sets: list[StudySet], progress: list[ItemProgress]) -> tuple[int, int]:
     ids = {s.id for s in sets}
     total = sum(s.item_count for s in sets)

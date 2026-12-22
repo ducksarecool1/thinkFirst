@@ -27,7 +27,6 @@ alter table public.courses enable row level security;
 
 -- Reads use existing policy
 
--- Teachers only create courses
 drop policy if exists "Teachers create their own courses" on public.courses;
 create policy "Teachers create their own courses"
   on public.courses for insert

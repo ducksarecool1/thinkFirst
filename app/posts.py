@@ -6,7 +6,6 @@ from app.assignments import parse_timestamp
 MAX_POST_LENGTH = 2000
 
 
-# Teacher announcement
 @dataclass
 class Post:
 

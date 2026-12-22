@@ -14,11 +14,12 @@ class MenuBar(tk.Menu):
 
         self.choices = {
             name: tk.BooleanVar(master=app, value=getattr(settings.current, name))
-            for name in ("animations", "squiggles", "walkthrough")
+            for name in ("animations", "page_wipe", "squiggles", "walkthrough")
         }
         view_menu = tk.Menu(self, tearoff=False)
         for name, label in (
             ("animations", "Animations"),
+            ("page_wipe", "Page wipe"),
             ("squiggles", "Squiggly lines"),
             ("walkthrough", "Guided walkthrough"),
         ):

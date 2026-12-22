@@ -2,6 +2,8 @@ import customtkinter as ctk
 
 
 class BaseView(ctk.CTkFrame):
+    _follows = False  # Sized with the window
+
     def __init__(self, parent, app) -> None:
         super().__init__(parent, fg_color="transparent")
         self.app = app
@@ -13,7 +15,6 @@ class BaseView(ctk.CTkFrame):
     def on_show(self) -> None:
         """Run on show"""
 
-    # Show logo bar
     def show_header(self) -> bool:
         return True
 

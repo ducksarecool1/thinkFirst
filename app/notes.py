@@ -1,5 +1,3 @@
-# Local sticky notes
-
 import json
 import uuid
 from dataclasses import asdict, dataclass, field
@@ -11,7 +9,6 @@ MAX_NOTE_TITLE = 120
 MAX_NOTE_BODY = 5000
 MAX_ITEMS = 60
 
-# Dark note colours
 NOTE_COLORS = {
     "default": "#2a302f",
     "coral": "#5c2b29",
@@ -76,7 +73,6 @@ class Note:
         self.remind_at = when.astimezone().isoformat(timespec="minutes") if when else ""
         self.reminded = False
 
-    # Reminder title
     @property
     def label(self) -> str:
         if self.title.strip():
@@ -86,7 +82,6 @@ class Note:
         first = self.body.strip().splitlines()[0] if self.body.strip() else ""
         return first[:60] or "A note"
 
-    # Checklist as text
     def to_text(self) -> str:
         return "\n".join(item.text for item in self.items)
 
@@ -109,7 +104,6 @@ def ordered(notes: list[Note]) -> list[Note]:
     return [n for n in notes if n.pinned] + [n for n in notes if not n.pinned]
 
 
-# Move note before another
 def move(notes: list[Note], note_id: str, before_id: str | None) -> list[Note]:
     moving = next((n for n in notes if n.id == note_id), None)
     if moving is None or note_id == before_id:
@@ -182,13 +176,12 @@ def save(user: str, notes: list[Note]) -> bool:
     return True
 
 
-# Shared notes store
 class NotesStore:
 
     def __init__(self) -> None:
         self.user = ""
         self.notes: list[Note] = []
-        self.listeners: list = []  # Change listeners
+        self.listeners: list = []
 
     def use(self, user: str) -> None:
         if user != self.user:

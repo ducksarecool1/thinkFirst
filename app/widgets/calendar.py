@@ -10,7 +10,6 @@ from app.widgets.sketch import sketch
 WEEKDAY_NAMES = ("Su", "Mo", "Tu", "We", "Th", "Fr", "Sa")
 
 
-# Month calendar grid
 class MonthCalendar(ctk.CTkFrame):
 
     def __init__(
@@ -24,7 +23,7 @@ class MonthCalendar(ctk.CTkFrame):
     ) -> None:
         super().__init__(master, fg_color="transparent")
         self.on_pick = on_pick
-        self.on_month = on_month  # Month-change callback
+        self.on_month = on_month
         self.cell_size = cell_size
         self.today = today or date.today()
         self.selected: date | None = None
@@ -88,20 +87,36 @@ class MonthCalendar(ctk.CTkFrame):
         if notify and day is not None and self.on_pick:
             self.on_pick(day)
 
+    def _style(self, day: date) -> tuple:
+        marked = day in self.marks
+        return (day == self.selected, marked, self.mark_colors.get(day) if marked else None,
+                day == self.today)
+
     def _render(self) -> None:
-        for button in self.day_buttons.values():
-            button.destroy()
-        self.day_buttons = {}
-        self.month_label.configure(text=f"{calendar.month_name[self.month]} {self.year}")
+        # same month: keep the buttons and restyle only the days that changed
+        same_month = getattr(self, "_shown_month", None) == (self.year, self.month)
+        if not same_month:
+            for button in self.day_buttons.values():
+                button.destroy()
+            self.day_buttons = {}
+            self._styles: dict[date, tuple] = {}
+            self._shown_month = (self.year, self.month)
+            self.month_label.configure(text=f"{calendar.month_name[self.month]} {self.year}")
 
         weeks = self._calendar.monthdatescalendar(self.year, self.month)
         for row, week in enumerate(weeks, start=1):
             for col, day in enumerate(week):
                 if day.month != self.month:
                     continue
+                style = self._style(day)
+                if same_month and self._styles.get(day) == style:
+                    continue
+                if day in self.day_buttons:
+                    self.day_buttons[day].destroy()
                 button = self._day_button(day)
                 button.grid(row=row, column=col, padx=1, pady=1)
                 self.day_buttons[day] = button
+                self._styles[day] = style
 
     def _day_button(self, day: date) -> ctk.CTkButton:
         picked = day == self.selected

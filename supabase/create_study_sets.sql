@@ -1,7 +1,4 @@
--- Study sets schema
 -- Run after create_assignments_table.sql
-
--- Helpers
 
 create or replace function public.is_teacher()
 returns boolean
@@ -18,8 +15,6 @@ $$;
 revoke execute on function public.is_teacher() from public, anon;
 grant execute on function public.is_teacher() to authenticated;
 
-
--- Study sets
 
 create table if not exists public.study_sets (
   id bigint generated always as identity primary key,
@@ -191,8 +186,6 @@ alter table public.test_attempts add constraint test_attempts_checks check (
 
 create index if not exists test_attempts_set_idx on public.test_attempts (set_id, user_id);
 
-
--- Assignments
 
 create table if not exists public.study_assignments (
   id bigint generated always as identity primary key,
@@ -421,8 +414,6 @@ end;
 $$;
 
 
--- Row-level security
-
 alter table public.study_sets enable row level security;
 alter table public.study_set_courses enable row level security;
 alter table public.study_items enable row level security;
@@ -434,11 +425,12 @@ alter table public.study_assignments enable row level security;
 alter table public.study_assignment_submissions enable row level security;
 alter table public.study_usage enable row level security;
 
--- study_sets, owner and students
+-- Set policies, owner and students
 drop policy if exists "Owners and their students read study sets" on public.study_sets;
 create policy "Owners and their students read study sets"
   on public.study_sets for select to authenticated
-  using (public.can_read_study_set(id));
+  -- Warning, owner check first, new rows aren't readable yet
+  using (owner_id = (select auth.uid()) or public.can_read_study_set(id));
 
 drop policy if exists "Users make their own study sets" on public.study_sets;
 create policy "Users make their own study sets"
@@ -456,7 +448,6 @@ create policy "Owners delete their study sets"
   on public.study_sets for delete to authenticated
   using (owner_id = (select auth.uid()));
 
--- study_set_courses, owning teacher only
 drop policy if exists "Teachers and their students read publishing" on public.study_set_courses;
 create policy "Teachers and their students read publishing"
   on public.study_set_courses for select to authenticated
@@ -472,7 +463,7 @@ create policy "Teachers unpublish their sets"
   on public.study_set_courses for delete to authenticated
   using (public.owns_study_set(set_id));
 
--- study_items, owner writes
+-- Item policies, owner writes
 drop policy if exists "Readers of a set read its items" on public.study_items;
 create policy "Readers of a set read its items"
   on public.study_items for select to authenticated
@@ -494,7 +485,6 @@ create policy "Owners delete items"
   on public.study_items for delete to authenticated
   using (public.owns_study_set(set_id));
 
--- item_progress, own and owner
 drop policy if exists "Users and set owners read progress" on public.item_progress;
 create policy "Users and set owners read progress"
   on public.item_progress for select to authenticated
@@ -524,7 +514,6 @@ create policy "Users reset their own progress"
   on public.item_progress for delete to authenticated
   using (user_id = (select auth.uid()));
 
--- study_sessions
 drop policy if exists "Users and set owners read sessions" on public.study_sessions;
 create policy "Users and set owners read sessions"
   on public.study_sessions for select to authenticated
@@ -535,7 +524,6 @@ create policy "Users log their own sessions"
   on public.study_sessions for insert to authenticated
   with check (user_id = (select auth.uid()) and public.can_read_study_set(set_id));
 
--- practice_tests, maker and owner
 drop policy if exists "Makers and set owners read tests" on public.practice_tests;
 create policy "Makers and set owners read tests"
   on public.practice_tests for select to authenticated
@@ -551,7 +539,6 @@ create policy "Makers delete their tests"
   on public.practice_tests for delete to authenticated
   using (owner_id = (select auth.uid()));
 
--- test_attempts, own and owner
 drop policy if exists "Users and set owners read attempts" on public.test_attempts;
 create policy "Users and set owners read attempts"
   on public.test_attempts for select to authenticated
@@ -570,7 +557,6 @@ create policy "Users save their own attempts"
     )
   );
 
--- study_assignments, teacher and students
 drop policy if exists "Teachers and assigned students read study assignments" on public.study_assignments;
 create policy "Teachers and assigned students read study assignments"
   on public.study_assignments for select to authenticated

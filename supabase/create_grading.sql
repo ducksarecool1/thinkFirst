@@ -1,5 +1,4 @@
 -- Run after create_assignments_table.sql
--- Points possible and grades
 
 alter table public.assignments add column if not exists points numeric not null default 100;
 alter table public.assignments drop constraint if exists assignments_points_range;

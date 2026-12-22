@@ -1,5 +1,4 @@
 import threading
-import time
 import tkinter as tk
 from collections.abc import Callable
 from tkinter import messagebox
@@ -35,20 +34,17 @@ from app.widgets import StatusBar, ui
 from app.notes import NotesStore
 from app.widgets.coach import Coach
 from app.widgets.toast import ReminderClock
-from app.widgets.sketch import Animator, LogoMark, ease_out_cubic
+from app.widgets.curtain import changing, redraw_area, track_clicks
+from app.widgets.sketch import Animator, LogoMark, scaling
 
 LOGO_HEIGHT = 54
 TASK_POLL_MS = 50
-PAGE_MS = 360  # Page slide time
-PAGE_SHIFT = 46  # Page slide distance px
-SETTLE_LIMIT_S = 1.0  # Longest wait on a slide
 
 
 class Application(ctk.CTk):
     def __init__(self) -> None:
         ctk.set_appearance_mode("dark")
         ctk.set_default_color_theme("blue")
-        # Default font for CTk widgets
         ctk.ThemeManager.theme["CTkFont"]["family"] = config.FONT_SANS
         super().__init__(fg_color=config.COLOR_BG)
         self.title(config.APP_NAME)
@@ -58,10 +54,9 @@ class Application(ctk.CTk):
 
         self.current_view: str | None = None
         self._trail: list[str] = []  # Recent views for direction
-        self._morph: tuple | None = None
-        self._morph_started = 0.0
         self.animator = Animator.of(self)
         self.animator.visible = self._on_screen
+        track_clicks(self)
 
         self.menu_bar = MenuBar(self)
         self.configure(menu=self.menu_bar)
@@ -73,13 +68,23 @@ class Application(ctk.CTk):
         self.account_bar = ctk.CTkFrame(self.header, fg_color="transparent")
         self.logout_btn = ui.secondary_button(self.account_bar, "Log out", self.log_out, width=90)
         self.logout_btn.pack(side="right")
-        self.account_label = ui.body_label(self.account_bar, muted=True)
-        self.account_label.pack(side="right", padx=(0, 12))
+        # Profile chip, avatar and name
+        self.profile_chip = ctk.CTkFrame(self.account_bar, fg_color=config.COLOR_BLUE_DEEP,
+                                         corner_radius=21, height=42)
+        self.profile_chip.pack(side="right", padx=(0, 12))
+        self.avatar = ctk.CTkLabel(self.profile_chip, text="", width=30, height=30,
+                                   corner_radius=15, fg_color=config.COLOR_ACCENT,
+                                   text_color=config.COLOR_ON_ACCENT,
+                                   font=(config.FONT_SANS_BOLD, 15, "bold"))
+        self.avatar.pack(side="left", padx=(6, 8), pady=6)
+        self.account_label = ui.body_label(self.profile_chip, muted=True)
+        self.account_label.pack(side="left", padx=(0, 16))
 
         self.container = ctk.CTkFrame(self, fg_color="transparent")
         self.container.pack(fill="both", expand=True)
-        self.container.rowconfigure(0, weight=1)
-        self.container.columnconfigure(0, weight=1)
+        # Hide taller pages behind
+        self.backdrop = tk.Frame(self.container, bg=config.COLOR_BG)
+        self.backdrop.place(relwidth=1, relheight=1)
         self.status_bar = StatusBar(self)
         # Order matters, pack before container
         self.status_bar.pack(fill="x", side="bottom", before=self.container)
@@ -88,7 +93,6 @@ class Application(ctk.CTk):
         self.session: dict | None = None
         # Last dashboard shown
         self.home_dashboard = "DashboardView"
-        # Shared notes store
         self.notes_store = NotesStore()
 
         self.views: dict[str, BaseView] = {}
@@ -122,74 +126,42 @@ class Application(ctk.CTk):
     def _register_views(self, *view_classes: type[BaseView]) -> None:
         for view_cls in view_classes:
             view = view_cls(self.container, self)
-            view.grid(row=0, column=0, sticky="nsew", padx=config.PADDING, pady=config.PADDING)
             self.views[view_cls.__name__] = view
+
+    # Resize open page, freeze hidden
+    def _lay_out(self, view: BaseView) -> None:
+        for other in self.views.values():
+            if other is not view and other.winfo_manager() and other._follows:
+                other._follows = False
+                tk.Place.place_configure(other, relwidth=0, relheight=0,
+                                         width=other.winfo_width(), height=other.winfo_height())
+        if not view._follows:
+            view._follows = True
+            pad = round(config.PADDING * scaling(self))
+            tk.Place.place_configure(view, x=pad, y=pad, relwidth=1, relheight=1,
+                                     width=-2 * pad, height=-2 * pad)
 
     def show_view(self, name: str) -> None:
         view = self.views[name]
-        previous = self.views.get(self.current_view or "")
+        same = self.current_view == name
         back = len(self._trail) > 1 and self._trail[-2] == name
         self._trail = self._trail[:-1] if back else (self._trail + [name])[-12:]
-        self.current_view = name
-        view.on_show()
-        view.tkraise()
-        self.refresh_chrome()
-        direction = -1 if back else 1
-        if previous is not None and previous is not view:
-            self._slide_in(view, previous, direction)
-        if settings.current.animations:
-            # Start clocks once loading ends
-            self.after(1, lambda: self._start_page(name))
-        else:
+
+        def change() -> None:
+            self.current_view = name
+            self._lay_out(view)
+            view.on_show()
+            self.backdrop.tkraise()
+            view.tkraise()
+            self.refresh_chrome()
+
+        if same:
+            change()
             self.animator.play_entrance(view)
-
-    def _start_page(self, name: str) -> None:
-        if self.current_view != name:
             return
-        view = self.views[name]
-        morph = self._morph
-        if morph is not None and morph[0] is view:
-            self._morph_started = time.monotonic()
-            self.animator.tween(PAGE_MS, morph[2], ease_out_cubic, key="page-morph",
-                                done=lambda: self._morph is morph and self._end_morph())
-        self.animator.play_entrance(view)
-
-    # Slide new page into place
-    def _slide_in(self, view: BaseView, previous: BaseView, direction: int) -> None:
-        self._end_morph()
-        if not settings.current.animations:
-            return
-        # Slide toward the grid spot
-        pad = round(view._apply_widget_scaling(config.PADDING))  # CTk scales grid pads
-        home = (pad, pad, self.container.winfo_width() - 2 * pad,
-                self.container.winfo_height() - 2 * pad)
-        # Hide old page under the gap
-        previous.grid_remove()
-        view.grid_remove()
-
-        def step(t: float) -> None:
-            shift = round(PAGE_SHIFT * (1 - t)) * direction
-            x, y, width, height = home
-            # Tk place, CTk blocks width here
-            tk.Place.place_configure(view, x=x + shift, y=y, width=width, height=height)
-
-        self._morph = (view, previous, step)
-        self._morph_started = time.monotonic()
-        step(0.0)
-
-    def _end_morph(self) -> None:
-        if self._morph is None:
-            return
-        view, previous, _step = self._morph
-        self._morph = None
-        self.animator.cancel("page-morph")
-        if view.winfo_manager() == "place":
-            view.place_forget()
-            view.grid()
-        if not previous.winfo_manager():
-            previous.grid()
-        # Order matters, keep current page on top
-        self.views[self.current_view or "HomeView"].tkraise()
+        # Redraw all when logo toggles
+        moves = bool(self.header.winfo_manager()) != view.show_header()
+        redraw_area(self if moves else self.container, change, entrance=view, back=back, grow=True)
 
     # Show header and account bar
     def refresh_chrome(self) -> None:
@@ -203,6 +175,7 @@ class Application(ctk.CTk):
             self.header.pack_forget()
         if self.session and self.current_user:
             self.account_label.configure(text=f"Signed in as {self.current_user}")
+            self.avatar.configure(text=self.current_user[:1].upper())
             if not self.account_bar.winfo_manager():
                 self.account_bar.pack(side="right", anchor="n", pady=(8, 0))
         elif self.account_bar.winfo_manager():
@@ -241,7 +214,6 @@ class Application(ctk.CTk):
         self.home_dashboard = dashboard
         self.views["StudyView"].open_for(dashboard, dashboard == "TeacherDashboardView")
 
-    # Open the Notes tab
     def open_notes(self) -> None:
         if not self.session:
             return
@@ -283,12 +255,12 @@ class Application(ctk.CTk):
             if worker.is_alive():
                 self.after(TASK_POLL_MS, poll)
                 return
-            # Rebuild after the slide
-            if self._morph is not None and time.monotonic() - self._morph_started < SETTLE_LIMIT_S:
+            # a rebuild in the middle of a page change would make it stutter
+            if changing(self):
                 self.after(TASK_POLL_MS, poll)
                 return
             error = outcome.get("error")
-            # Raise non-Supabase errors
+            # anything else is a bug, so let it surface
             if error is not None and not isinstance(error, SupabaseError):
                 raise error
             on_done(outcome.get("result"), error)

@@ -130,6 +130,7 @@ class StudyAssignView(BaseView):
         for child in self.course_list.winfo_children():
             child.destroy()
         self.course_vars = {}
+        # a teacher with one course gets it ticked already
         for course in study.courses:
             var = tk.BooleanVar(value=len(study.courses) == 1 or course.id in study_set.course_ids)
             box = ui.checkbox(self.course_list, course.title, var)
@@ -148,6 +149,7 @@ class StudyAssignView(BaseView):
         self.app.set_status("Assign a study set")
 
     def _go_back(self) -> None:
+        # bumping the id makes a roster load still in flight drop its result
         self._load_id += 1
         self.app.show_view("StudySetView")
 
@@ -183,6 +185,7 @@ class StudyAssignView(BaseView):
             child.destroy()
         if self.who_var.get() != CHOSEN:
             return
+        # ordered dedupe: a student in two picked classes is listed once
         ids = list(dict.fromkeys(sid for cid in self.chosen_courses()
                                  for sid in self.roster.get(cid, [])))
         if not ids:
@@ -201,7 +204,6 @@ class StudyAssignView(BaseView):
 
     # Save assignment
 
-    # Build rows or problem
     def build_rows(self) -> tuple[list[dict], str]:
         modes = [m for m, var in self.mode_vars.items() if var.get()]
         at = parse_due_time(self.time_var.get())
@@ -220,7 +222,7 @@ class StudyAssignView(BaseView):
                 return [], "Tick the students this is for, or pick everyone."
         rows = []
         for course_id in courses:
-            student_ids = None
+            student_ids = None  # None means the whole class
             if chosen is not None:
                 student_ids = sorted(chosen & set(self.roster.get(course_id, [])))
                 if not student_ids:

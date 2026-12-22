@@ -5,14 +5,18 @@ import { GROUNDING } from "./grounding.ts";
 import { NOTATION } from "./notation.ts";
 import { PRACTICE_TEST } from "./practice_test.ts";
 import { PROSE } from "./prose.ts";
+import { READING } from "./reading.ts";
 import { ROADMAP } from "./roadmap.ts";
+import { VISUALS } from "./visuals.ts";
 
 export const SHARED = [ENGINE, GROUNDING, PROSE, NOTATION];
 
 export const PART_SKILLS: Record<string, string> = {
   roadmap: ROADMAP,
-  flashcards: FLASHCARDS,
-  practice_test: PRACTICE_TEST,
+  flashcards: `${VISUALS}\n\n${FLASHCARDS}`,
+  practice_test: `${VISUALS}\n\n${PRACTICE_TEST}`,
+  reading_pick: READING,
+  reading_questions: READING,
 };
 
 export function skillsFor(part: string): string {

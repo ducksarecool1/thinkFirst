@@ -77,7 +77,6 @@ def _study_assignment(sid: int, cid: int, title: str, due_days: float, modes: li
     return row
 
 
-# Fill a student's progress
 def _progress(student: str, sid: int, share: float, mastery: int, rng: random.Random,
               days_ago: float = 1) -> None:
     items = [i for i in DB["items"] if i["set_id"] == sid]
@@ -115,14 +114,14 @@ def seed() -> None:
     backend.reset()
     rng = random.Random(7)
 
-    # People
+    # Sample people
     _profile(TEACHER, "msrivera", "teacher")
     _profile(OTHER_TEACHER, "mrokafor", "teacher")
     for user, name in STUDENTS.items():
         _profile(user, name, "student")
     everyone = list(STUDENTS)
 
-    # Classes
+    # Sample classes
     _course(1, "Biology 101", "Cells, energy and living systems", TEACHER, everyone[:8])
     _course(2, "World History", "The twentieth century, 1900 to 1950", TEACHER,
             everyone[2:8])
@@ -155,7 +154,7 @@ def seed() -> None:
     DB["links"] += [{"set_id": cells, "course_id": 1}, {"set_id": photo, "course_id": 1},
                     {"set_id": ww2, "course_id": 2}]
 
-    # Other owners' sets
+    # Sets by other owners
     chem = _set(OTHER_TEACHER, "Chemistry basics", "chemistry", "Atoms and bonding.")
     DB["links"].append({"set_id": chem, "course_id": 4})
     _set("student-maya", "Spanish basics", "spanish", "My own vocab list.", kind="manual")
@@ -194,3 +193,40 @@ def seed() -> None:
                                "answered": 10, "correct": 8, "started_at": _at(-day, -1)})
     _progress(TEACHER, cells, 0.6, 2, rng)
     _progress("student-maya", cells, 0, 0, rng)
+
+    # Plans with a level path
+    _plan("student-maya", "Cells unit test", 1)
+    _plan(TEACHER, "Cells unit test", 1)
+
+
+# Study plan, two levels done
+def _plan(user: str, title: str, course_id: int) -> None:
+    from datetime import date
+
+    today = date.today()
+    cards = [{"front": t, "back": d} for t, d, *_ in TOPICS["cell"][:8]]
+    questions = [{"question": f"What does the {t.lower()} do?", "choices": [d, "Stores fat",
+                  "Makes bone", "Carries oxygen"], "answer": 0} for t, d, *_ in TOPICS["cell"][:4]]
+    # Matches the mixed level modes
+    sessions = [
+        {"title": "Meet the organelles", "mode": "learn", "tasks": ["Learn the first 4 parts"]},
+        {"title": "Name that part", "mode": "flashcards",
+         "tasks": ["Flip all 8 cards once", "Star the ones you miss"]},
+        {"title": "Energy makers", "mode": "learn", "tasks": ["Mitochondria and chloroplasts"]},
+        {"title": "Quick check", "mode": "test", "tasks": ["Score 70% or more"]},
+        {"title": "Membranes and transport", "mode": "flashcards",
+         "tasks": ["Review starred cards", "Explain diffusion out loud"]},
+        {"title": "Second check", "mode": "test", "tasks": ["Redo what you missed last time"]},
+        {"title": "Starred cards", "mode": "flashcards", "tasks": ["Only the starred ones"]},
+        {"title": "Full practice test", "mode": "test", "tasks": ["Score 85% or more"]},
+    ]
+    DB["plans"].append({
+        "id": backend.next_id("plans"), "user_id": user, "title": title, "topic": "Cells",
+        "kind": "test", "start_date": (today - timedelta(days=4)).isoformat(),
+        "due_date": (today + timedelta(days=9)).isoformat(), "days_per_week": 4,
+        "minutes": 25, "pace": "steady", "modes": ["flashcards", "learn", "test"],
+        "course_id": course_id, "progress": {"done": [0, 1]},
+        "materials": {"summary": "Eight short levels from first look to a full practice test.",
+                      "sessions": sessions, "flashcards": cards, "practice_test": questions},
+        "created_at": _at(-4),
+    })

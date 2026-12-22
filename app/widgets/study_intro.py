@@ -1,5 +1,3 @@
-# Study intro animation
-
 import math
 import tkinter as tk
 from collections.abc import Callable
@@ -11,7 +9,7 @@ from app.widgets.sketch import (
 
 DURATION_MS = 2500
 CARD_W, CARD_H = 120, 78
-TAGLINE = "Your notes, turned into things you remember."
+TAGLINE = "Make flashcards and practice tests from your notes."
 
 
 class StudyIntro(tk.Canvas):
@@ -28,7 +26,7 @@ class StudyIntro(tk.Canvas):
 
     def play(self) -> None:
         self.place(relx=0, rely=0, relwidth=1, relheight=1)
-        tk.Misc.lift(self)  # Canvas.lift moves items, not widget
+        tk.Misc.lift(self)  # Canvas.lift only moves items
         self.focus_set()
         if not settings.current.animations:
             self.skip()
@@ -76,7 +74,6 @@ class StudyIntro(tk.Canvas):
         def fade(color: str, amount: float) -> str:
             return mix(self.bg, color, max(0.0, min(1.0, amount)) * (1 - leave))
 
-        # Fan and flip cards
         for n, angle in enumerate((-14, 0, 14)):
             appear = spring(self._phase(t, 0.02 + n * 0.06, 0.38 + n * 0.06))
             turn = self._phase(t, 0.18 + n * 0.08, 0.36 + n * 0.08)
@@ -99,7 +96,6 @@ class StudyIntro(tk.Canvas):
             self.create_polygon(*[v for p in rotated for v in p], fill=fade(face, appear),
                                 outline=fade(config.COLOR_BORDER, appear), width=1.4 * s)
 
-        # Write the word
         word = font_for(self, (config.FONT_HANDWRITTEN, 64))
         write = ease_out_expo(self._phase(t, 0.3, 0.62))
         text_y = cy + 40 * s
@@ -111,7 +107,6 @@ class StudyIntro(tk.Canvas):
         self.create_rectangle(cover_x, text_y - 60 * s, left + text_w + 10 * s, text_y + 60 * s,
                               fill=self.bg, outline="")
 
-        # Draw cyan underline
         line = ease_out_expo(self._phase(t, 0.52, 0.74))
         if line > 0:
             points = wave_points(text_w + 30 * s, 12 * s, 2.6, 7, True, s)

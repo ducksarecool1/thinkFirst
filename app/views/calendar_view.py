@@ -15,7 +15,6 @@ from app.widgets.calendar import MonthCalendar
 UPCOMING_COUNT = 6
 
 
-# Due-date calendar screen
 class CalendarView(BaseView):
 
     def build(self) -> None:
@@ -50,7 +49,6 @@ class CalendarView(BaseView):
         self.message_label.pack(anchor="w", padx=18, pady=(0, 16))
         self.pencil = ui.loader(month_panel, "Finding due dates", small=True)
 
-        # Month summary
         summary = self.summary_panel = ui.panel(left)
         summary.pack(fill="both", expand=True, pady=(config.PADDING, 0))
         self.summary_heading = ctk.CTkLabel(
@@ -141,7 +139,7 @@ class CalendarView(BaseView):
                 each.course_title = each.course_title or self.course.title
         count = len(self.assignments)
         self.message_label.configure(
-            text="Days with work due are outlined." if count else "No assignments yet."
+            text="Outlined days have work due." if count else "No assignments yet."
         )
         self.calendar.set_marks(a.due_date for a in self.assignments)
         self._refresh_lists()
@@ -186,7 +184,6 @@ class CalendarView(BaseView):
         else:
             self.summary_next.configure(text="Nothing is due this month.")
 
-    # Add calendar row
     def _add_row(self, frame, assignment: Assignment, show_day: bool = False) -> None:
         course = f"{assignment.course_title}: " if assignment.course_title and not self.course else ""
         row = ctk.CTkFrame(frame, fg_color="transparent")

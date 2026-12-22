@@ -1,0 +1,70 @@
+from collections.abc import Callable
+
+import customtkinter as ctk
+
+from app import config
+from app.widgets import ui
+from app.widgets.sketch import background_of, sketch
+
+SIDEBAR_WIDTH = 210
+# Section, then key, label, icon
+SECTIONS = (
+    ("Main", (("Sets", "Home", "home"), ("Plans", "Plans", "calendar"),
+              ("Focus", "Focus", "timer"))),
+    ("Library", (("All", "All sets", "cards"), ("Mine", "Made by you", "person"),
+                 ("From classes", "From classes", config.CLASSROOM_FILE),
+                 ("To review", "To review", "review"),
+                 ("Assigned", "Assigned", "clipboard"))),
+    ("Tools", (("Notes", "Notes", "note"),)),
+)
+
+
+class StudySidebar(ctk.CTkFrame):
+
+    def __init__(self, master, on_pick: Callable[[str], None], on_back: Callable[[], None]) -> None:
+        super().__init__(master, fg_color="transparent", width=SIDEBAR_WIDTH)
+        self.on_pick = on_pick
+        self.selected = ""
+        self.rows: dict[str, tuple] = {}
+
+        self.title_label = ui.title_label(self, "Study")
+        self.title_label.pack(anchor="w", padx=(10, 0), pady=(4, 8))
+        self.back_btn = ui.secondary_button(self, "←  Dashboard", on_back, height=38,
+                                            width=SIDEBAR_WIDTH - 16)
+        self.back_btn.pack(anchor="w", padx=(4, 0), pady=(0, 10))
+
+        for heading, items in SECTIONS:
+            ctk.CTkLabel(self, text=heading, font=(config.FONT_SANS_BOLD, 13, "bold"),
+                         text_color=config.COLOR_TEXT_MUTED, anchor="w", height=1).pack(
+                anchor="w", padx=14, pady=(10, 4))
+            for key, label, icon in items:
+                self._row(key, label, icon)
+
+    def _row(self, key: str, label: str, icon: str) -> None:
+        # Fixed width for CTk canvas
+        row = ctk.CTkFrame(self, fg_color="transparent", corner_radius=14, cursor="hand2",
+                           height=38, width=SIDEBAR_WIDTH - 16)
+        row.pack(anchor="w", padx=(4, 0), pady=1)
+        row.pack_propagate(False)
+        # Outline chosen row only
+        sketch(row, width=1.3, hover=True, hover_color=config.COLOR_BORDER,
+               color=lambda k=key, r=row: (config.COLOR_ACCENT if self.selected == k
+                                           else background_of(r.master)))
+        mark = ui.icon_mark(row, icon, size=18, color=config.COLOR_TEXT_MUTED)
+        mark.pack(side="left", padx=(10, 8))
+        text = ctk.CTkLabel(row, text=label, font=config.FONT_BODY, anchor="w",
+                            text_color=config.COLOR_TEXT_MUTED)
+        text.pack(side="left", fill="x", expand=True)
+        for widget in (row, mark, text):
+            widget.bind("<Button-1>", lambda _e, k=key: self.on_pick(k), add="+")
+        self.rows[key] = (row, mark, text)
+
+    def select(self, key: str) -> None:
+        self.selected = key
+        for name, (row, mark, text) in self.rows.items():
+            on = name == key
+            fill = config.COLOR_BLUE_LIGHT if on else "transparent"
+            row.configure(fg_color=fill)
+            color = config.COLOR_TEXT if on else config.COLOR_TEXT_MUTED
+            text.configure(text_color=color)
+            mark.set_color(config.COLOR_ACCENT if on else color, background_of(row))

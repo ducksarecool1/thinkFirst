@@ -1,5 +1,3 @@
-# Guided walkthrough tours
-
 import sys
 import tkinter as tk
 from collections.abc import Callable
@@ -46,377 +44,368 @@ def mode_attr(mode: str, name: str) -> Target:
 
 CALENDAR_STEPS = [
     (view_attr("side_calendar"), "Calendar",
-     "If a task is due, that day gets a ring around it. Pink means something due that day is "
-     "already late."),
+     "A ring marks a day with work due. A pink ring means some of that work is late."),
     (view_attr("day_heading"), "What's due",
-     "Click a day to see what's due then. Below that you'll see anything overdue plus the next "
-     "four assignments."),
+     "Click a day to see what's due. Overdue work and your next four assignments are listed "
+     "below it."),
     (view_attr("calendar_btn"), "The full calendar",
-     "Opens a bigger calendar with due dates pulled from all your courses."),
+     "Opens a bigger calendar with the due dates from all your courses."),
 ]
 
-# Tour steps per screen
 TOURS: dict[str, list[tuple[Target, str, str]]] = {
     "HomeView:choose": [
         (view_attr("student_btn"), "I'm a student",
-         "Pick this if you turn in work and get a grade for it."),
+         "Pick this if you hand in work and get grades."),
         (view_attr("teacher_btn"), "I'm a teacher",
-         "If you hand out assignments and grade them, choose this one."),
+         "Pick this if you set assignments and grade them."),
         (view_attr("walkthrough_switch"), "This tour",
-         "To stop the tours, turn this off. Guided walkthrough in the View menu does the same "
-         "thing."),
+         "Turn this off to stop the tours. You can also use Guided walkthrough in the View menu."),
     ],
     "HomeView:login": [
-        (view_attr("email_entry"), "Your email", "Use the address you signed up with to log in."),
-        (view_attr("password_entry"), "Password", "Pressing Enter in this box logs you in."),
+        (view_attr("email_entry"), "Your email", "Type the email address you signed up with."),
+        (view_attr("password_entry"), "Password", "Type your password and press Enter to log in."),
         (view_attr("remember_box"), "Keep me signed in",
-         "Tick this and ThinkFirst will sign you in automatically the next time you open it."),
+         "Tick this to stay signed in the next time you open ThinkFirst."),
         (view_attr("signup_btn"), "New here?",
-         "Create an account to start. To confirm the address, we'll email you a 6-digit code."),
+         "Create an account here. We'll email you a 6-digit code to confirm your address."),
         (view_attr("login_btn"), "Log in", "Fill in both boxes, then click here."),
     ],
     "SignUpView": [
         (view_attr("student_radio"), "Student or teacher",
-         "Choose which kind of account you're making."),
+         "Choose the kind of account you want."),
         (field("username"), "Username",
-         "Shown at the top of the screen, and it also shows next to the work you hand in."),
+         "Your username appears at the top of the screen and next to work you hand in."),
         (field("email"), "Email", "We'll send a 6-digit code to this address."),
         (field("password"), "Password",
-         "Your password needs to be at least 6 characters. Enter it the same way in both boxes."),
+         "Use at least 6 characters, and type the same password in both boxes."),
         (view_attr("submit_btn"), "Create account",
-         "Once you click this, check your inbox for the code."),
+         "Click this, then check your inbox for the code."),
     ],
     "VerifyEmailView": [
         (view_attr("code_entry"), "The code",
-         "Once you've entered the last of the 6 digits from the email, the code gets checked "
-         "right away. Just type them in."),
-        (view_attr("resend_btn"), "No email at all?",
-         "Check your spam folder first. Still not there? Click here for a new code."),
-        (view_attr("confirm_btn"), "Confirm", "Click here if the code isn't checked on its own."),
+         "Type the 6 digits from the email. ThinkFirst checks the code after the last one."),
+        (view_attr("resend_btn"), "No email?",
+         "Check your spam folder. If the email isn't there, click here for a new code."),
+        (view_attr("confirm_btn"), "Confirm", "Click here if ThinkFirst hasn't checked your code."),
     ],
     "DashboardView": [
         (view_attr("tab_bar"), "Your dashboard",
-         "Study is your study desk: sets, plans, notes and the focus timer. Updates shows "
-         "what's new: assignments, grades. Your classes live in Courses. Your scores live in "
-         "Grades."),
+         "Study has your sets, plans, notes and focus timer. Updates shows new assignments and "
+         "grades. Courses has your classes, and Grades has your scores."),
         *CALENDAR_STEPS,
         (app_attr("logout_btn"), "Log out",
-         "Signs you out. Next time you open ThinkFirst, you'll need your password."),
+         "Signs you out. You'll need your password the next time you open ThinkFirst."),
     ],
     "TeacherDashboardView": [
         (view_attr("tab_bar"), "Your dashboard",
-         "Study is where you build study sets and assign them. Updates is where you see what "
-         "students turned in. Over in Courses you set up your classes. And Grades? That's your "
-         "gradebook."),
+         "Build and assign study sets in Study. Updates shows what students handed in. Set up "
+         "your classes in Courses, and score their work in Grades."),
         (view_attr("composer"), "Share an update",
-         "Once you've picked a course, write your note and hit Post. Then it shows up in "
-         "Updates for everyone enrolled in that course."),
+         "Pick a course, write your note and click Post. Everyone in the course sees it in "
+         "Updates."),
         *CALENDAR_STEPS,
         (app_attr("logout_btn"), "Log out",
-         "Signs you out. Next time you open ThinkFirst, you'll need your password."),
+         "Signs you out. You'll need your password the next time you open ThinkFirst."),
     ],
     "StudyView:student": [
-        (view_attr("tab_bar"), "Your study desk",
-         "This is where ThinkFirst opens. Sets holds your study sets. Plans makes a day-by-day "
-         "roadmap to a test. Notes is your sticky-note board, Focus is the timer, and "
-         "Diagrams draws graphs from text."),
+        (view_attr("sidebar"), "Your study desk",
+         "ThinkFirst opens here. Home has your sets and shortcuts for new ones. Plans gives you "
+         "a day-by-day roadmap to a test, and Library lists all your sets. You'll find sticky "
+         "notes in Notes and a timer in Focus."),
         (view_attr("new_set_btn"), "Make a study set",
-         "Paste your notes, open a Markdown, text, PDF or Word file, or just name a topic. "
-         "ThinkFirst turns it into terms you can study with flashcards, Learn and practice "
-         "tests. You can also type every term yourself."),
+         "Write or paste your notes, open a Word, PDF, text or Markdown file, or name a topic. "
+         "ThinkFirst writes the terms, and you study them with flashcards, Learn and practice "
+         "tests. You can also type the cards yourself."),
         (view_attr("create_row"), "Shortcuts",
-         "Each tile opens a new set already set up for that: paste notes, upload a file, "
-         "name a topic, or start an empty set and type the terms."),
+         "Each tile starts a new set: write notes, upload a file, name a topic or make the cards"
+         " yourself."),
         (view_attr("search_entry"), "Find a set",
-         "Type part of a title to narrow the library below."),
-        (view_attr("stat_tiles"), "How you're doing",
-         "Your streak counts days in a row you studied. Due for review is how many cards are "
-         "ready to see again: click it to start on them. Mastered is the share of all your "
-         "terms you've got down. The last tile counts assignments you still have to finish."),
+         "Type part of a title to search the library below."),
+        (view_attr("stat_tiles"), "Your numbers",
+         "Your streak counts the days in a row you've studied. Click Due for review to go "
+         "through the cards that are ready. Mastered is the share of your terms you know. The "
+         "last tile counts the assignments you have left."),
         (view_attr("assigned_list"), "Assigned to you",
-         "Study sets your teachers assigned, with the due date and what counts as done. The "
-         "tag says where you are: Not started, In progress, Complete or Overdue. Click one to "
-         "start on it."),
+         "Study sets from your teachers, with the due date and what you need to finish. The tag "
+         "shows your status: Not started, In progress, Complete or Overdue. Click a set to start"
+         " it."),
         (view_attr("jump_row"), "Jump back in",
-         "The sets you studied last. If cards are due, the card says how many and opens "
-         "straight on flashcards; otherwise it picks up where you were."),
+         "The sets you studied last. A set with cards due opens on its flashcards. Any other set"
+         " opens where you left off."),
         (view_attr("filter_switch"), "Your library",
-         "Every set you can study. Show all of them, only the ones you made, the ones from "
-         "your classes, or only sets with cards due for review."),
+         "All the sets you can study. Filter them to the ones you made, the ones from your "
+         "classes or the ones with cards due."),
         (view_attr("mine_grid"), "Your sets",
-         "Every set you made. The bar shows how much of it you've mastered, and the last line "
-         "says how many cards are due for review. Only you can see these."),
+         "The sets you made. The bar shows how much you've mastered, and the last line counts "
+         "the cards due for review. Only you can see these."),
         (view_attr("shared_grid"), "From your classes",
-         "Sets your teachers shared with your classes. Study them the same way; your "
-         "progress is yours alone."),
+         "Sets your teachers shared with your classes. You study them like your own, and your "
+         "progress stays separate from your classmates'."),
         (view_attr("side"), "Today",
-         "Cards due for review, today's study plan sessions, and your next reminders. Click a "
-         "set here to review its due cards right away."),
+         "Cards due for review, today's study sessions and your next reminders. Click a set to "
+         "review its cards."),
         (view_attr("replay_btn"), "See this again",
-         "Plays this tutorial from the start, including the tours of the set page, each "
-         "study mode, and the screen for making a set."),
-        (view_attr("back_btn"), "Back", "Takes you to your dashboard: updates, courses and grades."),
+         "Replays this tutorial, with the tours of the set page, the study modes and the page "
+         "for making a set."),
+        (view_attr("back_btn"), "Back", "Go to your dashboard for updates, courses and grades."),
     ],
     "StudyView:teacher": [
-        (view_attr("tab_bar"), "Your study desk",
-         "This is where ThinkFirst opens. Sets holds the study sets you build for your "
-         "classes. Plans, Notes, Focus and Diagrams are your own study tools."),
+        (view_attr("sidebar"), "Your study desk",
+         "ThinkFirst opens here. Home and Library have the study sets you build for your "
+         "classes. Plans, Notes and Focus are for your own work."),
         (view_attr("new_set_btn"), "Build a study set",
-         "Paste a lesson, open a Markdown, text, PDF or Word file, or name a topic, and "
-         "ThinkFirst writes the terms, definitions and wrong answers for quizzes. Or start "
-         "empty and type every term yourself. You can edit anything it writes."),
+         "Paste a lesson, open a Word, PDF, text or Markdown file, or name a topic. ThinkFirst "
+         "writes the terms, the definitions and the wrong answers for quizzes, and you can edit "
+         "them all. You can also type the cards yourself."),
         (view_attr("create_row"), "Shortcuts",
-         "Start a set from a lesson's notes, a file, a topic, or an empty list in one click."),
-        (view_attr("stat_tiles"), "At a glance",
-         "Your own streak, cards due and mastery, if you study your sets too, and how many "
-         "study assignments you've made."),
+         "Start a set from a lesson's notes, a file or a topic, or make the cards yourself."),
+        (view_attr("stat_tiles"), "Your numbers",
+         "Your streak, cards due and mastery for the sets you study yourself, and how many study"
+         " assignments you've made."),
         (view_attr("assigned_list"), "Your assignments",
-         "Every study assignment you've given, with its class and due date. Click one to see "
-         "who has finished, who's behind, and which terms the class misses most."),
+         "The study assignments you've made, with their classes and due dates. Click one to see "
+         "who has finished, who's behind and which terms the class misses most."),
         (view_attr("filter_switch"), "Your library",
-         "All your sets, with search above. Filter to your own sets, sets from other "
-         "teachers' classes, or sets with cards due."),
+         "Search all your sets here. Filter them to your own sets, sets from other teachers' "
+         "classes or sets with cards due."),
         (view_attr("mine_grid"), "Your sets",
-         "Open a set to edit its terms, share it with classes, assign it, or see results. "
-         "Students only see a set once you share or assign it."),
+         "Open a set to edit its terms, share it, assign it or see results. Students can't see a"
+         " set until you share or assign it."),
         (view_attr("side"), "Today",
-         "Cards due for review, study plan sessions and your next reminders."),
+         "Cards due for review, study sessions and your next reminders."),
         (view_attr("replay_btn"), "See this again",
-         "Plays this tutorial from the start, including the tours for building, assigning "
-         "and checking results."),
-        (view_attr("back_btn"), "Back", "Takes you to your dashboard: updates, courses and grades."),
+         "Replays this tutorial, with the tours for building sets, assigning them and checking "
+         "results."),
+        (view_attr("back_btn"), "Back", "Go to your dashboard for updates, courses and grades."),
     ],
     "StudyView": [
-        (view_attr("tab_bar"), "Your study desk",
-         "Sets holds your study sets. Plans holds a study plan for each test or project. Notes "
-         "is your sticky-note board. Focus has the timer and the work you still have to hand "
-         "in. Diagrams is where you write graphs and diagrams as text and see them drawn."),
+        (view_attr("sidebar"), "Your study desk",
+         "Home has your study sets, and Plans has a study plan for each test or project. Notes "
+         "is your sticky-note board. Focus has a timer and the work you still have to hand in."),
         (view_attr("new_plan_btn"), "New plan",
-         "Tell it what the test covers and when it is. You get a day-by-day roadmap, "
-         "flashcards, a practice test and Learn mode, made from your course materials."),
+         "Say what the test covers and when it is. You get a day-by-day roadmap, flashcards, a "
+         "practice test and Learn mode, made from your course materials."),
         (view_attr("side"), "Today",
-         "Today's study sessions, ones you missed, and your next reminders. Tick a session off "
-         "when it's done."),
-        (view_attr("back_btn"), "Back", "Takes you back to your dashboard."),
+         "Today's study sessions, the ones you missed and your next reminders. Tick off a "
+         "session when you finish it."),
+        (view_attr("back_btn"), "Back", "Go back to your dashboard."),
     ],
     "StudyPlanView": [
-        (view_attr("roadmap_panel"), "Roadmap",
-         "One session per study day up to the date. Tick each one off; the arrow jumps to the "
-         "right way to study for it."),
-        (view_attr("tab_bar"), "Ways to study",
-         "Flashcards to flip through, a practice test that marks itself, and Learn, which "
-         "quizzes you until every card sticks."),
-        (view_attr("back_btn"), "Back", "Your progress saves as you go."),
+        (view_attr("level_path"), "Your path",
+         "Each study day is one level: Learn, Flashcards or a practice test. Topics come back on"
+         " later days so you remember them, and the path ends with a mastery check. Click a "
+         "level to study it, and scroll to see the rest."),
+        (view_attr("section_card"), "Where you are",
+         "This shows the week on screen and how much of it you've done. If you scroll away from "
+         "your level, click the button here to go back to it."),
+        (view_attr("roadmap_panel"), "Road to mastery",
+         "See how far you've got and what the next level covers, or pick another way to study."),
+        (view_attr("back_btn"), "Back", "ThinkFirst saves your progress as you study."),
     ],
     "CreateStudyPlanView": [
         (view_attr("topic_box"), "What's on it",
-         "Chapters, units, ideas you're unsure about. Your course materials fill in the rest."),
+         "List chapters, units and ideas you're unsure about. Your course materials fill in the "
+         "rest."),
         (view_attr("pick_switch"), "Dates",
-         "Pick the test date on the calendar. Switch to Start date to begin later than today."),
+         "Pick the test date on the calendar. To begin later than today, switch to Start date."),
         (view_attr("submit_btn"), "Make my plan",
-         "Takes up to a minute. The pencil writes while it works."),
+         "Your plan opens within 15 seconds. If the full one needs longer, you start with a "
+         "starter plan and switch when it's ready."),
     ],
     "CreateStudySetView": [
-        (view_attr("source_switch"), "Where it comes from",
-         "Paste notes, open a file, or just name a topic. Pick one here and the box below "
+        (view_attr("source_switch"), "Pick a source",
+         "Write notes, open a file, name a topic or make the cards yourself. The page below "
          "changes to match."),
         (view_attr("notes_box"), "Your notes",
-         "Paste anything: class notes, a chapter, a study guide. Markdown works, and so does "
-         "math written as LaTeX, like $x^2$. The preview on the right shows it rendered."),
+         "Type or paste class notes, a chapter or a study guide. Use the bar on top to style it,"
+         " or press Ctrl+B, Ctrl+I and Ctrl+U. The x² button turns typing into math."),
         (view_attr("file_btn"), "Open a file",
-         "Choose a Markdown (.md), text, PDF or Word file. Headings, lists and math in a "
-         "Markdown file come through as written, so it's the best way to bring in notes from "
-         "another app. Long files are trimmed to fit, and the note under the button says so."),
+         "Choose a Word, PDF, text or Markdown file. It opens on the page below, so you can edit"
+         " it before you make the set. ThinkFirst trims long files to fit."),
         (view_attr("topic_entry"), "Just a topic",
-         "No notes? Name a topic, like \"the causes of World War I\", and it writes a set from "
-         "what it knows. Check it over, since there's no source to stay true to."),
+         "Name a topic, like \"the causes of World War I\", and the AI writes a set without your "
+         "notes. Check the terms, because the AI can get facts wrong."),
+        (view_attr("card_maker"), "Make cards",
+         "Type the term, press Tab, type the definition, then press Tab again for the next card."
+         " Drag a card by its edge to swipe. You can study these cards in Flashcards, Learn and "
+         "Practice test."),
         (view_attr("title_entry"), "Title",
-         "Optional. Leave it empty and the set is named after your file, topic or the start "
-         "of your notes."),
-        (view_attr("form"), "How it's made",
-         "Make sets up terms for Learn or a flashcard deck. Level sets how hard the wrong "
-         "answers and questions are. Count is how many terms. Language is what it's written "
-         "in. Focus on lets you name the parts that matter most."),
-        (view_attr("preview_panel"), "Preview",
-         "What you pasted or opened, rendered the way it'll look while you study."),
+         "Optional. If you leave it empty, ThinkFirst names the set after your file, your topic "
+         "or the start of your notes."),
+        (view_attr("form"), "Set options",
+         "Make: terms for Learn, or a flashcard deck. Level: how hard the questions and wrong "
+         "answers are. Count: how many terms. Language: what the set is written in. Focus on: "
+         "the parts you want more of."),
         (view_attr("submit_btn"), "Make my set",
-         "Usually takes under a minute. You'll see each stage as it happens: reading, "
-         "picking ideas, writing terms, checking them. If something goes wrong, you can try "
-         "again without losing your notes."),
-        (view_attr("manual_btn"), "Type it yourself",
-         "Starts an empty set and opens the editor, so you can add every term and definition "
-         "by hand."),
+         "This usually takes under a minute, and you can watch each stage. If something goes "
+         "wrong, try again. You won't lose your notes."),
     ],
     "StudySetView:student": [
         (view_attr("terms_panel"), "The terms",
-         "Every term in the set with its definition. The bar shows how many you've seen, "
-         "know well and have mastered. Star a term to study just the starred ones in "
-         "Flashcards. In your own sets, Edit and Delete sit beside each term."),
+         "The terms in this set and their definitions. The bar shows how many you've seen, know "
+         "well and have mastered. Star a term to study only starred ones in Flashcards. In sets "
+         "you made, you can edit or delete terms here."),
         (view_attr("add_btn"), "Add a term",
-         "Opens the editor at the top of the list. Markdown and LaTeX work here too."),
+         "Opens the editor at the top of the list."),
         (view_attr("assignment_banner"), "Your assignment",
-         "If a teacher assigned this set, this says what counts as done, when it's due, and "
-         "how far along you are. It updates as you study."),
+         "If your teacher assigned this set, you'll see what you need to finish, when it's due "
+         "and how far you've got."),
         (view_attr("tab_bar"), "Three ways to study",
-         "Flashcards to flip and rate, Learn to quiz you until every term sticks, and "
-         "Practice test for a marked test with a score at the end."),
+         "Flip and rate cards in Flashcards, answer questions in Learn until you know each term,"
+         " or take a Practice test for a score."),
         (view_attr("delete_btn"), "Delete",
-         "Deletes the set for good. Click twice to be sure. Only sets you made have this."),
-        (view_attr("back_btn"), "Back", "Your progress saves as you go."),
+         "Deletes the set for good. Click twice to confirm. You'll only see this on sets you "
+         "made."),
+        (view_attr("back_btn"), "Back", "ThinkFirst saves your progress as you study."),
     ],
     "StudySetView:teacher": [
         (view_attr("terms_panel"), "The terms",
-         "Every term in the set. Click Edit to fix a definition or the wrong answers "
-         "Learn uses; changes reach students the next time they open the set."),
+         "The terms in this set. Click Edit to fix a definition or the wrong answers Learn uses."
+         " Students see your changes the next time they open the set."),
         (view_attr("add_btn"), "Add a term", "Opens the editor at the top of the list."),
         (view_attr("publish_panel"), "Share with classes",
-         "Tick a class to let everyone in it study this set. Untick to take it back. "
-         "Assigning the set also shares it with the classes you pick."),
+         "Tick a class to let its students study this set, and untick it to stop sharing. When "
+         "you assign the set, you also share it with the classes you pick."),
         (view_attr("assign_btn"), "Assign it",
-         "Give it to whole classes or chosen students, with a due date and time and what "
-         "counts as done: review every flashcard, master every term in Learn, or score a "
-         "minimum on a practice test."),
+         "Assign the set to whole classes or chosen students. Set a due date and what counts as "
+         "done: reviewing all the flashcards, mastering the terms in Learn, or reaching a score "
+         "on a practice test."),
         (view_attr("results_btn"), "Results",
-         "See each assignment's progress: who has finished, who's overdue, test scores and "
-         "the terms the class misses most."),
+         "See who has finished, who's overdue, test scores and the terms the class misses most."),
         (view_attr("tab_bar"), "Try it as a student",
-         "Flashcards, Learn and Practice test work for you too, so you can check the set "
-         "before you assign it."),
+         "Open Flashcards, Learn or Practice test to check the set before you assign it."),
         (view_attr("delete_btn"), "Delete",
-         "Deletes the set and its assignments for everyone. Click twice to be sure."),
-        (view_attr("back_btn"), "Back", "Back to your study desk."),
+         "Deletes the set and its assignments for everyone. Click twice to confirm."),
+        (view_attr("back_btn"), "Back", "Go back to your study desk."),
     ],
     "StudySetView:flashcards": [
         (mode_attr("flashcards", "card"), "The card",
-         "Click it, or press Space, to flip between the term and its definition. Use the left "
-         "and right arrow keys to move between cards."),
+         "Click the card or press Space to flip it. Use the left and right arrow keys to change "
+         "cards."),
         (mode_attr("flashcards", "rating_row"), "How well did you know it?",
-         "Again, Hard, Good or Easy (or keys 1 to 4). Each button shows when you'd see the "
-         "card next. Again brings it back in a few cards; Easy pushes it out for days. That "
-         "spacing is what makes it stick."),
+         "Rate the card Again, Hard, Good or Easy, or press 1 to 4. Each button shows when "
+         "you'll see the card next: Again brings it back in a few cards, and Easy waits for "
+         "days. Spacing your reviews out helps you remember."),
         (mode_attr("flashcards", "starred_box"), "Starred only",
-         "Study just the terms you starred. Press S to star the card that's showing."),
+         "Study only the terms you starred. Press S to star the card on screen."),
         (mode_attr("flashcards", "shuffle_btn"), "Shuffle", "Mixes up the order of the deck."),
         (mode_attr("flashcards", "edit_btn"), "Fix a card",
-         "Edit the card that's showing without leaving the deck. Only in sets you made."),
+         "Edit the card on screen without leaving the deck. You can do this in sets you made."),
     ],
     "StudySetView:learn": [
         (mode_attr("learn", "bar"), "Familiar and mastered",
-         "Every term starts new. Get it right in multiple choice and it's recognised, then "
-         "true or false makes it familiar, and typing the answer masters it. A wrong answer "
-         "moves it back a step."),
+         "A new term becomes recognised when you get it right in multiple choice, familiar after"
+         " true or false, and mastered once you type the answer. A wrong answer moves it back a "
+         "step."),
         (mode_attr("learn", "box"), "The question",
-         "Click an answer or press 1 to 4. For true or false, press T or F. For typed "
-         "answers, press Enter to check. Small typos still count, and when it's close but "
-         "not exact, ThinkFirst checks whether you meant the same thing."),
+         "Click an answer or press 1 to 4. For true or false, press T or F. For typed answers, "
+         "press Enter to check. Small typos still count, and if your wording is different, "
+         "ThinkFirst checks whether you meant the same thing."),
         (mode_attr("learn", "round_label"), "Rounds",
-         "A round is a handful of terms. Missed terms come back in the same round. Between "
-         "rounds you'll see what you got and what's next."),
+         "Each round has a few terms, and the ones you miss come back before it ends. Between "
+         "rounds you see your score and what's next."),
     ],
     "StudySetView:test": [
         (mode_attr("test", "setup"), "Set up a test",
-         "Pick how many questions, which kinds (multiple choice, true or false, matching, "
-         "short answer, written), and a timer if you want one. Written answers are marked by "
-         "AI against the set."),
+         "Pick how many questions you want, which kinds, and a timer if you like. The AI marks "
+         "written answers against the set."),
         (mode_attr("test", "ai_radio"), "Where questions come from",
-         "Fresh questions written from the set, or quick ones built straight from the terms. "
-         "The second works offline and starts right away."),
+         "The AI can write new questions from the set, or you can use quick ones built from its "
+         "terms. The quick ones work offline and start right away."),
         (mode_attr("test", "start_btn"), "Start",
-         "After you submit, you get your score, each question with the right answer, your "
-         "weak topics, and a button to make a new test on just those."),
+         "After you submit, you see your score, the right answers and your weak topics. You can "
+         "then make a new test on those topics."),
     ],
     "StudyAssignView": [
-        (view_attr("name_entry"), "Title", "What students see on their study desk and calendar."),
-        (view_attr("instructions_box"), "Instructions", "Optional. Anything students should know."),
+        (view_attr("name_entry"), "Title", "Students see this title on their study desk and "
+                                           "calendar."),
+        (view_attr("instructions_box"), "Instructions", "Optional. Add anything students should "
+                                                        "know."),
         (view_attr("course_list"), "Classes",
-         "Tick the classes to assign it to. The set is shared with each one."),
+         "Tick the classes to assign it to. This also shares the set with them."),
         (view_attr("student_list"), "Whole class or some students",
-         "Leave it on the whole class, or pick students: useful for extra practice or a "
-         "catch-up set."),
+         "Assign it to the whole class, or pick students for extra practice or a catch-up set."),
         (view_attr("score_entry"), "What counts as done",
-         "Tick the modes students have to finish. For a practice test, set the score they "
-         "need."),
+         "Tick the modes students have to finish. For a practice test, set the score they need."),
         (view_attr("calendar"), "Due date", "Click the day it's due."),
         (view_attr("time_entry"), "Due time", "In 24-hour time, like 17:30."),
         (view_attr("submit_btn"), "Assign",
-         "Students see it right away. Then you're taken to its results."),
+         "Students see it right away, and you go to its results."),
     ],
     "StudyAnalyticsView": [
         (view_attr("picker"), "Which assignment", "Switch between the assignments for this set."),
-        (view_attr("tiles"), "The class at a glance",
-         "How many have finished, the average best test score, and how many are in progress "
-         "or overdue."),
+        (view_attr("tiles"), "Class results",
+         "See how many students have finished, are in progress or are overdue, and their average"
+         " best test score."),
         (view_attr("students_panel"), "Every student",
-         "Each student's status, how many terms they've mastered, and their best test score. "
-         "It updates when students study."),
+         "Each student's status, mastered terms and best test score. The numbers update as "
+         "students study."),
         (view_attr("missed_panel"), "Missed most",
-         "The terms students get wrong most often. A good place to start the next lesson."),
+         "The terms students get wrong most often. You could start your next lesson with these."),
         (view_attr("delete_btn"), "Delete assignment",
-         "Deletes the assignment. The set stays. Click twice to be sure."),
+         "Deletes the assignment and keeps the set. Click twice to confirm."),
     ],
     "CourseView": [
         (view_attr("title_label"), "The course",
-         "The line under the title tallies up the assignments and folders for this course, and "
-         "it shows you when the next one is due."),
+         "The line under the title counts the assignments and folders in this course and shows "
+         "the next due date."),
         (view_attr("contrast_box"), "Materials",
-         "Your course folders and assignments live here. Open an assignment to submit work; if "
-         "you're the teacher, that's where you check what came in."),
+         "Open an assignment here to hand in work. If you're the teacher, open it to see what "
+         "students handed in."),
         (view_attr("folder_controls"), "Adding material",
-         "Click a folder first to select it. Whatever you add lands inside that folder."),
+         "Click a folder to select it, then add your material. It goes inside that folder."),
         (view_attr("left_contrast_box"), "Due soon", "The next few assignments in this course."),
         (view_attr("calendar_btn"), "Calendar",
-         "Click this and a calendar opens showing just the due dates for this course."),
+         "Opens a calendar with the due dates for this course."),
         (view_attr("add_students_btn"), "Add students",
-         "Pick who gets this course. Add them, and it shows up on their dashboard."),
+         "Add students here, and the course appears on their dashboards."),
     ],
     "AssignmentView": [
-        (view_attr("title_label"), "The assignment", "The instructions and the deadline."),
+        (view_attr("title_label"), "The assignment", "Read the instructions and the deadline "
+                                                     "here."),
         (view_attr("panel"), "Hand-ins",
-         "Students hand in their work here by uploading a file or writing a comment. Every "
-         "student's submission shows up for the teacher, who can download it and put in a "
-         "grade."),
-        (view_attr("back_btn"), "Back", "Returns you to the page you opened this assignment from."),
+         "Students upload a file or write a comment to hand in work. The teacher sees each "
+         "submission, can download it and gives it a grade."),
+        (view_attr("back_btn"), "Back", "Go back to the page you came from."),
     ],
     "CalendarView": [
         (view_attr("calendar"), "Pick a day",
-         "Any day with work due gets a ring around it. Click that day and you'll see what's due."),
+         "A ring marks a day with work due. Click it to see what's due."),
         (view_attr("summary_panel"), "This month",
-         "How many assignments are due in the month on screen, and when the next deadline is."),
+         "See how many assignments are due this month and when the next deadline is."),
         (view_attr("lists_panel"), "What's due",
-         "Pick a day and you'll see what's due then, plus what's coming next. Click any "
-         "assignment to open it."),
+         "Pick a day to see what's due then and what's coming next. Click an assignment to open "
+         "it."),
     ],
     "CreateCourseView": [
         (view_attr("title_entry"), "Title",
-         "The title is the one thing a course needs before you build it."),
+         "Your course needs a title before you can create it."),
         (view_attr("description_box"), "Description",
-         "Optional. A sentence or two about what the course covers."),
+         "Optional. Write a sentence or two about what the course covers."),
         (view_attr("preview_card"), "Preview",
-         "Here's what the course card looks like on dashboards, and it updates while you type."),
+         "This is how the course looks on dashboards. It updates as you type."),
         (view_attr("submit_btn"), "Create course",
-         "After it's created, open it to add students and assignments."),
+         "After you create the course, open it to add students and assignments."),
     ],
     "CreateAssignmentView": [
         (view_attr("title_entry"), "Title",
-         "The name students will see under Materials and on their calendar."),
+         "Students see this name under Materials and on their calendar."),
         (view_attr("instructions_box"), "Instructions",
-         "What students are supposed to do. It shows on the assignment page."),
+         "Tell students what to do. They see this on the assignment page."),
         (view_attr("calendar"), "Due date", "Click the day it's due."),
         (view_attr("time_entry"), "Due time", "In 24-hour time, like 17:30."),
-        (view_attr("folder_menu"), "Folder", "Which folder under Materials it belongs in."),
+        (view_attr("folder_menu"), "Folder", "Pick the Materials folder to put it in."),
         (view_attr("submit_btn"), "Create assignment",
-         "Students in the course can see it the moment you click this."),
+         "Students in the course see it as soon as you click this."),
     ],
     "AddStudentView": [
         (view_attr("list_frame"), "Students",
-         "Every student with an account is listed. Next to each one who needs to join this "
-         "course, click Add."),
-        (view_attr("done_btn"), "Done", "Takes you back to the course page."),
+         "This lists all the students with accounts. Click Add next to the ones in this course."),
+        (view_attr("done_btn"), "Done", "Go back to the course page."),
     ],
 }
 
 
-# Keep window above owner
 def keep_above(window: tk.Toplevel, owner) -> None:
     if sys.platform != "win32":
         return
@@ -433,7 +422,6 @@ def tour_for(key: str) -> list:
     return TOURS.get(key) or TOURS.get(key.split(":")[0]) or []
 
 
-# Run screen tours
 class Coach:
 
     def __init__(self, app) -> None:
@@ -487,12 +475,10 @@ class Coach:
         self.steps, self.index, self.active = steps, 0, True
         self._present_after = self.app.after(START_DELAY_MS, self._present)
 
-    # Replay every tour
     def reset(self) -> None:
         self.dismissed.clear()
         self.key = ""
 
-    # Replay given screens
     def replay(self, prefixes: tuple[str, ...]) -> None:
         self.forced = tuple(prefixes)
         self.dismissed = {k for k in self.dismissed if not self._forced(k)}
@@ -516,7 +502,6 @@ class Coach:
             self.index -= 1
             self._present()
 
-    # Finish or chain tour
     def finish(self) -> None:
         finished = self.key
         self.dismissed.add(finished)
@@ -526,7 +511,6 @@ class Coach:
         if follow_on and follow_on != finished:
             self.show_for(follow_on)
 
-    # Skip every part
     def skip(self) -> None:
         base = self.key.split(":")[0]
         self.dismissed.update(k for k in TOURS if k.split(":")[0] == base)
@@ -595,7 +579,6 @@ class Coach:
         self.bubble.show(title, text, self.index, len(self.steps), hole)
 
 
-# Dimmed shade layer
 class Shade:
 
     def __init__(self, app) -> None:
@@ -660,7 +643,6 @@ class Shade:
         self.outline.draw(coords, config.COLOR_ACCENT, 2.6, drawable.settled() and not moving)
 
 
-# Tour speech bubble
 class Bubble:
 
     def __init__(self, app, coach: Coach) -> None:
@@ -752,7 +734,6 @@ class Bubble:
             self.dots.create_oval(x - r, 6 * scale - r, x + r, 6 * scale + r, fill=color,
                                   outline="")
 
-    # Place bubble near hole
     def _place(self, hole: tuple, width: int, height: int) -> tuple[int, int]:
         x0, y0, x1, y1 = hole
         area_w, area_h = self.app.winfo_width(), self.app.winfo_height()

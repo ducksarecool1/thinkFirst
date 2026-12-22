@@ -1,8 +1,8 @@
-# Graphs and diagrams as text
+# Graphs, figures and diagrams as text
 
-ThinkFirst draws graphs and diagrams from plain text. You can write them in the Diagrams tab
-on the Study screen, and the study engine writes them into flashcards, practice questions and
-plan summaries. The code that reads them is in `app/graphing.py`; `app/widgets/graph_view.py`
+ThinkFirst draws graphs, figures and diagrams from plain text. The study engine writes them
+into flashcards and practice questions when a subject needs them, and they work in notes too.
+The code that reads them is in `app/graphing.py`; `app/widgets/graph_view.py`
 draws them.
 
 Each one is a fenced code block inside ordinary study text. The text around it can use
@@ -44,6 +44,32 @@ arithmetic.
 
 In the app: drag to move around, Ctrl+scroll or the + and − buttons to zoom, double-click
 or Reset to go back, and hover near a curve to read a point off it.
+
+## Figures
+
+A scale drawing for geometry, word problems and objects.
+
+````
+```figure
+title: Ladder against a wall
+polygon (0,0) (6,0) (0,8)
+line (0,0) (6,0) "6 m"
+line (6,0) (0,8) "10 m" yellow
+angle (0,8) (0,0) (6,0)
+```
+````
+
+| Line | What it does |
+|---|---|
+| `line (x,y) (x,y)`, `arrow`, `polygon` | Drawn through the points. |
+| `circle (x,y) r`, `ellipse (x,y) rx ry` | Around a centre. |
+| `box (x,y) width height` | From its bottom left corner. |
+| `arc (x,y) r start end` | Part of a circle, in degrees. |
+| `angle (a) (corner) (b)` | An angle mark; a square one at 90 degrees. |
+| `point (x,y)`, `label (x,y) "text"` | A dot, or text alone. |
+
+Any line can end with `"text"`, a colour (`accent pink yellow green muted white`), `dashed` or
+`filled`. The figure is scaled to fit, so use the problem's own units.
 
 ## Diagrams
 

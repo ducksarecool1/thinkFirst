@@ -1,5 +1,3 @@
-# Assignment results screen
-
 import tkinter as tk
 
 import customtkinter as ctk
@@ -18,8 +16,8 @@ from app.study_sets import (
 from app.views.base_view import BaseView
 from app.views.study_common import study_set_error_text
 from app.widgets import ui
-from app.widgets.sketch import sketch
-from app.widgets.stage_loader import Skeleton
+from app.widgets.sketch import SketchBar
+from app.widgets.curtain import redraw_area
 
 STATUS_COLORS = {
     "complete": config.COLOR_ACCENT, "in_progress": config.COLOR_ACCENT_SOFT,
@@ -65,23 +63,17 @@ class StudyAnalyticsView(BaseView):
         self.due_label.pack(side="left", padx=14)
         self.message = ui.error_label(self, wraplength=700)
 
-        self.skeleton = Skeleton(self, kind="rows", count=6)
+        self.pencil = ui.loader(self, "Counting up the results")
         self.body = ctk.CTkFrame(self, fg_color="transparent")
         self.tiles = ctk.CTkFrame(self.body, fg_color="transparent")
         self.tiles.pack(fill="x")
         self.tile_values: dict[str, ctk.CTkLabel] = {}
-        for key, label in (("complete", "Completed"), ("average", "Average best test"),
-                           ("progress", "In progress"), ("overdue", "Overdue")):
-            tile = ctk.CTkFrame(self.tiles, fg_color="transparent", corner_radius=18,
-                                border_width=0, border_color=config.COLOR_BORDER)
-            sketch(tile, width=1.3)
-            tile.pack(side="left", padx=(0, 12), ipadx=8)
-            value = ctk.CTkLabel(tile, text="–", font=config.FONT_TITLE,
-                                 text_color=config.COLOR_ACCENT)
-            value.pack(anchor="w", padx=16, pady=(8, 0))
-            ctk.CTkLabel(tile, text=label, font=config.FONT_SMALL,
-                         text_color=config.COLOR_TEXT_MUTED).pack(anchor="w", padx=16,
-                                                                  pady=(0, 10))
+        for key, label, icon in (("complete", "Completed", "check"),
+                                 ("average", "Average best test", "star"),
+                                 ("progress", "In progress", "timer"),
+                                 ("overdue", "Overdue", "calendar")):
+            tile, value, _note = ui.stat_tile(self.tiles, icon, label)
+            tile.pack(side="left", padx=(0, 12), fill="x", expand=True)
             self.tile_values[key] = value
 
         lower = ctk.CTkFrame(self.body, fg_color="transparent")
@@ -99,8 +91,6 @@ class StudyAnalyticsView(BaseView):
         ui.heading_label(missed, "Missed most").pack(anchor="w", padx=18, pady=(10, 0))
         self.missed_rows = ui.scrollable(missed)
         self.missed_rows.pack(fill="both", expand=True, padx=(8, 4), pady=(4, 10))
-
-    # Load results
 
     def open_for(self, study_set: StudySet, items: list[StudyItem] | None = None,
                  assignment_id: str = "") -> None:
@@ -128,7 +118,7 @@ class StudyAnalyticsView(BaseView):
         load_id = self._load_id
         self.body.pack_forget()
         self.message.pack_forget()
-        self.skeleton.show()
+        self.pencil.show(expand=True, pady=(0, 60))
         session = self.app.session or {}
         if not session.get("access_token") or session.get("offline"):
             self._failed("Log in with a real account to see results.")
@@ -147,10 +137,11 @@ class StudyAnalyticsView(BaseView):
                     fetch_item_progress(url, key, token, set_id=study_set.id),
                     fetch_enrollments(url, key, token), fetch_students(url, key, token))
 
-        self.app.run_in_background(work, lambda r, e: self._on_loaded(load_id, r, e))
+        self.app.run_in_background(work, lambda r, e: self.pencil.after_lap(
+            lambda: redraw_area(self, lambda: self._on_loaded(load_id, r, e))))
 
     def _failed(self, text: str) -> None:
-        self.skeleton.hide()
+        self.pencil.hide()
         self.message.configure(text=text)
         self.message.pack(anchor="w")
 
@@ -170,7 +161,7 @@ class StudyAnalyticsView(BaseView):
         self.roster = {}
         for row in enrollments:
             self.roster.setdefault(str(row["course_id"]), []).append(row["student_id"])
-        self.skeleton.hide()
+        self.pencil.hide()
         self.body.pack(fill="both", expand=True)
         labels: dict[str, StudyAssignment] = {}
         for a in self.assignments:
@@ -185,7 +176,6 @@ class StudyAnalyticsView(BaseView):
         self.picker_var.set(wanted)
         ui.set_enabled(self.picker, bool(labels))
         self._show_report()
-        self.app.animator.play_entrance(self.body)
         self.app.refresh_chrome()
 
     @property
@@ -197,8 +187,6 @@ class StudyAnalyticsView(BaseView):
         if a.student_ids is not None:
             ids = [i for i in ids if i in a.student_ids]
         return [(i, self.names.get(i, "A student")) for i in ids]
-
-    # Draw results
 
     def _show_report(self) -> None:
         for frame in (self.student_rows, self.missed_rows):
@@ -219,10 +207,10 @@ class StudyAnalyticsView(BaseView):
         count = len(report.students)
         self.subtitle_label.configure(
             text=f"{count} student{'' if count == 1 else 's'} in {a.course_title or 'the class'}")
-        self.tile_values["complete"].configure(text=f"{report.completion_rate * 100:.0f}%")
+        ui.show_stat(self.tile_values["complete"], f"{report.completion_rate * 100:.0f}%")
         self.tile_values["average"].configure(
             text=f"{report.average_score:.0f}%" if report.average_score is not None else "–")
-        self.tile_values["progress"].configure(text=str(report.count("in_progress")))
+        ui.show_stat(self.tile_values["progress"], str(report.count("in_progress")))
         self.tile_values["overdue"].configure(
             text=str(report.count("overdue")),
             text_color=config.COLOR_ERROR if report.count("overdue") else config.COLOR_ACCENT)
@@ -255,7 +243,7 @@ class StudyAnalyticsView(BaseView):
                      font=config.FONT_SMALL,
                      text_color=STATUS_COLORS[student.status]).pack(side="left")
         s = student.submission
-        bar = ctk.CTkProgressBar(row, width=120, height=8, fg_color=config.COLOR_SURFACE_ALT,
+        bar = SketchBar(row, width=120, height=8, fg_color=config.COLOR_SURFACE_ALT,
                                  progress_color=config.COLOR_ACCENT)
         bar.set(s.mastered / s.total if s and s.total else 0)
         bar.pack(side="left", padx=(0, 8))
@@ -266,8 +254,6 @@ class StudyAnalyticsView(BaseView):
             detail.append(f"best test {s.best_score:.0f}%")
         ui.SplitLabel(row, text=ui.SEPARATOR.join(detail) or "nothing yet", font=config.FONT_SMALL,
                      text_color=config.COLOR_TEXT_MUTED, anchor="w").pack(side="left")
-
-    # Delete assignment
 
     def _disarm(self) -> None:
         if self._armed is not None:

@@ -26,11 +26,10 @@ class Course:
         siblings.append(folder)
         return folder
 
-    # Build folder tree
     def load_folders(self, rows: list[dict]) -> None:
         self.folders = []
         by_id: dict[str, Folder] = {}
-        # Parents sort first
+        # a parent is made before its subfolders, so its id is lower
         for row in sorted(rows, key=lambda r: int(r["id"])):
             parent_id = str(row["parent_id"]) if row.get("parent_id") is not None else ""
             parent = by_id.get(parent_id)
@@ -38,7 +37,6 @@ class Course:
                 continue
             by_id[str(row["id"])] = self.add_folder(row["name"], parent, str(row["id"]))
 
-    # List folder paths
     def folder_paths(self) -> list[tuple[str, Folder]]:
         found: list[tuple[str, Folder]] = []
 

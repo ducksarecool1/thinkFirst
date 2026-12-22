@@ -105,7 +105,6 @@ def _clean(text: str) -> str:
     return re.sub(r"[*_`]+", "", text).strip().rstrip(".")
 
 
-# Pull terms from notes
 def terms_from_notes(text: str) -> list[tuple[str, str, str]]:
     found, topic = [], ""
     for raw in text.splitlines():
@@ -142,7 +141,6 @@ def terms_from_notes(text: str) -> list[tuple[str, str, str]]:
     return unique
 
 
-# Pick a topic bank
 def terms_for_topic(prompt: str) -> list[tuple[str, str, str]]:
     low = prompt.lower()
     for key, bank in TOPICS.items():
@@ -269,14 +267,45 @@ def _make_test(access_token: str, request: dict, on_event) -> dict:
     return {"questions": out}
 
 
+# Stand-in for the fetched passage
+READING = {
+    "title": "The Tell-Tale Heart", "author": "Edgar Allan Poe",
+    "source": "https://www.gutenberg.org/ebooks/2148",
+    "note": "A short story with a narrator you can't quite trust.",
+    "text": "TRUE! nervous, very, very dreadfully nervous I had been and am; but why *will* you say "
+            "that I am mad? The disease had sharpened my senses, not destroyed, not dulled them. "
+            "Above all was the sense of hearing acute. I heard all things in the heaven and in the "
+            "earth. I heard many things in hell. How, then, am I mad? Hearken! and observe how "
+            "healthily, how calmly, I can tell you the whole story.\n\n"
+            "It is impossible to say how first the idea entered my brain; but, once conceived, it "
+            "haunted me day and night. Object there was none. Passion there was none. I loved the "
+            "old man. He had never wronged me. He had never given me insult.",
+    "questions": [{
+        "question": "Why does the narrator say they can tell the story \"healthily\" and \"calmly\"?",
+        "choices": ["To prove they aren't mad", "To comfort the old man",
+                    "To show they have forgotten it", "To make the story shorter"],
+        "answer": 0, "explanation": "It answers their own question, \"How, then, am I mad?\""}],
+}
+
+
 # Old plan engine
 def generate_study_materials(url, key, access_token, request):
     time.sleep(STAGE_DELAY * 2)
     topic = request.get("topic") or request.get("title") or "the topic"
     bank = terms_for_topic(topic)
+    # New test questions
+    if request.get("action") == "questions":
+        return {"practice_test": [
+            {"question": f"A classmate says {t.lower()} means \"{o}\". What did they mix up?",
+             "choices": [f"They gave the meaning of a different term; {t} is: {d}",
+                         "Nothing, that is right", f"They mixed up {t} with its opposite",
+                         f"They described where {t} is, not what it does"],
+             "answer": 0, "explanation": d}
+            for (t, d, _p), (_x, o, _y) in zip(bank, bank[1:] + bank[:1])
+        ][:int(request.get("count") or 8)]}
     return {
         "summary": f"Work through {topic} a little each day, then test yourself.",
-        "sessions": [{"title": f"Day {i + 1}", "focus": bank[i % len(bank)][0],
+        "sessions": [{"title": f"Level {i + 1}", "focus": bank[i % len(bank)][0],
                       "mode": ("learn", "flashcards", "test")[min(2, i * 3 // max(1, len(request.get('session_dates') or [1])))],
                       "tasks": [f"Review {bank[i % len(bank)][0]}", "Quiz yourself"]}
                      for i in range(len(request.get("session_dates") or []))],
@@ -284,4 +313,6 @@ def generate_study_materials(url, key, access_token, request):
         "practice_test": [
             {"question": f"What is {t}?", "choices": [d] + [o for _x, o, _y in bank if o != d][:3],
              "answer": 0, "explanation": d} for t, d, _p in bank[:6]],
+        "readings": [READING] if any(w in topic.lower() for w in ("story", "poe", "reading",
+                                                                  "novel", "english")) else [],
     }

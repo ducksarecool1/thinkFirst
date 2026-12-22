@@ -1,5 +1,3 @@
-# Study set rule tests
-
 import random
 import tempfile
 import unittest
@@ -328,7 +326,6 @@ class TestImportingNotes(unittest.TestCase):
             study_import.read_notes(odd)
 
 
-# Key stays server-side
 class TestTheKeyStaysOnTheServer(unittest.TestCase):
 
     def test_no_client_file_mentions_openrouter_or_a_key(self) -> None:

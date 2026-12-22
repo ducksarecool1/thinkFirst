@@ -1,5 +1,3 @@
-# Shared study set helpers
-
 import queue
 from collections.abc import Callable
 
@@ -41,7 +39,7 @@ def study_set_error_text(error: SupabaseError | None, action: str = "do that") -
     if error.code == "42501" or error.status == 403:
         return str(error) if "only" in str(error).lower() else f"You can't {action} here."
     if error.status in (504, 546):
-        return "The study engine took too long this time. Try again in a minute."
+        return "The study engine took too long. Try again in a minute."
     return str(error)
 
 
@@ -51,7 +49,6 @@ def engine_ready(app) -> bool:
     return bool(session.get("access_token")) and not session.get("offline")
 
 
-# Run engine in background
 def run_engine(
     app, request: dict, on_done: Callable[[dict | None, SupabaseError | None], None],
     on_event: Callable[[dict], None] | None = None,
@@ -98,12 +95,11 @@ def run_engine(
     app.run_in_background(work, done)
 
 
-# Parse engine event
 def stage_detail(event: dict) -> tuple[str, str, float | None]:
     stage = event.get("stage", "")
     if stage == "writing" and event.get("total"):
         done, total = int(event.get("done") or 0), int(event["total"])
         return stage, f"{done} of {total}", done / total
     if stage == "retrying":
-        return "checking", "One more try for a cleaner result", None
+        return "checking", "Trying again for a better result", None
     return stage, "", None

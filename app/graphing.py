@@ -19,7 +19,7 @@ FUNCTIONS: dict[str, Callable[[float], float]] = {
 }
 CONSTANTS = {"pi": math.pi, "π": math.pi, "e": math.e, "tau": math.tau, "τ": math.tau}
 SUPERSCRIPT_DIGITS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁻", "0123456789-")
-MAX_EXPRESSION = 300  # Max expression characters
+MAX_EXPRESSION = 300
 
 
 class ExpressionError(ValueError):
@@ -227,8 +227,6 @@ def compile_expression(text: str, variables: set[str] | None = None) -> Expressi
     return Expression(text, node, parser.used)
 
 
-# Graphs
-
 @dataclass
 class Slider:
     name: str
@@ -242,7 +240,7 @@ class Slider:
 class Curve:
     label: str
     expression: Expression
-    vertical: bool = False  # x = 3
+    vertical: bool = False  # True for vertical lines
 
 
 @dataclass
@@ -331,7 +329,7 @@ def parse_graph(source: str) -> Graph:
                 graph.curves.append(Curve(line, compile_expression(vertical.group(1), names),
                                           vertical=True))
                 continue
-            # y =, f(x) = or bare
+            # Named or bare expression
             match = re.match(r"^(?:y|[a-zA-Z]\s*\(\s*x\s*\))\s*=\s*(.+)$", line)
             body = match.group(1) if match else line
             graph.curves.append(Curve(line, compile_expression(body, names)))
@@ -340,7 +338,6 @@ def parse_graph(source: str) -> Graph:
     return graph
 
 
-# Pick tick spacing
 def nice_step(span: float, target_ticks: int = 8) -> float:
     if span <= 0 or not math.isfinite(span):
         return 1.0
@@ -352,7 +349,6 @@ def nice_step(span: float, target_ticks: int = 8) -> float:
     return 10 * power
 
 
-# Fit y window
 def fit_y(graph: Graph, x_range: tuple[float, float], samples: int = 120) -> tuple[float, float]:
     values = graph.values()
     found: list[float] = []
@@ -393,8 +389,6 @@ def format_number(value: float) -> str:
     return f"{value:.3g}" if abs(value) >= 1e-3 else f"{value:.2e}"
 
 
-# Diagrams
-
 SHAPES = ("box", "circle", "pill", "diamond")
 COLORS = ("accent", "pink", "yellow", "green", "muted")
 
@@ -403,7 +397,7 @@ COLORS = ("accent", "pink", "yellow", "green", "muted")
 class DiagramNode:
     id: str
     label: str
-    x: float | None = None  # 0..100, None for auto
+    x: float | None = None  # Percent, None for auto
     y: float | None = None
     shape: str = "box"
     color: str = "accent"
@@ -415,7 +409,7 @@ class DiagramEdge:
     source: str
     target: str
     label: str = ""
-    arrow: str = "->"  # ->, <->, --
+    arrow: str = "->"  # One way, both or none
 
 
 @dataclass
@@ -496,7 +490,6 @@ def parse_diagram(source: str) -> Diagram:
     return diagram
 
 
-# Auto-place nodes
 def layout(diagram: Diagram) -> None:
     loose = [node for node in diagram.nodes.values() if node.x is None or node.y is None]
     if not loose:
@@ -552,3 +545,99 @@ def _has_cycle(diagram: Diagram) -> bool:
         return False
 
     return any(ident not in state and visit(ident) for ident in diagram.nodes)
+
+
+# Scale drawings for word problems
+
+MAX_PARTS = 60
+FIGURE_COLORS = (*COLORS, "white")
+_POINT = re.compile(r"\(\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*\)")
+_LABEL = re.compile(r"\"([^\"]*)\"|“([^”]*)”")
+_SIZE = re.compile(r"(?<![\w.(,-])(-?\d+(?:\.\d+)?)(?![\w.]*\")")
+# Shape, points needed, sizes needed
+FIGURE_PARTS = {"line": (2, 0), "arrow": (2, 0), "polygon": (3, 0), "circle": (1, 1),
+                "ellipse": (1, 2), "box": (1, 2), "arc": (1, 3), "angle": (3, 0),
+                "point": (1, 0), "label": (1, 0)}
+
+
+@dataclass
+class FigurePart:
+    kind: str
+    points: list[tuple[float, float]]
+    sizes: list[float] = field(default_factory=list)
+    label: str = ""
+    color: str = "accent"
+    dashed: bool = False
+    filled: bool = False
+
+
+@dataclass
+class Figure:
+    title: str = ""
+    parts: list[FigurePart] = field(default_factory=list)
+    problems: list[str] = field(default_factory=list)
+
+    # Left, bottom, right, top
+    def bounds(self) -> tuple[float, float, float, float]:
+        xs, ys = [], []
+        for part in self.parts:
+            x, y = part.points[0]
+            if part.kind in ("circle", "arc"):
+                xs += [x - part.sizes[0], x + part.sizes[0]]
+                ys += [y - part.sizes[0], y + part.sizes[0]]
+            elif part.kind == "ellipse":
+                xs += [x - part.sizes[0], x + part.sizes[0]]
+                ys += [y - part.sizes[1], y + part.sizes[1]]
+            elif part.kind == "box":
+                xs += [x, x + part.sizes[0]]
+                ys += [y, y + part.sizes[1]]
+            else:
+                xs += [p[0] for p in part.points]
+                ys += [p[1] for p in part.points]
+        if not xs:
+            return 0.0, 0.0, 1.0, 1.0
+        return min(xs), min(ys), max(xs), max(ys)
+
+
+def parse_figure(source: str) -> Figure:
+    figure = Figure()
+    for raw in source.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.lower().startswith("title:"):
+            figure.title = line.split(":", 1)[1].strip()
+            continue
+        kind = line.split("(")[0].split()[0].lower().rstrip(":") if line.split("(")[0].split() else ""
+        if kind not in FIGURE_PARTS:
+            figure.problems.append(f"{line}: not a shape")
+            continue
+        found = _LABEL.search(line)
+        label = next((g for g in found.groups() if g is not None), "") if found else ""
+        rest = _LABEL.sub(" ", line[len(kind):])
+        try:
+            points = [(float(x), float(y)) for x, y in _POINT.findall(rest)]
+            rest = _POINT.sub(" ", rest)
+            sizes = [float(n) for n in _SIZE.findall(rest)]
+        except ValueError:
+            figure.problems.append(f"{line}: a number is broken")
+            continue
+        need_points, need_sizes = FIGURE_PARTS[kind]
+        if len(points) < need_points or len(sizes) < need_sizes:
+            figure.problems.append(f"{line}: needs {need_points} points"
+                                   + (f" and {need_sizes} sizes" if need_sizes else ""))
+            continue
+        if kind != "arc" and any(size <= 0 for size in sizes[:need_sizes]) or (
+                kind == "arc" and sizes[0] <= 0):
+            figure.problems.append(f"{line}: sizes must be above 0")
+            continue
+        if len(figure.parts) >= MAX_PARTS:
+            figure.problems.append(f"{line}: only {MAX_PARTS} shapes fit")
+            break
+        words = set(rest.lower().split())
+        figure.parts.append(FigurePart(
+            kind, points, sizes, label,
+            next((c for c in FIGURE_COLORS if c in words),
+                 "white" if kind in ("label", "angle") else "accent"),
+            "dashed" in words, "filled" in words))
+    return figure

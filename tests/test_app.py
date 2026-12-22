@@ -231,6 +231,13 @@ PROGRESS_SAVED: list[tuple] = []
 
 def fake_generate_study_materials(url, key, access_token, request):
     ENGINE_REQUESTS.append(request)
+    if request.get("action") == "questions":
+        return {"practice_test": [
+            {"question": f"A cell copies its DNA then splits once. Case {i + 1}: what is it?",
+             "choices": ["Mitosis", "Meiosis", "Fertilisation", "Mutation"], "answer": 0,
+             "explanation": "One split, identical cells."}
+            for i in range(request["count"])
+        ] + [{"question": "broken", "choices": ["a"], "answer": 3}]}
     count = len(request["session_dates"])
     return {
         "summary": f"Focus on {request['topic']}.",
@@ -264,6 +271,13 @@ def fake_create_study_plan(url, key, access_token, row):
 def fake_fetch_study_plans(url, key, access_token):
     return [{k: v for k, v in r.items() if k != "user"}
             for r in STUDY_ROWS if r["user"] == access_token]
+
+
+MATERIALS_SAVED: list[tuple] = []
+
+
+def fake_save_study_materials(url, key, access_token, plan_id, materials):
+    MATERIALS_SAVED.append((plan_id, materials))
 
 
 def fake_save_study_progress(url, key, access_token, plan_id, progress):
@@ -324,7 +338,6 @@ def fake_download_submission_file(url, key, access_token, bucket, path):
     return STORED_FILES[path]
 
 
-# In-memory study tables
 STUDY_DB: dict[str, list] = {}
 STUDY_ENGINE_CALLS: list[dict] = []
 
@@ -536,7 +549,6 @@ def fake_fetch_study_submissions(url, key, access_token, assignment_id=""):
     return rows
 
 
-# Fake assignment sync
 def fake_sync_study_assignment(url, key, access_token, assignment_id):
     user = _uid(access_token)
     a = next(x for x in STUDY_DB["assignments"] if str(x["id"]) == str(assignment_id))
@@ -625,6 +637,7 @@ class TestApplication(unittest.TestCase):
         STUDY_ROWS.clear()
         ENGINE_REQUESTS.clear()
         PROGRESS_SAVED.clear()
+        MATERIALS_SAVED.clear()
         _reset_study_db()
 
         patches = [
@@ -678,8 +691,13 @@ class TestApplication(unittest.TestCase):
                        fake_generate_study_materials),
             mock.patch("app.views.create_study_plan_view.create_study_plan",
                        fake_create_study_plan),
+            mock.patch("app.views.study_plan_view.create_study_plan", fake_create_study_plan),
             mock.patch("app.views.study_plan_view.save_study_progress",
                        fake_save_study_progress),
+            mock.patch("app.views.study_plan_view.generate_study_materials",
+                       fake_generate_study_materials),
+            mock.patch("app.views.study_plan_view.save_study_materials",
+                       fake_save_study_materials),
             mock.patch("app.views.study_plan_view.delete_study_plan", fake_delete_study_plan),
             mock.patch("app.views.course_list_view.fetch_assignments", fake_fetch_assignments),
             mock.patch(
@@ -738,7 +756,6 @@ class TestApplication(unittest.TestCase):
         for patch in patches:
             patch.start()
             self.addCleanup(patch.stop)
-        # Default settings per test
         defaults = mock.patch.object(settings, "current", settings.load())
         defaults.start()
         self.addCleanup(defaults.stop)
@@ -750,7 +767,6 @@ class TestApplication(unittest.TestCase):
     def tearDown(self) -> None:
         self.app.destroy()
 
-    # Log in helper
     def _login(self, role: str, email: str, password: str, remember: bool = False,
                stay: bool = False):
         home = self.app.views["HomeView"]
@@ -941,7 +957,7 @@ class TestApplication(unittest.TestCase):
 
     def test_saved_sign_in_kept_when_offline(self) -> None:
         self.session_file.write_text('{"refresh_token": "refresh-student-id-1"}', encoding="utf-8")
-        offline = SupabaseError("Could not reach Supabase. Check your internet connection.")
+        offline = SupabaseError("Couldn't reach the server. Check your internet connection.")
         with mock.patch("app.views.home_view.refresh_session", side_effect=offline):
             self.app.views["HomeView"].restore_saved_session()
 
@@ -1054,7 +1070,7 @@ class TestApplication(unittest.TestCase):
             signup = self._sign_up("student", "x", "x@example.com", "secret1", "secret2")
 
         sign_up.assert_not_called()
-        self.assertEqual(signup.feedback_label.cget("text"), "Passwords do not match.")
+        self.assertEqual(signup.feedback_label.cget("text"), "Passwords don't match.")
         self.assertTrue(ui.is_invalid(signup.fields["confirm"]))
         self.assertFalse(ui.is_invalid(signup.fields["username"]))
 
@@ -1460,7 +1476,7 @@ class TestApplication(unittest.TestCase):
         form.time_var.set("23:59")
         form.calendar.select(date.today() - timedelta(days=1), notify=True)
         form.submit_btn.invoke()
-        self.assertIn("has not passed", form.feedback_label.cget("text"))
+        self.assertIn("in the future", form.feedback_label.cget("text"))
         self.assertEqual(ASSIGNMENT_ROWS, [])
 
     def test_teacher_moves_assignment_between_folders(self) -> None:
@@ -1752,8 +1768,6 @@ class TestApplication(unittest.TestCase):
         study.reset_btn.invoke()
         self.assertEqual(study.ring.cget("text"), "25:00")
 
-    # Study plans
-
     def _make_plan(self, study, title="Cells test", topic="Mitosis and meiosis", days=6,
                    pace="steady"):
         study.new_plan_btn.invoke()
@@ -1775,7 +1789,7 @@ class TestApplication(unittest.TestCase):
         request = ENGINE_REQUESTS[-1]
         self.assertEqual(request["topic"], "Mitosis and meiosis")
         self.assertIsNone(request["course_id"])
-        self.assertEqual(len(request["session_dates"]), 4)  # 6 days at 4 a week
+        self.assertEqual(len(request["session_dates"]), 6)  # Four days, six levels
         self.assertEqual(request["session_dates"][0], date.today().isoformat())
         for provider in ("openai", "openrouter", "gpt", "gemini"):
             self.assertNotIn(provider, json.dumps(request).lower())
@@ -1783,7 +1797,7 @@ class TestApplication(unittest.TestCase):
         page = self.app.views["StudyPlanView"]
         plan = page.plan
         self.assertEqual(plan.title, "Cells test")
-        self.assertEqual(len(plan.sessions), 4)
+        self.assertEqual(len(plan.sessions), 6)
         self.assertEqual(len(plan.flashcards), 4)
         self.assertEqual(len(plan.questions), 2)  # Broken question dropped
         self.assertEqual(page.mode_names, ["flashcards", "test", "learn"])
@@ -1793,11 +1807,42 @@ class TestApplication(unittest.TestCase):
         page.set_session_done(0, True)
         page.save_progress()
         self.assertEqual(PROGRESS_SAVED[-1][1]["done"], [0])
-        self.assertIn("1 of 4 sessions done", page.roadmap_label.cget("text"))
+        self.assertIn("1 of 6 sessions done", page.roadmap_label.cget("text"))
 
         page.back_btn.invoke()
         self.assertEqual(self.app.current_view, "StudyView")
         self.assertEqual(len(study.plan_cards), 1)
+
+    def test_practice_test_asks_the_engine_for_new_questions(self) -> None:
+        _dashboard, study = self._open_study()
+        self._make_plan(study)
+        page = self.app.views["StudyPlanView"]
+        page.show_mode("test")
+        test = page.mode_widgets["test"]
+        self.assertFalse(test.new_btn.winfo_manager())
+        test.answers[0].set(0)  # Wrong on purpose
+        test.check()
+        self.assertTrue(test.new_btn.winfo_manager())
+        missed = test.missed()
+        test.new_btn.invoke()
+        self.app.update()
+        request = ENGINE_REQUESTS[-1]
+        self.assertEqual(request["action"], "questions")
+        self.assertEqual(request["missed"], [q.question for q in missed])
+        self.assertIn("How many cells does mitosis make?", request["seen"])
+        self.assertEqual(len(request["cards"]), 4)
+        for provider in ("openai", "openrouter", "gpt", "gemini"):
+            self.assertNotIn(provider, json.dumps(request).lower())
+        # Show new set, drop broken
+        plan = page.plan
+        self.assertEqual(len(plan.questions), request["count"])
+        self.assertTrue(plan.questions[0].question.startswith("A cell copies"))
+        self.assertEqual(len(test.answers), request["count"])
+        self.assertFalse(test.graded)
+        self.assertTrue(test.submit_btn.winfo_manager())
+        self.assertEqual(MATERIALS_SAVED[-1][0], plan.id)
+        self.assertEqual(len(MATERIALS_SAVED[-1][1]["practice_test"]), request["count"] + 1)
+        self.assertEqual(len(MATERIALS_SAVED[-1][1]["flashcards"]), 4)
 
     def test_study_plan_sessions_today_show_on_the_side(self) -> None:
         _dashboard, study = self._open_study()
@@ -1831,12 +1876,8 @@ class TestApplication(unittest.TestCase):
         form.topic_box.insert("1.0", "Fractions")
         form.submit_btn.invoke()
         self.assertIn("date", form.feedback_label.cget("text"))
-        for var in form.mode_vars.values():
-            var.set(False)
-        form.calendar.select(date.today() + timedelta(days=2), notify=True)
-        form.submit_btn.invoke()
-        self.assertIn("at least one", form.feedback_label.cget("text"))
         self.assertEqual(ENGINE_REQUESTS, [])
+        self.assertEqual(form.build_plan().modes, ["flashcards", "test", "learn"])
 
     def test_study_plan_start_date_can_be_moved(self) -> None:
         _dashboard, study = self._open_study()
@@ -1846,7 +1887,7 @@ class TestApplication(unittest.TestCase):
         start = date.today() + timedelta(days=2)
         form.calendar.select(start, notify=True)
         self.assertEqual(form.start_date, start)
-        self.assertEqual(form.pick_var.get(), "Test date")  # Jump to test date
+        self.assertEqual(form.pick_var.get(), "Test date")
         form.kind_radios["project"].invoke()
         self.assertEqual(form.pick_var.get(), "Due date")
 
@@ -1874,10 +1915,97 @@ class TestApplication(unittest.TestCase):
         self.assertEqual(form.pencil.cget("text"), "Reading your course materials")
         form._next_step()
         self.assertEqual(form.pencil.cget("text"), "Picking out what matters")
-        work, on_done = pending.pop()
-        on_done(work(), None)
+        for _step in ("write", "save"):
+            work, on_done = pending.pop()
+            on_done(work(), None)
         self.assertFalse(form.working)
         self.assertEqual(self.app.current_view, "StudyPlanView")
+        self.assertFalse(self.app.views["StudyPlanView"].banner.winfo_manager())
+
+    def test_slow_engine_opens_a_starter_plan_then_offers_the_full_one(self) -> None:
+        _dashboard, study = self._open_study()
+        pending = []
+        self.app.run_in_background = lambda work, on_done: pending.append((work, on_done))
+        form = self._make_plan(study)
+        self.assertIsNotNone(form._starter_after)
+        form._skip_wait()  # What the timer calls
+        page = self.app.views["StudyPlanView"]
+        plan = page.plan
+        self.assertEqual(self.app.current_view, "StudyPlanView")
+        self.assertTrue(plan.starter and plan.waiting)
+        self.assertEqual(plan.flashcards[0].front, "Mitosis")
+        self.assertIsNone(form._starter_after)
+        engine, save = pending
+        pending.clear()
+        self.app.run_in_background = run_now
+        # Studied while the row saves
+        page.set_session_done(0, True)
+        plan.set_card_known(0, True)
+        save[1](save[0](), None)
+        self.assertTrue(plan.id)
+        self.assertEqual(len(STUDY_ROWS), 1)
+        self.assertEqual(STUDY_ROWS[0]["progress"]["done"], [0])
+        # Desk reload keeps waiting plan
+        study.reload()
+        self.assertEqual(len(study.plans), 1)
+        self.assertIs(study.plans[0], plan)
+        engine[1](engine[0](), None)
+        self.assertTrue(plan.starter)  # Never swapped mid-study
+        self.assertIn("ready", page.banner_label.cget("text"))
+        page.banner_btn.invoke()
+        self.assertFalse(plan.starter)
+        self.assertEqual(len(plan.flashcards), 4)
+        self.assertEqual(plan.done_sessions, {0})
+        self.assertEqual(plan.known_cards, set())
+        self.assertFalse(page.banner.winfo_manager())
+        self.assertNotIn("starter", MATERIALS_SAVED[-1][1])
+        self.assertEqual(len(STUDY_ROWS), 1)
+
+    def test_plan_form_survives_no_wifi_and_bad_replies(self) -> None:
+        _dashboard, study = self._open_study()
+        down = SupabaseError("Couldn't reach the server. Check your internet connection.")
+        page = self.app.views["StudyPlanView"]
+        with mock.patch("app.views.create_study_plan_view.generate_study_materials",
+                        side_effect=down), \
+                mock.patch("app.views.study_plan_view.create_study_plan", side_effect=down):
+            self._make_plan(study, topic="The French Revolution, bread prices")
+        plan = page.plan
+        self.assertEqual(self.app.current_view, "StudyPlanView")
+        self.assertTrue(plan.starter)
+        self.assertEqual(plan.id, "")
+        self.assertEqual(page.mode_names, ["flashcards"])  # No made-up facts to quiz
+        self.assertIn("internet", page.banner_label.cget("text"))
+        page.open_level(len(plan.sessions))
+        study.reload()
+        self.assertIn(plan, study.plans)
+        page.banner_btn.invoke()  # Back online
+        self.assertTrue(plan.id and plan.fresh)
+        page.banner_btn.invoke()
+        self.assertFalse(plan.starter)
+        self.assertEqual(page.mode_names, ["flashcards", "test", "learn"])
+        for bad in (None, "oops", {}, {"sessions": 3, "flashcards": 5},
+                    {"practice_test": [{"question": "q", "choices": 4, "answer": 0}]},
+                    SupabaseError("busy", 429), SupabaseError("slow", 502)):
+            page.back_btn.invoke()
+            effect = {"side_effect": bad} if isinstance(bad, Exception) else {"return_value": bad}
+            with mock.patch("app.views.create_study_plan_view.generate_study_materials", **effect):
+                self._make_plan(study)
+            self.assertTrue(page.plan.starter, bad)
+            self.assertTrue(page.plan.id)
+
+    def test_making_a_plan_can_be_cancelled(self) -> None:
+        _dashboard, study = self._open_study()
+        pending = []
+        self.app.run_in_background = lambda work, on_done: pending.append((work, on_done))
+        form = self._make_plan(study)
+        form.stop_btn.invoke()
+        self.assertFalse(form.working)
+        self.assertEqual(form.title_var.get(), "Cells test")
+        self.assertIsNone(form._starter_after)
+        work, on_done = pending.pop()
+        on_done(work(), None)
+        self.assertEqual(self.app.current_view, "CreateStudyPlanView")
+        self.assertEqual((STUDY_ROWS, study.plans), ([], []))
 
     def test_study_plan_can_be_deleted(self) -> None:
         _dashboard, study = self._open_study()
@@ -1930,7 +2058,25 @@ class TestApplication(unittest.TestCase):
             learn.answer(learn.question.answer)
             learn.advance()
         self.assertTrue(learn.question.written)
+        # First miss hints, never tells
+        card, answer = learn.question.card, learn.question.answer
+        before = plan.thinking
         self.assertFalse(learn.answer("no idea"))
+        self.assertEqual(learn.trail.lit, "Hint")
+        self.assertNotIn(answer, learn.feedback_label.cget("text"))
+        self.assertIsNotNone(learn.question)
+        # Hinted answers skip mastery
+        self.assertTrue(learn.answer(answer))
+        self.assertEqual(learn.learn.levels[card], 1)
+        self.assertEqual(plan.thinking, {"attempts": before["attempts"] + 2,
+                                         "hints": before["hints"] + 1, "solo": before["solo"]})
+        learn.advance()
+        self.assertEqual(learn.trail.lit, "Attempt")
+        self.assertTrue(learn.answer(learn.question.answer))
+        self.assertEqual(learn.trail.lit, "Mastery")
+        learn.advance()
+        self.assertFalse(learn.answer("no idea"))
+        self.assertFalse(learn.answer("still no idea"))
         self.assertIn("The answer is", learn.feedback_label.cget("text"))
         self.assertTrue(plan.progress["learn"])
 
@@ -1957,7 +2103,7 @@ class TestApplication(unittest.TestCase):
         self.assertFalse(answer_matches("mitosis", "meiosis and more"))
 
     def test_schedule_and_plan_rules(self) -> None:
-        from app.study import StudyPlan, plan_form_problem, schedule_sessions
+        from app.study import StudyPlan, level_days, plan_form_problem, schedule_sessions
         start = date(2026, 3, 2)
         steady = schedule_sessions(start, start + timedelta(days=14), 3, "steady")
         self.assertEqual(len(steady), 6)
@@ -1970,6 +2116,11 @@ class TestApplication(unittest.TestCase):
         self.assertEqual(final[-1], start + timedelta(days=13))
         self.assertEqual((final[-1] - final[0]).days, len(final) - 1)
         self.assertEqual(schedule_sessions(start, start, 4, "steady"), [start])
+        self.assertEqual(level_days(start, start + timedelta(days=1), 4, "steady"), [start] * 6)
+        short = level_days(start, start + timedelta(days=3), 7, "steady")
+        self.assertEqual(short, [start + timedelta(days=n) for n in (0, 0, 1, 1, 2, 2)])
+        self.assertEqual(level_days(start, start + timedelta(days=14), 7, "steady"),
+                         schedule_sessions(start, start + timedelta(days=14), 7, "steady"))
         self.assertEqual(len(schedule_sessions(start, start + timedelta(days=170), 7,
                                                "steady")), 40)
 
@@ -1987,16 +2138,59 @@ class TestApplication(unittest.TestCase):
                              "practice_test": [{"question": "q", "choices": ["a", "b"],
                                                 "answer": 5}]}}
         plan = StudyPlan.from_row(row)
-        self.assertEqual(len(plan.sessions), 3)
+        self.assertEqual(len(plan.sessions), 6)
         self.assertEqual(plan.sessions[0].title, "One")
         self.assertEqual(plan.sessions[0].mode, "flashcards")  # Test not picked
         self.assertEqual(len(plan.flashcards), 1)
         self.assertEqual(plan.questions, [])
         self.assertEqual(plan.done_sessions, {0})
-        self.assertEqual(plan.percent_done(), 33)
+        self.assertEqual(plan.percent_done(), 17)
         self.assertEqual(plan.due_text(date(2026, 3, 4)), "Due tomorrow")
 
-    # Notes
+    def test_learn_choices_are_believable(self) -> None:
+        import random
+        from app.study import Flashcard, Learn, StudyPlan, similar_answers
+        cards = [
+            Flashcard("0 = 5 after solving", "No solution, the lines are parallel",
+                      ["Infinitely many solutions", "x = 5", "x = 0"]),
+            Flashcard("Slope-intercept form", "y = mx + b"),
+            Flashcard("Point-slope form", "y - y1 = m(x - x1)"),
+            Flashcard("Tickets sold", "100 adult and 100 student"),
+            Flashcard("Same line twice", "Infinitely many solutions, the lines overlap"),
+        ]
+        # Written distractors first
+        learn = Learn(cards, seed=1)
+        learn.queue = [0]
+        q = learn.next_question()
+        self.assertEqual(set(q.choices), {cards[0].back, *cards[0].distractors})
+        # Look-alikes fill in
+        picked = similar_answers("y = mx + b", [c.back for c in cards], 2, random.Random(0))
+        self.assertIn("y - y1 = m(x - x1)", picked)
+        self.assertNotIn("y = mx + b", picked)
+        self.assertEqual(similar_answers("No solution, the lines are parallel",
+                                         [c.back for c in cards], 1, random.Random(0)),
+                         ["Infinitely many solutions, the lines overlap"])
+        # Parse distractors, drop answer copies
+        plan = StudyPlan("T", "x", "test", date(2026, 3, 2), date(2026, 3, 5))
+        plan.apply_materials({"flashcards": [
+            {"front": "a", "back": "b", "distractors": ["c", "B", "", "d"]}]})
+        self.assertEqual(plan.flashcards[0].distractors, ["c", "d"])
+
+    def test_levels_mix_all_three_modes_with_spacing(self) -> None:
+        from app.study import mix_modes
+        self.assertEqual(mix_modes(3), ["learn", "flashcards", "test"])
+        for count in range(3, 41):
+            modes = mix_modes(count)
+            self.assertEqual(set(modes), {"learn", "flashcards", "test"}, count)
+            self.assertEqual(modes[0], "learn")
+            # No mode twice running
+            self.assertTrue(all(a != b for a, b in zip(modes, modes[1:])), modes)
+            # Learn early, tests late
+            half = count // 2
+            self.assertGreaterEqual(modes[:half].count("learn"), modes[half:].count("learn"))
+            self.assertGreaterEqual(modes[half:].count("test"), modes[:half].count("test"))
+        self.assertEqual(mix_modes(4, ["flashcards"]), ["flashcards"] * 4)
+        self.assertEqual(mix_modes(0), [])
 
     def test_notes_board_makes_pins_reorders_and_keeps_notes(self) -> None:
         _dashboard, study = self._open_study()
@@ -2303,8 +2497,11 @@ class TestApplication(unittest.TestCase):
         with mock.patch.object(settings, "current", settings.Settings()):
             self.app.set_setting("squiggles", False)
             self.app.set_setting("animations", False)
+            self.app.set_setting("page_wipe", False)
             saved = json.loads(config.SETTINGS_FILE.read_text(encoding="utf-8"))
-            self.assertEqual(saved, {"animations": False, "squiggles": False, "walkthrough": False})
+            self.assertEqual(saved, {"animations": False, "squiggles": False, "page_wipe": False,
+                                     "walkthrough": False})
+            self.assertFalse(self.app.menu_bar.choices["page_wipe"].get())
             self.assertFalse(self.app.menu_bar.choices["squiggles"].get())
 
             self.app.set_setting("walkthrough", True)
@@ -2611,7 +2808,108 @@ class TestApplication(unittest.TestCase):
             self.app.update()
         self.assertEqual(results, [(42, None)])
 
-    # Study sets
+    def test_rich_text_editor_reads_back_as_markdown(self) -> None:
+        from app.widgets.rich_text import RichText
+
+        box = RichText(self.app.container, 100)
+        source = "# Cells\n\nThe **mitochondria** make _energy_, not $DNA$.\n\n- One\n- Two"
+        box.set_markdown(source)
+        self.assertEqual(box.get("1.0", "end-1c").strip(), source)
+        shown = box.plain_text()
+        self.assertIn("The mitochondria make energy", shown)
+        self.assertNotIn("**", shown)
+
+    def test_typed_cards_become_a_set_and_blanks_are_skipped(self) -> None:
+        self._login("student", "student@example.com", "testpass", stay=True)
+        settings.current.animations = False
+        study = self.app.views["StudyView"]
+        study.new_set("cards")
+        create = self.app.views["CreateStudySetView"]
+        maker = create.card_maker
+        create.submit_btn.invoke()
+        self.assertIn("at least one card", create.feedback_label.cget("text"))
+        maker.term_box.insert("1.0", "Osmosis")
+        maker.swipe(1)
+        maker.term_box.insert("1.0", "Nucleus")
+        maker.definition_box.insert("1.0", "Holds the **DNA**")
+        maker.swipe(1)  # Blank last card
+        create.submit_btn.invoke()
+        self.assertTrue(create.feedback_label.cget("text").startswith("Card 1:"))
+        self.assertEqual(maker.index, 0)
+        maker.definition_box.insert("1.0", "Water crossing a membrane")
+        # Other sources keep the cards
+        create.source_var.set("Write notes")
+        create._sync_source()
+        create.source_var.set("Make cards")
+        create._sync_source()
+        create.submit_btn.invoke()
+        self.assertEqual(self.app.current_view, "StudySetView")
+        page = self.app.views["StudySetView"]
+        self.assertEqual([(i.term, i.definition) for i in page.items],
+                         [("Osmosis", "Water crossing a membrane"),
+                          ("Nucleus", "Holds the **DNA**")])
+        self.assertEqual(maker.filled, [])
+
+    def test_plan_page_fills_the_window_and_paths_have_weeks(self) -> None:
+        from app.widgets.level_path import LOCKED
+
+        _dashboard, study = self._open_study()
+        self._make_plan(study)
+        page = self.app.views["StudyPlanView"]
+        self.assertFalse(self.app.header.winfo_manager())
+        self.assertEqual(page.section_title.cget("text"), "Week 1")
+        path = page.level_path
+        self.assertEqual(len(path.levels), len(page.plan.sessions) + 1)
+        locked = next(level for level in path.levels if level.state == LOCKED)
+        face, under, _icon = path._colors(locked)
+        self.assertNotEqual(face, under)  # Coin has a visible side
+        tops = [path.center(i)[1] for i in range(len(path.levels))]
+        self.assertEqual(tops, sorted(tops))
+
+    def test_reading_passages_show_with_their_questions(self) -> None:
+        from app.study import StudyPlan
+
+        plan = StudyPlan("Poe", "English", "test", date.today(), date.today())
+        plan.apply_materials({"readings": [
+            {"title": "The Raven", "author": "Edgar Allan Poe", "text": "Once upon a midnight " * 20,
+             "source": "https://www.gutenberg.org/ebooks/1", "questions": [
+                 {"question": "When?", "choices": ["Midnight", "Noon"], "answer": 0,
+                  "explanation": "First line."}]},
+            {"title": "Too short", "text": "Hi"}, "junk"]})
+        self.assertEqual([r.title for r in plan.readings], ["The Raven"])
+        from app.widgets.study_modes import ReadingPanel
+
+        saved = []
+        panel = ReadingPanel(self.app.container, plan, lambda: saved.append(True))
+        panel.questions.answers[0].set(0)
+        panel.questions.check()
+        self.assertEqual(plan.progress["readings"], {"The Raven": 100})
+        self.assertNotIn("best", plan.progress)  # Practice test score untouched
+        self.assertTrue(saved)
+
+    def test_figures_parse_and_bad_lines_are_skipped(self) -> None:
+        from app.graphing import parse_figure
+        from app.widgets.graph_view import FigureView
+
+        figure = parse_figure('title: Ladder\npolygon (0,0) (6,0) (0,8) filled\n'
+                              'line (0,0) (6,0) "6 m" yellow\nangle (0,8) (0,0) (6,0)\n'
+                              'circle (1,1) 2 dashed\nblob (1,1)\ncircle (0,0)\ncircle (0,0) -1')
+        self.assertEqual([p.kind for p in figure.parts], ["polygon", "line", "angle", "circle"])
+        self.assertEqual(figure.parts[1].label, "6 m")
+        self.assertEqual(figure.parts[1].color, "yellow")
+        self.assertEqual(figure.parts[3].sizes, [2.0])
+        self.assertEqual(len(figure.problems), 3)
+        view = FigureView(self.app.container, figure)
+        view.redraw()
+
+    def test_note_templates_fill_a_checklist(self) -> None:
+        self._open_study()
+        board = self.app.views["StudyView"].notes_board
+        before = len(board.store.notes)
+        note = board.add_template("Test checklist")
+        self.assertEqual(len(board.store.notes), before + 1)
+        self.assertTrue(note.checklist and len(note.items) == 4)
+        board.delete(note.id)
 
     NOTES_MD = (
         "# Cells\n\nThe **mitochondria** make energy. The nucleus holds $DNA$.\n\n"
@@ -3074,7 +3372,6 @@ class TestConfig(unittest.TestCase):
         self.assertEqual(config.read_env_file(Path("does-not-exist.env")), {})
 
 
-# Collect label texts
 def _label_texts(widget) -> list[str]:
     found, stack = [], [widget]
     while stack:

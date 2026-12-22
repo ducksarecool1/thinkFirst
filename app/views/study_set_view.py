@@ -1,5 +1,3 @@
-# Study set page
-
 import time
 from collections.abc import Callable
 from datetime import timedelta
@@ -27,12 +25,26 @@ from app.views.study_common import (
 from app.widgets import ui
 from app.widgets.set_modes import MasteryBar, SetFlashcards, SetLearn, SetTest
 from app.widgets.sketch import TabBar, sketch
-from app.widgets.stage_loader import Skeleton, StageLoader
+from app.widgets.curtain import redraw_area
+from app.widgets.rich_text import RichText
+from app.widgets.stage_loader import StageLoader
 
 TERMS_WIDTH = 340
 SAVE_MS = 700
 DELETE_ARM_MS = 3000
 MODE_NAMES = list(MODES)
+
+
+# Build mode widgets on lookup
+class LazyModes(dict):
+
+    def __init__(self, factories: dict) -> None:
+        super().__init__()
+        self.factories = factories
+
+    def __missing__(self, name: str):
+        widget = self[name] = self.factories[name]()
+        return widget
 
 
 class StudySetView(BaseView):
@@ -59,15 +71,15 @@ class StudySetView(BaseView):
         titles.pack(side="left", fill="x", expand=True)
         self.title_label = ui.title_label(titles, "Study set")
         self.title_label.pack(anchor="w")
+        # Subtitle state, not shown
         self.subtitle_label = ui.split_label(titles)
-        self.subtitle_label.pack(anchor="w")
         self.back_btn = ui.secondary_button(header, "Back", self._go_back, width=90)
         self.back_btn.pack(side="right", anchor="n")
         self.delete_btn = ui.secondary_button(header, "Delete set", self._on_delete, width=110)
         self.results_btn = ui.secondary_button(header, "Results", self._open_results, width=100)
         self.assign_btn = ui.primary_button(header, "Assign", self._open_assign, width=100)
 
-        self.skeleton = Skeleton(self, kind="panel", count=5)
+        self.pencil = ui.loader(self, "Opening your set")
 
         body = self.body = ctk.CTkFrame(self, fg_color="transparent")
         body.columnconfigure(1, weight=1)
@@ -148,7 +160,6 @@ class StudySetView(BaseView):
             self.after_cancel(self._save_after)
         self._save_after = self.after(SAVE_MS, self.flush)
 
-    # Save progress now
     def flush(self, then: Callable[[], None] | None = None) -> None:
         if self._save_after is not None:
             self.after_cancel(self._save_after)
@@ -378,8 +389,6 @@ class StudySetView(BaseView):
         if mode in MODE_NAMES:
             self.tab_bar.select(MODE_NAMES.index(mode))
 
-    # Open and load
-
     def open_for(self, study_set: StudySet, back_view: str = "StudyView", mode: str = "",
                  items: list[StudyItem] | None = None, editing: bool = False) -> None:
         self._leave_modes()
@@ -420,7 +429,7 @@ class StudySetView(BaseView):
         self._load_id += 1
         load_id = self._load_id
         self.body.pack_forget()
-        self.skeleton.show(pady=(6, 0))
+        self.pencil.show(expand=True, pady=(0, 60))
         study_set = self.study_set
         if not self._online():
             self.items = []
@@ -437,7 +446,8 @@ class StudySetView(BaseView):
             attempts = fetch_test_attempts(url, key, token, study_set.id, user_id)
             return items, progress, attempts
 
-        self.app.run_in_background(work, lambda r, e: self._on_loaded(load_id, r, e))
+        self.app.run_in_background(work, lambda r, e: self.pencil.after_lap(
+            lambda: self._on_loaded(load_id, r, e)))
 
     def _on_loaded(self, load_id: int, result, error: SupabaseError | None) -> None:
         if load_id != self._load_id:
@@ -456,14 +466,19 @@ class StudySetView(BaseView):
         self._show_body()
 
     def _show_body(self) -> None:
-        self.skeleton.hide()
+        if self.app.current_view == "StudySetView" and not self.body.winfo_manager():
+            redraw_area(self, self._fill_body, entrance=self.body)
+        else:
+            self._fill_body()
+
+    def _fill_body(self) -> None:
+        self.pencil.hide()
         if not self.body.winfo_manager():
             self.body.pack(fill="both", expand=True)
         self._fill_terms()
         self._fill_publish()
         self._show_banner()
         self._build_modes()
-        self.app.animator.play_entrance(self.body)
         if self.app.current_view == "StudySetView":
             self.app.refresh_chrome()
 
@@ -487,8 +502,6 @@ class StudySetView(BaseView):
                 self.results_btn.pack(side="right", anchor="n", padx=(8, 0), before=self.assign_btn)
             self.delete_btn.pack(side="right", anchor="n", padx=8)
         self._disarm("delete")
-
-    # Term list
 
     def _show_mastery(self) -> None:
         total = len(self.items)
@@ -525,20 +538,22 @@ class StudySetView(BaseView):
         self._refresh_header()
 
     def _term_row(self, item: StudyItem) -> None:
-        row = ctk.CTkFrame(self.terms_list, fg_color="transparent", corner_radius=12)
-        row.pack(fill="x", pady=2)
+        # One capsule per term
+        row = ctk.CTkFrame(self.terms_list, fg_color=config.COLOR_BLUE, corner_radius=14)
+        sketch(row, width=1.2, hover=True, hover_color=config.COLOR_ACCENT)
+        row.pack(fill="x", pady=5, padx=(2, 6))
         p = self.progress.get(item.id)
         top = ctk.CTkFrame(row, fg_color="transparent")
-        top.pack(fill="x", padx=8, pady=(6, 0))
+        top.pack(fill="x", padx=8, pady=(8, 0))
         star = ctk.CTkButton(top, text="★" if p and p.starred else "☆", width=24, height=22,
                              font=(config.FONT_SANS, 15), fg_color="transparent",
-                             hover_color=config.COLOR_HOVER, corner_radius=8,
+                             hover_color=config.COLOR_BLUE_HOVER, corner_radius=8,
                              text_color=config.COLOR_ACCENT if p and p.starred
                              else config.COLOR_TEXT_MUTED,
                              command=lambda i=item: self.toggle_star(i))
         star.pack(side="left")
         level = p.mastery if p else 0
-        ctk.CTkLabel(top, text=MASTERY_LABELS[level], font=config.FONT_SMALL,
+        ctk.CTkLabel(top, text=MASTERY_LABELS[level], font=config.FONT_SMALL, height=1,
                      text_color=config.COLOR_ACCENT if level >= 3 else (
                          config.COLOR_ACCENT_SOFT if level else config.COLOR_TEXT_MUTED)
                      ).pack(side="left", padx=6)
@@ -549,12 +564,13 @@ class StudySetView(BaseView):
             delete.pack(side="right")
             ui.link_button(top, "Edit", lambda i=item: self.edit_term(i),
                            font=config.FONT_SMALL).pack(side="right")
+        # Height 1 hugs text
         ctk.CTkLabel(row, text=plain(item.term), font=(config.FONT_SANS_BOLD, 14, "bold"),
-                     text_color=config.COLOR_TEXT, anchor="w", justify="left",
-                     wraplength=TERMS_WIDTH - 60).pack(anchor="w", padx=14)
+                     text_color=config.COLOR_TEXT, anchor="w", justify="left", height=1,
+                     wraplength=TERMS_WIDTH - 70).pack(anchor="w", padx=16, pady=(4, 2))
         ctk.CTkLabel(row, text=plain(item.definition), font=config.FONT_SMALL,
-                     text_color=config.COLOR_TEXT_MUTED, anchor="w", justify="left",
-                     wraplength=TERMS_WIDTH - 60).pack(anchor="w", padx=14, pady=(0, 6))
+                     text_color=config.COLOR_TEXT_MUTED, anchor="w", justify="left", height=1,
+                     wraplength=TERMS_WIDTH - 70).pack(anchor="w", padx=16, pady=(0, 12))
         row._star = star
         self.term_rows[item.id] = row
 
@@ -592,8 +608,8 @@ class StudySetView(BaseView):
                            border_width=0, border_color=config.COLOR_ACCENT)
         sketch(row, width=1.4, color=config.COLOR_ACCENT)
         row.pack(fill="x", pady=4)
-        term = ui.textbox(row, 54)
-        definition = ui.textbox(row, 72)
+        term = RichText(row, 54)
+        definition = RichText(row, 72)
         ui.body_label(row, "Term", muted=True, font=config.FONT_SMALL).pack(anchor="w", padx=12,
                                                                             pady=(8, 0))
         term.pack(fill="x", padx=10)
@@ -706,8 +722,6 @@ class StudySetView(BaseView):
         elif button is not None and button.winfo_exists():
             button.configure(text="Delete", text_color=config.COLOR_TEXT_MUTED)
 
-    # Publish to classes
-
     def _fill_publish(self) -> None:
         for child in self.publish_list.winfo_children():
             child.destroy()
@@ -749,7 +763,6 @@ class StudySetView(BaseView):
             lambda: call(config.SUPABASE_URL, config.SUPABASE_ANON_KEY, token, study_set.id,
                          course_id), done)
 
-    # Student assignment banner
     def _show_banner(self) -> None:
         study = self.app.views["StudyView"]
         mine = [a for a in self.assignments if a.is_for(self._user_id())]
@@ -773,8 +786,6 @@ class StudySetView(BaseView):
             text=f"Due {format_due(a.due_at)}. {a.requirement_text()}{progress}")
         self.assignment_banner.pack(fill="x", padx=18, pady=(12, 0), before=self.tab_shell)
 
-    # Study modes
-
     def _leave_modes(self) -> None:
         for widget in self.modes.values():
             widget.leave()
@@ -783,11 +794,13 @@ class StudySetView(BaseView):
         self._leave_modes()
         for widget in self.modes.values():
             widget.destroy()
-        self.modes = {
-            "flashcards": SetFlashcards(self.mode_area, self.items, self.progress, self),
-            "learn": SetLearn(self.mode_area, self.items, self.progress, self),
-            "test": SetTest(self.mode_area, self.items, self.progress, self, self.last_score),
-        }
+        # Build modes on first open
+        self.modes = LazyModes({
+            "flashcards": lambda: SetFlashcards(self.mode_area, self.items, self.progress, self),
+            "learn": lambda: SetLearn(self.mode_area, self.items, self.progress, self),
+            "test": lambda: SetTest(self.mode_area, self.items, self.progress, self,
+                                    self.last_score),
+        })
         self.show_mode(self.mode, notify_tab=True)
 
     def _refresh_modes(self) -> None:
@@ -796,7 +809,8 @@ class StudySetView(BaseView):
             flash._show()
 
     def _on_tab(self, index: int) -> None:
-        self.show_mode(MODE_NAMES[index])
+        back = index < MODE_NAMES.index(self.mode)
+        redraw_area(self.mode_area, lambda: self.show_mode(MODE_NAMES[index]), back=back)
 
     def show_mode(self, mode: str, notify_tab: bool = False) -> None:
         if mode != self.mode and self.mode in self.modes:
@@ -813,7 +827,6 @@ class StudySetView(BaseView):
         else:
             shown = self.modes[mode]
             shown.pack(fill="both", expand=True)
-            self.app.animator.play_entrance(shown)
         if self.app.current_view == "StudySetView":
             self.app.set_status(f"{MODES[mode]}: {self.study_set.title if self.study_set else ''}")
             self.app.refresh_chrome()
@@ -832,8 +845,6 @@ class StudySetView(BaseView):
         mode = self.current_mode
         if mode is not None and mode.handle_key(event.keysym):
             return "break"
-
-    # Header actions
 
     def _go_back(self) -> None:
         self._leave_modes()
