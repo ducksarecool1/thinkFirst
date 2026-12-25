@@ -54,7 +54,7 @@ class StudySidebar(ctk.CTkFrame):
         mark.pack(side="left", padx=(10, 8))
         text = ctk.CTkLabel(row, text=label, font=config.FONT_BODY, anchor="w",
                             text_color=config.COLOR_TEXT_MUTED)
-        text.pack(side="left", fill="x", expand=True)
+        text.pack(side="left", fill="x", expand=True, padx=(0, 12))
         for widget in (row, mark, text):
             widget.bind("<Button-1>", lambda _e, k=key: self.on_pick(k), add="+")
         self.rows[key] = (row, mark, text)

@@ -43,7 +43,7 @@ class CalendarView(BaseView):
         month_panel = ui.panel(left)
         month_panel.pack(fill="x")
         self.calendar = MonthCalendar(month_panel, on_pick=lambda _d: self._refresh_lists(),
-                                      cell_size=44, on_month=lambda _y, _m: self._refresh_summary())
+                                      cell_size=40, on_month=lambda _y, _m: self._refresh_summary())
         self.calendar.pack(padx=18, pady=(16, 10))
         self.message_label = ui.body_label(month_panel, muted=True, wraplength=320)
         self.message_label.pack(anchor="w", padx=18, pady=(0, 16))

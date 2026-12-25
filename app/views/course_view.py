@@ -67,7 +67,7 @@ class CourseView(BaseView):
         )
         self.stats_label.pack(anchor="w", pady=(4, 0))
 
-        self.add_students_btn = ui.primary_button(
+        self.add_students_btn = ui.secondary_button(
             self, "Add students", lambda: self.app.show_view("AddStudentView")
         )
         self.add_students_btn.grid(row=0, column=2, sticky="ne", padx=(config.PADDING, 0))
@@ -113,10 +113,11 @@ class CourseView(BaseView):
         self.folder_controls = ctk.CTkFrame(self.contrast_box, fg_color="transparent")
         self.folder_controls.pack(anchor="w", padx=20, pady=(8, 18))
         self.folder_name_var = ctk.StringVar()
+        ui.body_label(self.folder_controls, "New folder", muted=True).pack(side="left", padx=(0, 10))
         self.folder_entry = ui.entry(self.folder_controls, self.folder_name_var)
         self.folder_entry.pack(side="left")
         self.folder_entry.bind("<Return>", lambda _e: self._on_add_folder())
-        self.add_folder_btn = ui.primary_button(
+        self.add_folder_btn = ui.secondary_button(
             self.folder_controls, "Add folder", self._on_add_folder, width=100
         )
         self.add_folder_btn.pack(side="left", padx=(8, 0))

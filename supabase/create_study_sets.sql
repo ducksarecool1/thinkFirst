@@ -328,7 +328,7 @@ end;
 $$;
 
 
--- Usage and rate limits
+-- Usage log
 
 create table if not exists public.study_usage (
   id bigint generated always as identity primary key,
@@ -341,7 +341,7 @@ create table if not exists public.study_usage (
 
 create index if not exists study_usage_user_idx on public.study_usage (user_id, kind, created_at);
 
--- Claim generation or rate-limit
+-- Log a generation
 create or replace function public.claim_study_generation(kind text)
 returns bigint
 language plpgsql
@@ -350,11 +350,6 @@ set search_path = ''
 as $$
 declare
   me uuid := (select auth.uid());
-  heavy boolean := kind in ('flashcards', 'learn', 'test');
-  hourly int;
-  daily int;
-  used_hour int;
-  used_day int;
   new_id bigint;
 begin
   if me is null then
@@ -362,24 +357,6 @@ begin
   end if;
   if kind not in ('flashcards', 'learn', 'test', 'grade', 'explain') then
     raise exception 'Unknown kind of request.' using errcode = '22023';
-  end if;
-  if heavy then
-    hourly := case when public.is_teacher() then 40 else 15 end;
-    daily := case when public.is_teacher() then 200 else 60 end;
-  else
-    hourly := 300;
-    daily := 2000;
-  end if;
-  select
-    count(*) filter (where u.created_at > now() - interval '1 hour'),
-    count(*)
-  into used_hour, used_day
-  from public.study_usage u
-  where u.user_id = me
-    and (u.kind in ('flashcards', 'learn', 'test')) = heavy
-    and u.created_at > now() - interval '1 day';
-  if used_hour >= hourly or used_day >= daily then
-    raise exception 'study_rate_limited' using errcode = 'P0001';
   end if;
   insert into public.study_usage (user_id, kind) values (me, kind) returning id into new_id;
   return new_id;

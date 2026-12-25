@@ -187,7 +187,7 @@ class StudyView(SetsTab, PlansTab, FocusTab, TodayPanel, BaseView):
             back = self.current_tab in TABS and index < TABS.index(self.current_tab)
             redraw_area(self.tab_area, change, entrance=shown, back=back)
         if self.app.current_view == "StudyView":
-            self.app.set_status(f"Study: {TABS[index]}")
+            self.app.set_status(f"Study: {'Home' if TABS[index] == 'Sets' else TABS[index]}")
             self.app.refresh_chrome()  # Sets tab tour
 
     def _load(self) -> None:

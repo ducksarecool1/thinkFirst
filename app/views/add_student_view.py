@@ -29,7 +29,7 @@ class AddStudentView(BaseView):
         self.list_frame.pack(fill="both", expand=True, pady=(0, config.PADDING))
         self.list_frame.columnconfigure(0, weight=1)
 
-        self.done_btn = ui.secondary_button(self, "Done", lambda: self.app.show_view("CourseView"))
+        self.done_btn = ui.primary_button(self, "Done", lambda: self.app.show_view("CourseView"))
         self.done_btn.pack(anchor="w")
 
         self.course: Course | None = None
@@ -99,7 +99,7 @@ class AddStudentView(BaseView):
             ui.body_label(self.list_frame, student["username"]).grid(
                 row=row, column=0, sticky="w", pady=(0, 8)
             )
-            button = ui.primary_button(
+            button = ui.secondary_button(
                 self.list_frame, "Add", lambda s=student: self._on_add(s), width=90
             )
             button.grid(row=row, column=1, sticky="e", pady=(0, 8))

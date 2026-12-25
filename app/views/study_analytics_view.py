@@ -53,8 +53,7 @@ class StudyAnalyticsView(BaseView):
         self.delete_btn = ui.secondary_button(header, "Delete assignment", self._on_delete,
                                               width=160)
 
-        bar = ctk.CTkFrame(self, fg_color="transparent")
-        bar.pack(fill="x", pady=(0, 10))
+        bar = self.bar = ctk.CTkFrame(self, fg_color="transparent")
         self.picker_var = tk.StringVar(value=NONE_YET)
         self.picker = ui.option_menu(bar, self.picker_var, [NONE_YET],
                                      command=lambda _v: self._show_report())
@@ -73,8 +72,11 @@ class StudyAnalyticsView(BaseView):
                                  ("progress", "In progress", "timer"),
                                  ("overdue", "Overdue", "calendar")):
             tile, value, _note = ui.stat_tile(self.tiles, icon, label)
-            tile.pack(side="left", padx=(0, 12), fill="x", expand=True)
             self.tile_values[key] = value
+
+        ui.flow(self.tiles, 145)()
+        self.empty = ui.EmptyState(self, config.ASSIGNMENT_ICON_FILE, "Assign this set",
+                                   self._assign)
 
         lower = ctk.CTkFrame(self.body, fg_color="transparent")
         lower.pack(fill="both", expand=True, pady=(12, 0))
@@ -116,7 +118,9 @@ class StudyAnalyticsView(BaseView):
     def _load(self) -> None:
         self._load_id += 1
         load_id = self._load_id
+        self.bar.pack_forget()
         self.body.pack_forget()
+        self.empty.pack_forget()
         self.message.pack_forget()
         self.pencil.show(expand=True, pady=(0, 60))
         session = self.app.session or {}
@@ -162,7 +166,6 @@ class StudyAnalyticsView(BaseView):
         for row in enrollments:
             self.roster.setdefault(str(row["course_id"]), []).append(row["student_id"])
         self.pencil.hide()
-        self.body.pack(fill="both", expand=True)
         labels: dict[str, StudyAssignment] = {}
         for a in self.assignments:
             label = f"{a.title}  |  {a.course_title or 'class'}"
@@ -177,6 +180,9 @@ class StudyAnalyticsView(BaseView):
         ui.set_enabled(self.picker, bool(labels))
         self._show_report()
         self.app.refresh_chrome()
+
+    def _assign(self) -> None:
+        self.app.views["StudyAssignView"].open_for(self.study_set)
 
     @property
     def assignment(self) -> StudyAssignment | None:
@@ -196,10 +202,16 @@ class StudyAnalyticsView(BaseView):
         self.delete_btn.pack_forget()
         if a is None:
             self.report = None
-            self.due_label.configure(text="Assign this set to a class to see results here.")
-            for value in self.tile_values.values():
-                value.configure(text="–")
+            self.due_label.configure(text="")
+            self.subtitle_label.configure(text="")
+            self.bar.pack_forget()
+            self.body.pack_forget()
+            self.empty.set_text("Assign this set to a class to see results here.")
+            self.empty.pack(expand=True, pady=(0, 48))
             return
+        self.empty.pack_forget()
+        self.body.pack(fill="both", expand=True)
+        self.bar.pack(fill="x", pady=(0, 10), before=self.body)
         self.delete_btn.pack(side="right", anchor="n", padx=8)
         self.due_label.configure(text=f"Due {format_due(a.due_at)}  |  {a.requirement_text()}")
         report = self.report = assignment_report(a, self.roster_for(a), self.submissions,

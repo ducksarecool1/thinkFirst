@@ -1,5 +1,8 @@
+import ctypes
+import sys
 import threading
 import tkinter as tk
+import traceback
 from collections.abc import Callable
 from tkinter import messagebox
 from typing import Any
@@ -48,7 +51,8 @@ class Application(ctk.CTk):
         ctk.ThemeManager.theme["CTkFont"]["family"] = config.FONT_SANS
         super().__init__(fg_color=config.COLOR_BG)
         self.title(config.APP_NAME)
-        self.geometry(config.WINDOW_SIZE)
+        self._set_icon()
+        self.geometry(self._start_size())
         self.minsize(*config.MIN_SIZE)
         self.protocol("WM_DELETE_WINDOW", self.on_close)
 
@@ -122,6 +126,32 @@ class Application(ctk.CTk):
         self.show_view("HomeView")
         self.set_status("Ready")
         self.views["HomeView"].restore_saved_session()
+
+    # Fit smaller screens
+    def _start_size(self) -> str:
+        scale = scaling(self)
+        room = (self.winfo_screenwidth() / scale - 20, self.winfo_screenheight() / scale - 110)
+        width, height = (max(least, min(wanted, round(space))) for least, wanted, space
+                         in zip(config.MIN_SIZE, config.WINDOW_SIZE, room))
+        return f"{width}x{height}"
+
+    def _set_icon(self) -> None:
+        if sys.platform != "win32":
+            return
+        # Own taskbar button, not Python's
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("ThinkFirst.App")
+        try:
+            self.iconbitmap(str(config.ASSETS_DIR / config.ICON_FILE))
+        except tk.TclError:
+            pass
+
+    # Tell the user, keep the traceback
+    def report_callback_exception(self, exc, val, tb) -> None:
+        traceback.print_exception(exc, val, tb)
+        try:
+            self.set_status("Something went wrong. Go back and try again.")
+        except (AttributeError, tk.TclError):
+            pass
 
     def _register_views(self, *view_classes: type[BaseView]) -> None:
         for view_cls in view_classes:
@@ -260,9 +290,10 @@ class Application(ctk.CTk):
                 self.after(TASK_POLL_MS, poll)
                 return
             error = outcome.get("error")
-            # anything else is a bug, so let it surface
+            # Unknown errors still end loading
             if error is not None and not isinstance(error, SupabaseError):
-                raise error
+                traceback.print_exception(error)
+                error = SupabaseError("Something went wrong. Try again.")
             on_done(outcome.get("result"), error)
 
         self.after(TASK_POLL_MS, poll)

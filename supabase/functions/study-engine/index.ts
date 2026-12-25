@@ -45,6 +45,14 @@ async function rest(path: string, auth: string): Promise<unknown[]> {
   return Array.isArray(rows) ? rows : [];
 }
 
+// Public key alone gets refused
+async function signedIn(auth: string): Promise<boolean> {
+  const response = await fetch(`${Deno.env.get("SUPABASE_URL")}/auth/v1/user`, {
+    headers: { apikey: Deno.env.get("SUPABASE_ANON_KEY") ?? "", Authorization: auth },
+  });
+  return response.ok;
+}
+
 async function courseMaterials(plan: { course_id: number | null }, auth: string): Promise<string> {
   const only = plan.course_id ? `&id=eq.${plan.course_id}` : "";
   const byCourse = plan.course_id ? `&course_id=eq.${plan.course_id}` : "";
@@ -511,6 +519,12 @@ Deno.serve(async (req) => {
   if (req.method !== "POST") return failure("Use POST.", 405);
   const auth = req.headers.get("Authorization") ?? "";
   if (!auth.startsWith("Bearer ")) return failure("Log in again to make study materials.", 401);
+  try {
+    if (!await signedIn(auth)) return failure("Log in again to make study materials.", 401);
+  } catch (error) {
+    console.error("study-engine sign-in check", error);
+    return failure("The study engine couldn't check your login. Try again in a minute.", 502);
+  }
   let body: unknown;
   try {
     body = await req.json();

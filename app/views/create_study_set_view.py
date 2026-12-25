@@ -98,16 +98,17 @@ class CreateStudySetView(BaseView):
         ideas_box = ctk.CTkFrame(self.topic_page, fg_color="transparent")
         ideas_box.pack(fill="both", expand=True)
         self.ideas = ctk.CTkFrame(ideas_box, fg_color="transparent")
-        self.ideas.place(relx=0.5, rely=0.45, anchor="center")
+        self.ideas.place(relx=0.5, rely=0.45, anchor="center", relwidth=1)
         SketchIcon(self.ideas, "question", size=110, width=2.6,
-                   color=mix(config.COLOR_ACCENT, config.COLOR_BG, 0.4)).grid(
-            row=0, column=0, columnspan=3, pady=(0, 14))
+                   color=mix(config.COLOR_ACCENT, config.COLOR_BG, 0.4)).pack(pady=(0, 14))
+        choices = ctk.CTkFrame(self.ideas, fg_color="transparent")
+        choices.pack(fill="x")
         self.idea_buttons = []
-        for number, idea in enumerate(TOPIC_IDEAS):
-            button = ui.secondary_button(self.ideas, idea, lambda i=idea: self.topic_var.set(i),
-                                         width=230, height=44)
-            button.grid(row=1 + number // 3, column=number % 3, padx=6, pady=6, sticky="ew")
+        for idea in TOPIC_IDEAS:
+            button = ui.secondary_button(choices, idea, lambda i=idea: self.topic_var.set(i),
+                                         width=200, height=44)
             self.idea_buttons.append(button)
+        ui.flow(choices, 235, (3, 2, 1))()
 
         self.card_maker = CardMaker(work)
 
@@ -129,7 +130,7 @@ class CreateStudySetView(BaseView):
                                         wraplength=OPTIONS_WIDTH - 50)
         self.title_hint.pack(anchor="w", padx=20)
 
-        options = self.options = ctk.CTkFrame(form, fg_color="transparent")
+        options = self.options = ui.scrollable(form)
         label(options, "Make")
         self.make_var = tk.StringVar(value="learn")
         for value, text in MAKES.items():
@@ -139,14 +140,19 @@ class CreateStudySetView(BaseView):
         row.pack(anchor="w", padx=14)
         self.difficulty_var = tk.StringVar(value="standard")
         for value, text in DIFFICULTIES.items():
-            ui.radio(row, text, value, self.difficulty_var).pack(side="left", padx=(0, 8))
+            level = ui.radio(row, text, value, self.difficulty_var)
+            level.configure(width=20)
+            level.pack(side="left", padx=(0, 14))
         label(options, "How many terms, and in which language")
         row = ctk.CTkFrame(options, fg_color="transparent")
-        row.pack(anchor="w", padx=14)
+        row.pack(fill="x", padx=14)
         self.count_var = tk.StringVar(value="20")
-        ui.option_menu(row, self.count_var, COUNTS).pack(side="left")
+        counts = ui.option_menu(row, self.count_var, COUNTS)
+        counts.configure(width=80)
+        counts.pack(side="left")
         self.language_var = tk.StringVar(value=LANGUAGES[0])
-        ui.option_menu(row, self.language_var, LANGUAGES).pack(side="left", padx=(10, 0))
+        ui.option_menu(row, self.language_var, LANGUAGES).pack(
+            side="left", fill="x", expand=True, padx=(10, 0))
         label(options, "Focus on (optional)")
         self.focus_var = tk.StringVar()
         self.focus_entry = ui.entry(options, self.focus_var)
@@ -156,7 +162,7 @@ class CreateStudySetView(BaseView):
         self.submit_btn.pack(side="bottom", fill="x", padx=20, pady=(6, 20))
         self.feedback_label = ui.error_label(form, wraplength=OPTIONS_WIDTH - 50)
         self.feedback_label.pack(side="bottom", anchor="w", padx=20)
-        self.options.pack(fill="x", padx=6)
+        self.options.pack(fill="both", expand=True, padx=6)
         # What typed cards become
         self.uses = ctk.CTkFrame(form, fg_color="transparent")
         ui.body_label(self.uses, "Your cards work in", muted=True, font=config.FONT_SMALL).pack(
@@ -244,7 +250,8 @@ class CreateStudySetView(BaseView):
         if kind == "cards":
             self.uses.pack(anchor="w", padx=20)
         else:
-            self.options.pack(fill="x", padx=6, after=self.title_hint)
+            # Order matters, button keeps its room
+            self.options.pack(fill="both", expand=True, padx=6)
         self.submit_btn.configure(text="Save my cards" if kind == "cards" else "Make my set")
         self.title_hint.configure(text="Leave it blank and ThinkFirst picks a name.")
         self.feedback_label.configure(text="")

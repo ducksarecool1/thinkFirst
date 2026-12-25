@@ -305,7 +305,7 @@ def generate_study_materials(url, key, access_token, request):
         ][:int(request.get("count") or 8)]}
     return {
         "summary": f"Work through {topic} a little each day, then test yourself.",
-        "sessions": [{"title": f"Level {i + 1}", "focus": bank[i % len(bank)][0],
+        "sessions": [{"title": bank[i % len(bank)][0], "focus": bank[i % len(bank)][0],
                       "mode": ("learn", "flashcards", "test")[min(2, i * 3 // max(1, len(request.get('session_dates') or [1])))],
                       "tasks": [f"Review {bank[i % len(bank)][0]}", "Quiz yourself"]}
                      for i in range(len(request.get("session_dates") or []))],

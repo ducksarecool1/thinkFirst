@@ -1807,7 +1807,7 @@ class TestApplication(unittest.TestCase):
         page.set_session_done(0, True)
         page.save_progress()
         self.assertEqual(PROGRESS_SAVED[-1][1]["done"], [0])
-        self.assertIn("1 of 6 sessions done", page.roadmap_label.cget("text"))
+        self.assertIn("1 of 6 levels done", page.roadmap_label.cget("text"))
 
         page.back_btn.invoke()
         self.assertEqual(self.app.current_view, "StudyView")
@@ -2807,6 +2807,40 @@ class TestApplication(unittest.TestCase):
         while not results and time.monotonic() < deadline:
             self.app.update()
         self.assertEqual(results, [(42, None)])
+
+    def test_background_bugs_reach_the_view_as_a_message(self) -> None:
+        self.app.destroy()
+        self.app = Application()
+        self.app.withdraw()
+        results = []
+
+        def broken():
+            raise KeyError("oops")
+
+        with mock.patch("app.application.traceback.print_exception") as printed:
+            self.app.run_in_background(broken, lambda *outcome: results.append(outcome))
+            deadline = time.monotonic() + 5
+            while not results and time.monotonic() < deadline:
+                self.app.update()
+        self.assertIsNone(results[0][0])
+        self.assertIsInstance(results[0][1], SupabaseError)
+        self.assertNotIn("oops", str(results[0][1]))
+        printed.assert_called_once()
+
+    def test_flow_uses_fewer_columns_when_narrow(self) -> None:
+        import customtkinter as ctk
+
+        frame = ctk.CTkFrame(self.app)
+        for _ in range(4):
+            ctk.CTkFrame(frame)
+        fit = ui.flow(frame, 100)
+        scale = ui.scaling(frame)
+        for width, columns in ((500, 4), (250, 2), (90, 1)):
+            with mock.patch.object(frame, "winfo_width", return_value=width * scale):
+                fit()
+            used = {child.grid_info()["column"] for child in frame.winfo_children()
+                    if child.winfo_manager() == "grid"}
+            self.assertEqual(len(used), columns)
 
     def test_rich_text_editor_reads_back_as_markdown(self) -> None:
         from app.widgets.rich_text import RichText

@@ -84,7 +84,7 @@ class NoteCard(ctk.CTkFrame):
             self.reminder_row.pack(fill="x", padx=inner_pad, pady=(4, 0))
             done = note.reminded
             chip = _small_link(
-                self.reminder_row, f"⏰ {format_reminder(note.reminder)}",
+                self.reminder_row, f"Reminder: {format_reminder(note.reminder)}",
                 lambda: board.edit_reminder(note),
                 text_color=config.COLOR_TEXT_MUTED if done else config.COLOR_ACCENT_SOFT,
             )

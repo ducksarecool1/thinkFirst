@@ -1,4 +1,3 @@
-import tkinter as tk
 from collections.abc import Callable
 
 import customtkinter as ctk

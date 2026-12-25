@@ -46,14 +46,14 @@ class Toast(ctk.CTkToplevel):
                              border_width=0, border_color=config.COLOR_ACCENT)
         sketch(frame, width=2.0, color=config.COLOR_ACCENT)
         frame.pack(fill="both", expand=True, padx=2, pady=2)
-        ctk.CTkLabel(frame, text="⏰ Reminder", font=config.FONT_SMALL,
+        ctk.CTkLabel(frame, text="Reminder", font=config.FONT_SMALL,
                      text_color=config.COLOR_ACCENT_SOFT).pack(anchor="w", padx=18, pady=(12, 0))
         self.title_label = ctk.CTkLabel(frame, text=note.label, font=config.FONT_CARD_TITLE,
                                         text_color=config.COLOR_TEXT, wraplength=TOAST_WIDTH - 40,
                                         justify="left")
         self.title_label.pack(anchor="w", padx=18)
         open_items = [i.text for i in note.items if not i.done][:3] if note.checklist else []
-        detail = "\n".join(f"☐ {t}" for t in open_items) or note.body.strip()[:140]
+        detail = "\n".join(f"•  {t}" for t in open_items) or note.body.strip()[:140]
         if detail:
             ui.body_label(frame, detail, muted=True, font=config.FONT_SMALL,
                           wraplength=TOAST_WIDTH - 40).pack(anchor="w", padx=18)

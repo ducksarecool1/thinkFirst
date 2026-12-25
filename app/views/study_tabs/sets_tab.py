@@ -17,7 +17,6 @@ STATUS_COLORS = {
     "complete": config.COLOR_ACCENT, "in_progress": config.COLOR_ACCENT_SOFT,
     "not_started": config.COLOR_TEXT_MUTED, "overdue": config.COLOR_ERROR,
 }
-LIBRARY_COLUMNS = 3
 LIBRARY_CARD_HEIGHT = 150
 JUMP_LIMIT = 4
 LIBRARY_FILTERS = ("All", "Mine", "From classes", "To review")
@@ -57,7 +56,6 @@ class SetsTab:
                                  ("mastery", "terms mastered", "star"),
                                  ("assigned", "assignments open", "clipboard")):
             tile, value, note = ui.stat_tile(tiles, icon, label, hover=key == "due")
-            tile.pack(side="left", padx=(0, 12), fill="x", expand=True)
             self.tile_values[key] = value
             self.tile_notes[key] = note
             if key == "due":
@@ -65,6 +63,7 @@ class SetsTab:
                     widget.configure(cursor="hand2")
                     widget.bind("<Button-1>", lambda _e: self.review_due(), add="+")
 
+        ui.flow(tiles, 145)()
         self.sets_message = ui.error_label(tab, wraplength=620)
         self.sets_body = ui.scrollable(tab)
         self.home_fill = ui.fill_under(self.sets_body, "bolt")
@@ -73,16 +72,16 @@ class SetsTab:
         self.create_heading = self._section(self.sets_body, "Create from")
         self.create_row = ctk.CTkFrame(self.sets_body, fg_color="transparent")
         self.create_tiles: dict[str, ctk.CTkFrame] = {}
-        for column, (source, mark, title, hint) in enumerate(CREATE_TILES):
-            self.create_row.columnconfigure(column, weight=1, uniform="create")
-            tile = self._create_tile(self.create_row, source, mark, title, hint)
-            tile.grid(row=0, column=column, sticky="ew", padx=(0, 10))
-            self.create_tiles[source] = tile
+        for source, mark, title, hint in CREATE_TILES:
+            self.create_tiles[source] = self._create_tile(self.create_row, source, mark, title, hint)
+        ui.flow(self.create_row, 250)()
 
         self.jump_heading = self._section(self.sets_body, "Jump back in")
         self.jump_row = ctk.CTkFrame(self.sets_body, fg_color="transparent")
+        self._flow_jump = ui.flow(self.jump_row, 195, (4, 3, 2, 1))
         self.plans_heading = self._section(self.sets_body, "Your plans")
         self.plans_row = ctk.CTkFrame(self.sets_body, fg_color="transparent")
+        self._flow_plans = ui.flow(self.plans_row, 195, (4, 3, 2, 1))
         self._build_assigned(self.tab_frames["Assigned"])
         self._build_library(self.tab_frames["Library"])
 
@@ -105,7 +104,7 @@ class SetsTab:
                      text_color=config.COLOR_TEXT, anchor="w").pack(side="left")
         # Warning, textvariable hides CTk placeholder
         self.search_entry = ctk.CTkEntry(
-            library, width=260, height=38, corner_radius=config.RADIUS_FIELD,
+            library, width=200, height=38, corner_radius=config.RADIUS_FIELD,
             placeholder_text="Search your sets", font=config.FONT_BODY,
             fg_color=config.COLOR_BLUE_DEEP, border_color=config.COLOR_BORDER, border_width=0,
             text_color=config.COLOR_TEXT, placeholder_text_color=config.COLOR_TEXT_MUTED)
@@ -146,9 +145,8 @@ class SetsTab:
                                            font=(config.FONT_SANS_BOLD, 13, "bold"),
                                            text_color=config.COLOR_TEXT_MUTED, anchor="w")
         self.shared_grid = ctk.CTkFrame(self.library_body, fg_color="transparent")
-        for grid in (self.mine_grid, self.shared_grid):
-            for column in range(LIBRARY_COLUMNS):
-                grid.columnconfigure(column, weight=1, uniform="library")
+        self._flow_library = {grid: ui.flow(grid, 200, (4, 3, 2, 1))
+                              for grid in (self.mine_grid, self.shared_grid)}
         self.set_cards: dict[str, ctk.CTkFrame] = {}
 
     # Chip colours follow filter
@@ -300,11 +298,9 @@ class SetsTab:
             self.jump_heading.configure(text=f"Jump back in | {len(recent)}")
             self.jump_heading.pack(anchor="w")
             self.jump_row.pack(fill="x", pady=(4, 16))
-            for column in range(JUMP_LIMIT):
-                self.jump_row.columnconfigure(column, weight=1, uniform="jump")
-            for column, study_set in enumerate(recent):
-                card = self._jump_card(self.jump_row, study_set, now)
-                card.grid(row=0, column=column, sticky="ew", padx=(0, 10))
+            for study_set in recent:
+                self._jump_card(self.jump_row, study_set, now)
+            self._flow_jump()
         self._fill_home_plans()
         focus = ("Start a focus timer", lambda: self.show_tab("Focus"))
         if due:
@@ -354,11 +350,9 @@ class SetsTab:
         self.plans_heading.configure(text=f"Your plans | {len(running)}")
         self.plans_heading.pack(anchor="w")
         self.plans_row.pack(fill="x", pady=(4, 16))
-        for column in range(JUMP_LIMIT):
-            self.plans_row.columnconfigure(column, weight=1, uniform="plan")
-        for column, plan in enumerate(running[:JUMP_LIMIT]):
-            card = self._home_plan_card(self.plans_row, plan)
-            card.grid(row=0, column=column, sticky="ew", padx=(0, 10))
+        for plan in running[:JUMP_LIMIT]:
+            self._home_plan_card(self.plans_row, plan)
+        self._flow_plans()
 
     def _home_plan_card(self, master, plan) -> ctk.CTkFrame:
         card = ctk.CTkFrame(master, fg_color=config.COLOR_BLUE_MID, corner_radius=16,
@@ -378,6 +372,7 @@ class SetsTab:
                              text_color=config.COLOR_TEXT, anchor="w", justify="left",
                              wraplength=200)
         title.pack(side="left", fill="x", expand=True)
+        ui.wrap_to(title, card, 68)
         meta = ui.SplitLabel(card, text=f"Level {min(done + 1, total)} of {total}  |  "
                                         f"{plan.due_text()}" if total else plan.due_text(),
                              font=config.FONT_SMALL, text_color=tone, anchor="w")
@@ -428,6 +423,7 @@ class SetsTab:
                           font=(config.FONT_SANS_BOLD, 13, "bold"),
                           text_color=config.COLOR_ACCENT, anchor="w")
         widgets[0].pack(anchor="w", fill="x", padx=16, pady=(12, 0))
+        ui.wrap_to(widgets[0], card, 36)
         widgets[1].pack(anchor="w", padx=16)
         bar.pack(fill="x", padx=16, pady=(8, 6))
         go.pack(anchor="w", padx=16, pady=(0, 16))
@@ -481,11 +477,9 @@ class SetsTab:
             if both:
                 heading.pack(anchor="w", pady=(8, 2))
             grid.pack(fill="x", pady=(6, 8))
-            for index, study_set in enumerate(sets):
-                card = self._set_card(grid, study_set, now)
-                row, column = divmod(index, LIBRARY_COLUMNS)
-                card.grid(row=row, column=column, padx=(0, 10), pady=(0, 10), sticky="ew")
-                self.set_cards[study_set.id] = card
+            for study_set in sets:
+                self.set_cards[study_set.id] = self._set_card(grid, study_set, now)
+            self._flow_library[grid]()
 
     def _set_card(self, master, study_set: StudySet, now: datetime) -> ctk.CTkFrame:
         card = ctk.CTkFrame(master, height=LIBRARY_CARD_HEIGHT, fg_color=config.COLOR_BLUE,
@@ -509,6 +503,7 @@ class SetsTab:
         ]
         tag.pack(anchor="w", padx=16, pady=(12, 4))
         widgets[0].pack(anchor="w", fill="x", padx=16)
+        ui.wrap_to(widgets[0], card, 36)
         widgets[1].pack(anchor="w", padx=16)
         share = set_mastery(study_set, self.item_progress)
         bar = SketchBar(card, height=6, fg_color=config.COLOR_BLUE_DEEP,
@@ -533,23 +528,28 @@ class SetsTab:
                            cursor="hand2")
         sketch(row, width=1.3, hover=True, hover_color=config.COLOR_ACCENT)
         row.pack(fill="x", pady=4)
-        left = ctk.CTkFrame(row, fg_color="transparent")
-        left.pack(side="left", fill="x", expand=True, padx=16, pady=8)
-        title = ctk.CTkLabel(left, text=a.title, font=(config.FONT_SANS_BOLD, 15, "bold"),
-                             anchor="w", text_color=config.COLOR_TEXT)
-        title.pack(anchor="w")
-        detail = f"{a.course_title}  |  Due {format_due(a.due_at)}"
-        if not self.is_teacher:
-            detail += f"  |  {a.requirement_text()}"
-        line = ui.SplitLabel(left, text=detail, font=config.FONT_SMALL, anchor="w",
-                            justify="left", text_color=config.COLOR_TEXT_MUTED, wraplength=470)
-        line.pack(anchor="w")
+        # Order matters, chip keeps its width
         chip_text = "Results →" if self.is_teacher else ASSIGNMENT_STATUSES[status]
         chip = ctk.CTkLabel(row, text=chip_text, font=(config.FONT_SANS_BOLD, 13, "bold"),
                             text_color=config.COLOR_ACCENT_SOFT if self.is_teacher
                             else STATUS_COLORS[status])
         chip.pack(side="right", padx=16)
-        for widget in (row, left, title, line, chip):
+        left = ctk.CTkFrame(row, fg_color="transparent")
+        left.pack(side="left", fill="x", expand=True, padx=(16, 0), pady=8)
+        title = ctk.CTkLabel(left, text=a.title, font=(config.FONT_SANS_BOLD, 15, "bold"),
+                             anchor="w", text_color=config.COLOR_TEXT)
+        title.pack(anchor="w")
+        line = ui.SplitLabel(left, text=f"{a.course_title}  |  Due {format_due(a.due_at)}",
+                             font=config.FONT_SMALL, text_color=config.COLOR_TEXT_MUTED)
+        line.pack(anchor="w")
+        widgets = [row, left, title, line, chip]
+        if not self.is_teacher:
+            needs = ui.body_label(left, a.requirement_text(), font=config.FONT_SMALL,
+                                  anchor="w")
+            needs.pack(anchor="w")
+            ui.wrap_to(needs, left, 8)
+            widgets.append(needs)
+        for widget in widgets:
             widget.bind("<Button-1>", lambda _e, x=a: self.open_assignment(x), add="+")
 
     def open_assignment(self, a: StudyAssignment) -> None:

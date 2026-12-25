@@ -121,7 +121,7 @@ class TodayPanel:
                                cursor="hand2")
             row.pack(fill="x", pady=1)
             labels = [
-                ctk.CTkLabel(row, text=f"⏰ {note.label}", font=config.FONT_BODY, anchor="w",
+                ctk.CTkLabel(row, text=note.label, font=config.FONT_BODY, anchor="w",
                              text_color=config.COLOR_TEXT, height=20),
                 ctk.CTkLabel(row, text=format_reminder(note.reminder), font=config.FONT_SMALL,
                              anchor="w", text_color=config.COLOR_ACCENT_SOFT, height=16),

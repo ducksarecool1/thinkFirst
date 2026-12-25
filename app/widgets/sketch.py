@@ -2312,7 +2312,7 @@ class SketchHeading(ctk.CTkFrame):
 
 class TabBar(tk.Canvas):
 
-    BIG = 50
+    BIG = 40
     SMALL = 19
     GAP = 34
     SWITCH_MS = 620

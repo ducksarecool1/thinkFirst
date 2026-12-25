@@ -10,7 +10,7 @@ import customtkinter as ctk
 from app import config
 from app.mathtext import has_markup, symbols
 from app.richtext import (
-    LISTS, MAX_DEPTH, RULE_TEXT, STYLES, Line, Span, from_markdown, list_numbers, to_markdown,
+    LISTS, MAX_DEPTH, STYLES, Line, Span, from_markdown, list_numbers, to_markdown,
 )
 from app.widgets import ui
 from app.widgets.sketch import font_for, sketch

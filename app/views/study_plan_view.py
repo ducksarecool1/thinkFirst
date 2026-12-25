@@ -168,7 +168,7 @@ class StudyPlanView(BaseView):
         self.level_label = ui.SplitLabel(lesson_bar, text="", font=config.FONT_HEADING,
                                          text_color=config.COLOR_TEXT, anchor="w")
         self.level_label.pack(side="left", padx=14)
-        self.finish_btn = ui.primary_button(lesson_bar, "Mark level done", self._finish_level)
+        self.finish_btn = ui.secondary_button(lesson_bar, "Mark level done", self._finish_level)
         self.tab_shell = ui.panel(self.modes_panel, radius=26)
         self.tab_shell.pack(anchor="w", padx=18, pady=(10, 8))
         self.mode_area = ctk.CTkFrame(self.modes_panel, fg_color="transparent")
@@ -359,8 +359,12 @@ class StudyPlanView(BaseView):
         # Mode picked for the level
         mode = session.mode if session.mode in self.mode_names else self.mode_names[0]
         self.show_mode(mode)
-        title = plain(session.title) or f"Level {index + 1}"
-        self.level_label.configure(text=f"Level {index + 1}  |  {MODES[mode]}  |  {title}")
+        title = plain(session.title)
+        parts = [f"Level {index + 1}", MODES[mode]]
+        # Skip titles that only number
+        if title and title not in (parts[0], f"Session {index + 1}"):
+            parts.append(title)
+        self.level_label.configure(text="  |  ".join(parts))
 
     def _start_next(self) -> None:
         if self.plan is not None:
@@ -449,7 +453,7 @@ class StudyPlanView(BaseView):
         self.roadmap_bar.set(percent / 100)
         done = len(plan.done_sessions)
         self.roadmap_label.configure(
-            text=f"{done} of {len(plan.sessions)} sessions done ({percent}%)"
+            text=f"{done} of {len(plan.sessions)} levels done ({percent}%)"
         )
         upcoming = self._next_level()
         if upcoming < len(plan.sessions):

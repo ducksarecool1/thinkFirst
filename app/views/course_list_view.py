@@ -84,8 +84,8 @@ class CourseListView(BaseView):
         self.stat_values: dict[str, ctk.CTkLabel] = {}
         for key, note, icon in self.stat_cards():
             tile, value, _note = ui.stat_tile(tiles, icon, note)
-            tile.pack(side="left", padx=(0, 12), fill="x", expand=True)
             self.stat_values[key] = value
+        ui.flow(tiles, 140)()
         self.section_label = ui.split_label(self.main, "Updates", muted=False,
                                             font=config.FONT_CARD_TITLE)
         self.section_label.pack(anchor="w", padx=24, pady=(12, 6))
@@ -144,7 +144,7 @@ class CourseListView(BaseView):
         self.gradebook = Gradebook(
             grades,
             corner="Student" if self.is_teacher else "Assignment",
-            side_width=180 if self.is_teacher else 240,
+            side_width=180 if self.is_teacher else 226,
             on_edit=self._on_grade_edit if self.is_teacher else None,
             on_column=self._open_assignment_id if self.is_teacher else None,
             on_row=None if self.is_teacher else self._open_assignment_id,
@@ -153,10 +153,12 @@ class CourseListView(BaseView):
         self.grades_footer.pack(side="bottom", fill="x", pady=(6, 0))
         self.grades_error = ui.error_label(self.grades_footer, font=config.FONT_SMALL)
         self.grades_error.pack(anchor="w")
-        ui.body_label(
+        legend = ui.body_label(
             self.grades_footer, TEACHER_LEGEND if self.is_teacher else STUDENT_LEGEND,
-            muted=True, font=config.FONT_SMALL,
-        ).pack(anchor="w")
+            muted=True, font=config.FONT_SMALL, anchor="w",
+        )
+        legend.pack(anchor="w")
+        ui.wrap_to(legend, self.grades_footer, 8)
 
         self._build_side()
         self.tab_frames["Updates"].pack(fill="both", expand=True)
@@ -496,6 +498,7 @@ class CourseListView(BaseView):
             justify="left", anchor="w", wraplength=520,
         )
         text.pack(anchor="w", padx=26, pady=(top_pad, 2))
+        ui.wrap_to(text, bubble, 60)
         foot = ctk.CTkFrame(bubble, fg_color="transparent")
         foot.pack(fill="x", padx=26, pady=(0, 16 + BUBBLE_TAIL))
         when = ctk.CTkLabel(
@@ -700,8 +703,8 @@ class CourseListView(BaseView):
 
     def _show_student_book(self, book: activity.StudentBook) -> None:
         columns = [
-            Column("Due", width=110), Column("Status", width=118),
-            Column("Score", width=104), Column("Percent", width=104, strong=True),
+            Column("Due", width=84), Column("Status", width=112),
+            Column("Score", width=96), Column("Percent", width=92, strong=True),
         ]
         rows = [Row(mark.assignment.title, student_cells(mark), key=mark.assignment.id)
                 for mark in book.marks]

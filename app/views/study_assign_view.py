@@ -87,13 +87,14 @@ class StudyAssignView(BaseView):
         self.score_entry.pack(side="left", padx=6)
         ui.body_label(test_row, "% on a practice test").pack(side="left")
 
-        buttons = ctk.CTkFrame(form, fg_color="transparent")
-        buttons.pack(fill="x", pady=(16, 0))
+        # Buttons stay in view
+        buttons = ctk.CTkFrame(body, fg_color="transparent")
+        buttons.grid(row=1, column=0, sticky="ew", padx=(0, config.PADDING), pady=(10, 0))
         self.submit_btn = ui.primary_button(buttons, "Assign", self._on_submit, width=120)
         self.submit_btn.pack(side="right")
         ui.secondary_button(buttons, "Cancel", self._go_back, width=90).pack(side="right", padx=8)
-        self.feedback_label = ui.error_label(form, wraplength=520)
-        self.feedback_label.pack(anchor="w", pady=(8, 0))
+        self.feedback_label = ui.error_label(buttons, wraplength=440)
+        self.feedback_label.pack(side="left")
 
         picker = ui.panel(body)
         picker.grid(row=0, column=1, sticky="n")

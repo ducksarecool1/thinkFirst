@@ -1,5 +1,5 @@
 import tkinter as tk
-from datetime import date, timedelta
+from datetime import date
 
 import customtkinter as ctk
 
@@ -132,8 +132,9 @@ class CreateStudyPlanView(BaseView):
             tile.grid(row=0, column=column, sticky="ew", padx=(0 if column == 0 else 10, 0))
             self.pace_tiles[value] = tile
 
-        buttons = ctk.CTkFrame(form, fg_color="transparent")
-        buttons.pack(fill="x", pady=(2, 6), padx=(0, 10))
+        # Buttons stay in view
+        buttons = ctk.CTkFrame(self.body, fg_color="transparent")
+        buttons.grid(row=1, column=0, sticky="ew", padx=(0, config.PADDING), pady=(10, 0))
         self.submit_btn = ui.primary_button(buttons, "Make my plan", self._on_submit, width=150)
         self.submit_btn.pack(side="right")
         self.cancel_btn = ui.secondary_button(buttons, "Cancel",
@@ -143,7 +144,7 @@ class CreateStudyPlanView(BaseView):
         self.feedback_label.pack(side="left")
 
         side = ctk.CTkFrame(self.body, fg_color="transparent")
-        side.grid(row=0, column=1, sticky="n")
+        side.grid(row=0, column=1, rowspan=2, sticky="n")
         picker = ctk.CTkFrame(side, fg_color=config.COLOR_BLUE, corner_radius=16, border_width=0)
         sketch(picker, width=1.3)
         picker.pack(fill="x")
@@ -168,6 +169,8 @@ class CreateStudyPlanView(BaseView):
             chip, value = ui.stat_chip(stats, note)
             chip.grid(row=0, column=column, sticky="ew", padx=(0 if column == 0 else 8, 0))
             self.plan_stats[key] = value
+            if key == "days":
+                self.days_note = chip.note
         for var in (self.pace_var, self.days_var, self.minutes_var):
             var.trace_add("write", lambda *_: self._paint_choices())
 
@@ -203,6 +206,7 @@ class CreateStudyPlanView(BaseView):
         sessions = len(level_days(self.start_date, self.due_date, per_week, self.pace_var.get()))
         hours = sessions * int(self.minutes_var.get().split()[0]) / 60
         self.plan_stats["days"].configure(text=str(days))
+        self.days_note.configure(text="day to go" if days == 1 else "days to go")
         self.plan_stats["sessions"].configure(text=str(sessions))
         self.plan_stats["hours"].configure(text=f"{hours:.1f}".rstrip("0").rstrip("."))
 

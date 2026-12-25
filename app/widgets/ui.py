@@ -9,7 +9,8 @@ from app.courses import Course
 from app.widgets.curtain import redraw_area
 from app.widgets.sketch import (
     PencilLoader, SketchHeading, Squiggle, background_of, card_face, count_up, mix,
-    install_sketch_scrollbars, press_face, sketch, SketchIcon, sketch_chevron, sketch_toggle,
+    install_sketch_scrollbars, press_face, scaling, sketch, SketchIcon, sketch_chevron,
+    sketch_toggle,
 )
 
 install_sketch_scrollbars()
@@ -93,7 +94,7 @@ class SplitLabel(ctk.CTkFrame):
         pieces = [p.strip() for p in self.text.split("|")] if self.text else []
         bar_options = {k: v for k, v in self.options.items() if k != "text_color"}
         while len(self.parts) < len(pieces):
-            new = [ctk.CTkLabel(self, text=""),
+            new = [ctk.CTkLabel(self, text="", anchor="w"),
                    ctk.CTkLabel(self, text="|", text_color=SEPARATOR_COLOR)]
             for label in new:
                 for sequence, command in self._bindings:
@@ -363,8 +364,9 @@ def stat_chip(master, note: str, fg_color: str = config.COLOR_BLUE_MID):
     value = ctk.CTkLabel(chip, text="–", font=config.FONT_STAT,
                          text_color=config.COLOR_ACCENT, anchor="w")
     value.pack(anchor="w", padx=16, pady=(10, 0))
-    ctk.CTkLabel(chip, text=note, font=config.FONT_SMALL, text_color=config.COLOR_TEXT_MUTED,
-                 anchor="w", height=18).pack(anchor="w", padx=16, pady=(0, 14))
+    chip.note = ctk.CTkLabel(chip, text=note, font=config.FONT_SMALL,
+                             text_color=config.COLOR_TEXT_MUTED, anchor="w", height=18)
+    chip.note.pack(anchor="w", padx=16, pady=(0, 14))
     return chip, value
 
 
@@ -375,14 +377,49 @@ def stat_tile(master, icon: str, note: str, fg_color: str = config.COLOR_BLUE_MI
     card_face(tile)
     sketch(tile, width=1.2, hover=hover, hover_color=config.COLOR_ACCENT)
     tile.icon = icon_mark(tile, icon, size=24, color=icon_color, width=2.2)
-    tile.icon.pack(side="left", padx=(16, 10), pady=(14, 18))
+    tile.columnconfigure(1, weight=1)
+    tile.icon.grid(row=0, column=0, rowspan=2, padx=(14, 10), pady=(10, 14))
     value = ctk.CTkLabel(tile, text="–", font=config.FONT_STAT, text_color=config.COLOR_TEXT,
                          anchor="w")
-    value.pack(side="left", padx=(0, 10), pady=(10, 14))
+    value.grid(row=0, column=1, sticky="sw", pady=(8, 0))
     label = ctk.CTkLabel(tile, text=note, font=config.FONT_SMALL, anchor="w", justify="left",
-                         text_color=config.COLOR_TEXT_MUTED, wraplength=130)
-    label.pack(side="left", padx=(0, 14), pady=(10, 14))
+                         text_color=config.COLOR_TEXT_MUTED, wraplength=130, height=18)
+    label.grid(row=1, column=1, sticky="nw", padx=(0, 10), pady=(0, 12))
+    wrap_to(label, tile, 62)
     return tile, value, label
+
+
+# Wrap text to its card
+def wrap_to(label, host, pad: float) -> None:
+    def fit(event) -> None:
+        width = max(80, int(event.width / scaling(host) - pad))
+        if label.winfo_exists() and label.cget("wraplength") != width:
+            label.configure(wraplength=width)
+
+    tk.Misc.bind(host, "<Configure>", fit, add="+")
+
+
+# Fewer columns when narrow
+def flow(frame, least: float, choices: Sequence[int] = (4, 2, 1), gap: int = 10) -> Callable[[], None]:
+    placed: tuple = ()
+
+    def fit(_event=None) -> None:
+        nonlocal placed
+        children = frame.winfo_children()
+        width = frame.winfo_width() / scaling(frame)
+        columns = next((c for c in choices if width / c >= least), choices[-1])
+        if (columns, children) == placed:
+            return
+        placed = (columns, children)
+        for column in range(max(choices)):
+            used = column < columns
+            frame.columnconfigure(column, weight=int(used), uniform="flow" if used else "")
+        for index, child in enumerate(children):
+            row, column = divmod(index, columns)
+            child.grid(row=row, column=column, sticky="nsew", padx=(0, gap), pady=(0, gap))
+
+    tk.Misc.bind(frame, "<Configure>", fit, add="+")
+    return fit
 
 
 # Number ticks up when shown
