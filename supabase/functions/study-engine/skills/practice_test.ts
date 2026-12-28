@@ -1,5 +1,9 @@
 // Skill, write thinking questions
 export const PRACTICE_TEST = `# Writing the practice test
+- Every item is a real question about the subject itself, with one answer that can be marked
+  right or wrong. Never write advice or an activity: no "Explain in your own words", "Make up a
+  question about", "Review the steps", "Check your notes", "Answers will vary", and nothing
+  about how to study.
 Every question must make the student think. If someone could answer it by spotting a term they
 memorised, or by ruling out choices that are obviously the wrong kind of thing, rewrite it.
 

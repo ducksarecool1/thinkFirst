@@ -53,16 +53,24 @@ def run_engine(
     app, request: dict, on_done: Callable[[dict | None, SupabaseError | None], None],
     on_event: Callable[[dict], None] | None = None,
 ) -> None:
-    session = app.session or {}
-    token = session.get("access_token", "")
+    token = (app.session or {}).get("access_token", "")
+    run_streamed(
+        app, lambda emit: study_generate(
+            config.SUPABASE_URL, config.SUPABASE_ANON_KEY, token, request, on_event=emit),
+        on_done, on_event)
+
+
+# Hand progress to the UI thread
+def run_streamed(
+    app, call: Callable[[Callable[[dict], None] | None], dict],
+    on_done: Callable[[dict | None, SupabaseError | None], None],
+    on_event: Callable[[dict], None] | None = None,
+) -> None:
     events: "queue.Queue[dict]" = queue.Queue()
     finished = {"done": False}
 
     def work() -> dict:
-        return study_generate(
-            config.SUPABASE_URL, config.SUPABASE_ANON_KEY, token, request,
-            on_event=events.put if on_event is not None else None,
-        )
+        return call(events.put if on_event is not None else None)
 
     def drain() -> None:
         while True:

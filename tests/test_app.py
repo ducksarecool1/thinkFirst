@@ -231,8 +231,13 @@ ENGINE_REQUESTS: list[dict] = []
 PROGRESS_SAVED: list[tuple] = []
 
 
-def fake_generate_study_materials(url, key, access_token, request):
+def fake_generate_study_materials(url, key, access_token, request, on_event=None):
     ENGINE_REQUESTS.append(request)
+    if on_event is not None:
+        on_event({"step": "materials", "state": "finished", "courses": 1, "assignments": 2})
+        on_event({"thought": "Division comes before the stages, so start there."})
+        on_event({"step": "levels", "wrote": "Mitosis step by step"})
+        on_event({"step": "cards", "done": 6, "total": 24})
     if request.get("action") == "questions":
         return {"practice_test": [
             {"question": f"A cell copies its DNA then splits once. Case {i + 1}: what is it?",
@@ -2141,102 +2146,145 @@ class TestApplication(unittest.TestCase):
             form.submit_btn.invoke()
         self.assertIn("create_study_plans_table.sql", form.feedback_label.cget("text"))
 
-    def test_study_plan_form_shows_the_pencil_while_the_engine_works(self) -> None:
+    def test_plan_form_shows_live_progress_while_the_engine_works(self) -> None:
         _dashboard, study = self._open_study()
         pending = []
         self.app.run_in_background = lambda work, on_done: pending.append((work, on_done))
         form = self._make_plan(study)
+        timeline = form.timeline
         self.assertTrue(form.working)
-        self.assertEqual(form.pencil.cget("text"), "Reading your course materials")
-        form._next_step()
-        self.assertEqual(form.pencil.cget("text"), "Picking out what matters")
-        for _step in ("write", "save"):
-            work, on_done = pending.pop()
-            on_done(work(), None)
+        self.assertEqual(timeline.state["materials"], "active")
+        work, on_done = pending.pop()
+        on_done(work(), None)
+        self.assertEqual(timeline.feed, [
+            ("thought", "Division comes before the stages, so start there."),
+            ("level", "Level 1: Mitosis step by step")])
+        self.assertEqual(timeline.state["saving"], "active")
+        self.assertIn("1 course, 2 assignments", timeline.rows["materials"][2].cget("text"))
+        self.assertIn("% done", timeline.progress_label.cget("text"))
+        self.assertLess(timeline.fraction(), 1)
+        work, on_done = pending.pop()
+        on_done(work(), None)
         self.assertFalse(form.working)
+        self.assertIsNone(timeline._after)  # Clock stopped
         self.assertEqual(self.app.current_view, "StudyPlanView")
         self.assertFalse(self.app.views["StudyPlanView"].banner.winfo_manager())
 
-    def test_slow_engine_opens_a_starter_plan_then_offers_the_full_one(self) -> None:
+    def test_live_progress_never_goes_backwards(self) -> None:
+        from app.widgets.plan_timeline import PlanTimeline
+
+        timeline = PlanTimeline(self.app.container, lambda: None, lambda: None)
+        timeline.start("Cells")
+        timeline.on_event({"step": "cards", "done": 20, "total": 24})
+        high = timeline.shown
+        timeline.on_event({"step": "cards", "done": 2, "total": 24})
+        self.assertGreaterEqual(timeline.shown, high)
+        for odd in ({}, {"step": "new-step", "done": 1, "total": 2}, {"step": None}):
+            timeline.on_event(odd)
+        timeline.stop()
+
+    def test_plan_failures_can_be_retried_without_losing_the_form(self) -> None:
+        _dashboard, study = self._open_study()
+        page = self.app.views["StudyPlanView"]
+        for bad in (None, "oops", {}, {"sessions": 3, "flashcards": 5},
+                    {"practice_test": [{"question": "q", "choices": 4, "answer": 0}]},
+                    {"flashcards": [{"front": "Explain in your own words: cells",
+                                     "back": "Check your notes."}]},
+                    SupabaseError("Check your internet connection."),
+                    SupabaseError("busy", 429), SupabaseError("slow", 502)):
+            effect = {"side_effect": bad} if isinstance(bad, Exception) else {"return_value": bad}
+            with mock.patch("app.views.create_study_plan_view.generate_study_materials", **effect):
+                form = self._make_plan(study)
+            self.assertTrue(form.timeline.failed, bad)
+            self.assertEqual((STUDY_ROWS, study.plans), ([], []))
+            form.timeline.cancel_btn.invoke()
+            self.assertEqual(form.title_var.get(), "Cells test")
+            self.app.show_view("StudyView")
+        with mock.patch("app.views.create_study_plan_view.generate_study_materials",
+                        side_effect=SupabaseError("slow", 502)):
+            form = self._make_plan(study)
+        form.timeline.retry_btn.invoke()
+        self.assertEqual(self.app.current_view, "StudyPlanView")
+        self.assertEqual(len(page.plan.flashcards), 4)
+
+    def test_plan_that_did_not_save_stays_open_and_saves_later(self) -> None:
+        _dashboard, study = self._open_study()
+        down = SupabaseError("Couldn't reach the server. Check your internet connection.")
+        with mock.patch("app.views.create_study_plan_view.create_study_plan", side_effect=down):
+            self._make_plan(study)
+        page = self.app.views["StudyPlanView"]
+        self.assertIn("internet", page.banner_label.cget("text"))
+        study.reload()
+        self.assertIn(page.plan, study.plans)
+        page.banner_btn.invoke()
+        self.assertTrue(page.plan.id)
+        self.assertFalse(page.banner.winfo_manager())
+
+    def test_logging_out_drops_a_plan_still_being_written(self) -> None:
         _dashboard, study = self._open_study()
         pending = []
         self.app.run_in_background = lambda work, on_done: pending.append((work, on_done))
         form = self._make_plan(study)
-        self.assertIsNotNone(form._starter_after)
-        form._skip_wait()  # What the timer calls
-        page = self.app.views["StudyPlanView"]
-        plan = page.plan
-        self.assertEqual(self.app.current_view, "StudyPlanView")
-        self.assertTrue(plan.starter and plan.waiting)
-        self.assertEqual(plan.flashcards[0].front, "Mitosis")
-        self.assertIsNone(form._starter_after)
-        engine, save = pending
-        pending.clear()
-        self.app.run_in_background = run_now
-        # Studied while the row saves
-        page.set_session_done(0, True)
-        plan.set_card_known(0, True)
-        save[1](save[0](), None)
-        self.assertTrue(plan.id)
-        self.assertEqual(len(STUDY_ROWS), 1)
-        self.assertEqual(STUDY_ROWS[0]["progress"]["done"], [0])
-        # Desk reload keeps waiting plan
-        study.reload()
-        self.assertEqual(len(study.plans), 1)
-        self.assertIs(study.plans[0], plan)
-        engine[1](engine[0](), None)
-        self.assertTrue(plan.starter)  # Never swapped mid-study
-        self.assertIn("ready", page.banner_label.cget("text"))
-        page.banner_btn.invoke()
-        self.assertFalse(plan.starter)
-        self.assertEqual(len(plan.flashcards), 4)
-        self.assertEqual(plan.done_sessions, {0})
-        self.assertEqual(plan.known_cards, set())
-        self.assertFalse(page.banner.winfo_manager())
-        self.assertNotIn("starter", MATERIALS_SAVED[-1][1])
-        self.assertEqual(len(STUDY_ROWS), 1)
+        self.app.session = None
+        work, on_done = pending.pop()
+        on_done(work(), None)
+        self.assertFalse(form.working)
+        self.assertEqual(STUDY_ROWS, [])
 
-    def test_plan_form_survives_no_wifi_and_bad_replies(self) -> None:
+    def test_level_icons_follow_the_kind_of_practice(self) -> None:
+        from app.study import PRACTICES
+        from app.widgets.level_path import DONE, GOAL, LOCKED, PRACTICE_ICONS, Level
+        from app.widgets.sketch import ICONS
+
+        self.assertEqual(set(PRACTICE_ICONS), set(PRACTICES))
+        self.assertEqual(len(set(PRACTICE_ICONS.values())), len(PRACTICES))
+        self.assertLessEqual(set(PRACTICE_ICONS.values()), set(ICONS))
+        self._open_study()
+        path = self.app.views["StudyPlanView"].level_path
+        path.set_levels([Level("Slope", state=DONE, practice="graphing"),
+                         Level("Labs", state=LOCKED, practice="experiment"),
+                         Level("End", state=GOAL)])
+        self.assertEqual([path._icon_name(lv) for lv in path.levels], ["graph", "flask", "trophy"])
+
+    def test_animations_leave_everything_where_it_was(self) -> None:
+        from app.widgets.bounce import bounce_out, hop, hop_height, shake
+
+        self.assertEqual((bounce_out(0), bounce_out(1), hop_height(0), hop_height(1)), (0, 1, 0, 0))
         _dashboard, study = self._open_study()
-        down = SupabaseError("Couldn't reach the server. Check your internet connection.")
+        self._make_plan(study)
         page = self.app.views["StudyPlanView"]
-        with mock.patch("app.views.create_study_plan_view.generate_study_materials",
-                        side_effect=down), \
-                mock.patch("app.views.study_plan_view.create_study_plan", side_effect=down):
-            self._make_plan(study, topic="The French Revolution, bread prices")
-        plan = page.plan
-        self.assertEqual(self.app.current_view, "StudyPlanView")
-        self.assertTrue(plan.starter)
-        self.assertEqual(plan.id, "")
-        self.assertEqual(page.mode_names, ["flashcards"])  # No made-up facts to quiz
-        self.assertIn("internet", page.banner_label.cget("text"))
-        page.open_level(len(plan.sessions))
-        study.reload()
-        self.assertIn(plan, study.plans)
-        page.banner_btn.invoke()  # Back online
-        self.assertTrue(plan.id and plan.fresh)
-        page.banner_btn.invoke()
-        self.assertFalse(plan.starter)
-        self.assertEqual(page.mode_names, ["flashcards", "test", "learn"])
-        for bad in (None, "oops", {}, {"sessions": 3, "flashcards": 5},
-                    {"practice_test": [{"question": "q", "choices": 4, "answer": 0}]},
-                    SupabaseError("busy", 429), SupabaseError("slow", 502)):
-            page.back_btn.invoke()
-            effect = {"side_effect": bad} if isinstance(bad, Exception) else {"return_value": bad}
-            with mock.patch("app.views.create_study_plan_view.generate_study_materials", **effect):
-                self._make_plan(study)
-            self.assertTrue(page.plan.starter, bad)
-            self.assertTrue(page.plan.id)
+        path = page.level_path
+        self.addCleanup(setattr, settings.current, "animations", settings.current.animations)
+
+        def finish() -> None:
+            settings.current.animations = False
+            self.app.animator.refresh_all()
+            settings.current.animations = True
+
+        settings.current.animations = True
+        path.hop(0)
+        path.celebrate(0)
+        path.drop_in(0)
+        self.assertTrue(path.find_withtag("confetti"))
+        finish()
+        self.assertFalse([lift for lift in path._lift.values() if lift])
+        self.assertEqual(path.find_withtag("confetti"), ())
+        page.show_mode("learn")
+        area = page.mode_widgets["learn"].answer_area
+        before = area.pack_info()
+        hop(area)
+        shake(area)
+        finish()
+        self.assertEqual(area.pack_info(), before)
 
     def test_making_a_plan_can_be_cancelled(self) -> None:
         _dashboard, study = self._open_study()
         pending = []
         self.app.run_in_background = lambda work, on_done: pending.append((work, on_done))
         form = self._make_plan(study)
-        form.stop_btn.invoke()
+        form.timeline.cancel_btn.invoke()
         self.assertFalse(form.working)
         self.assertEqual(form.title_var.get(), "Cells test")
-        self.assertIsNone(form._starter_after)
         work, on_done = pending.pop()
         on_done(work(), None)
         self.assertEqual(self.app.current_view, "CreateStudyPlanView")
@@ -3707,6 +3755,48 @@ class TestSupabaseClient(unittest.TestCase):
             urlopen.return_value.__enter__.return_value = io.BytesIO(b"[]")
             with self.assertRaises(SupabaseError):
                 supabase_client.fetch_profile("https://x.supabase.co", "key", "t", "u1")
+
+
+class TestLevelNames(unittest.TestCase):
+    def test_vague_and_repeated_names_are_replaced(self) -> None:
+        from app.study import level_names
+
+        raw = ["Level 1: Factoring trinomials", "Everything in Algebra 1", "Session 3",
+               "Flashcards: slope", "Factoring trinomials", "Practice test"]
+        names = level_names(raw, 7, ["Discriminant", "Vertex form", "Slope", "Zero product rule",
+                                     "Completing the square"], ("Everything in Algebra 1", "Unit 1"))
+        self.assertEqual(names[0], "Factoring trinomials")
+        self.assertEqual(names[3], "slope")
+        self.assertEqual(len({n.lower() for n in names}), 7)
+        self.assertFalse([n for n in names if "Session" in n or "Everything" in n])
+
+    def test_names_survive_a_missing_roadmap(self) -> None:
+        from app.study import level_names
+
+        self.assertEqual(level_names([], 3, ["Mitosis", "Meiosis"]),
+                         ["Mitosis", "Meiosis", "Mitosis, round 2"])
+        self.assertEqual(level_names([], 2, []), ["Level 1", "Level 2"])
+        real = ["Test anxiety", "The French Revolution", "Practice effect", "Week of the comet"]
+        self.assertEqual(level_names(real, 4, []), real)
+
+    def test_practice_comes_from_the_engine_or_the_name(self) -> None:
+        from app.study import practice_kind
+
+        self.assertEqual(practice_kind("experiment", "learn", "Slope"), "experiment")
+        self.assertEqual(practice_kind("nonsense", "learn", "Graphing lines"), "graphing")
+        self.assertEqual(practice_kind(None, "flashcards", "Osmosis", "Know it"), "recall")
+
+    def test_study_advice_is_not_a_question(self) -> None:
+        from app.study import real_question
+
+        for ask, answer in (("Explain in your own words: cells", "x"),
+                            ("Make up a test question about: cells", "x"),
+                            ("Osmosis", "Check it in your notes"), ("Describe it", "Answers will vary")):
+            self.assertFalse(real_question(ask, answer), ask)
+        for ask, answer in (("Why does ice float?", "It is less dense"),
+                            ("Study the graph. What is its slope?", "2"),
+                            ("Practice effect", "Scoring better after taking a test before")):
+            self.assertTrue(real_question(ask, answer), ask)
 
 
 class TestAtOnce(unittest.TestCase):

@@ -352,11 +352,15 @@ def delete_study_plan(url: str, key: str, access_token: str, plan_id: str) -> No
     _request(url, key, "DELETE", f"/rest/v1/study_plans?{query}", access_token=access_token)
 
 
-def generate_study_materials(url: str, key: str, access_token: str, request: dict) -> dict:
-    return _request(
-        url, key, "POST", "/functions/v1/study-engine", body=request,
-        access_token=access_token, timeout=ENGINE_TIMEOUT_SECONDS,
-    )
+def generate_study_materials(
+    url: str, key: str, access_token: str, request: dict,
+    on_event: Callable[[dict], None] | None = None,
+) -> dict:
+    path = "/functions/v1/study-engine"
+    if on_event is None:
+        return _request(url, key, "POST", path, body=request, access_token=access_token,
+                        timeout=ENGINE_TIMEOUT_SECONDS)
+    return _stream(url, key, path, access_token, request, on_event, ENGINE_TIMEOUT_SECONDS)
 
 
 # Study sets
@@ -589,24 +593,35 @@ def study_generate(
     url: str, key: str, access_token: str, request: dict,
     on_event: Callable[[dict], None] | None = None,
 ) -> dict:
+    path = "/functions/v1/study-generate"
     if on_event is None:
-        return _request(url, key, "POST", "/functions/v1/study-generate", body=request,
-                        access_token=access_token, timeout=GENERATE_TIMEOUT_SECONDS)
+        return _request(url, key, "POST", path, body=request, access_token=access_token,
+                        timeout=GENERATE_TIMEOUT_SECONDS)
+    return _stream(url, key, path, access_token, request, on_event, GENERATE_TIMEOUT_SECONDS)
+
+
+# Progress lines, then the result
+def _stream(
+    url: str, key: str, path: str, access_token: str, request: dict,
+    on_event: Callable[[dict], None], timeout: float,
+) -> dict:
     if not url or not key:
         raise SupabaseError(
             "Supabase is not configured. Set SUPABASE_URL and SUPABASE_ANON_KEY in .env."
         )
     request = {**request, "stream": True}
     http_request = urllib.request.Request(
-        url.rstrip("/") + "/functions/v1/study-generate",
+        url.rstrip("/") + path,
         data=json.dumps(request).encode(),
         headers={"apikey": key, "Content-Type": "application/json",
                  "Authorization": f"Bearer {access_token}"},
         method="POST",
     )
     try:
-        with urllib.request.urlopen(http_request, timeout=GENERATE_TIMEOUT_SECONDS,
-                                    context=_tls()) as response:
+        with urllib.request.urlopen(http_request, timeout=timeout, context=_tls()) as response:
+            # Older engines reply all at once
+            if response.headers.get_content_type() == "application/json":
+                return json.loads(response.read())
             for raw_line in response:
                 line = raw_line.strip()
                 if not line:
@@ -624,8 +639,10 @@ def study_generate(
                 on_event(event)
     except urllib.error.HTTPError as exc:
         raise _http_error(exc) from exc
-    except (urllib.error.URLError, TimeoutError) as exc:
+    except (OSError, http.client.HTTPException) as exc:
         raise SupabaseError("Couldn't reach the server. Check your internet connection.") from exc
+    except ValueError as exc:
+        raise SupabaseError("The study engine sent a reply the app can't read.", 502) from exc
     raise SupabaseError("The study engine stopped before it finished. Try again.", 502)
 
 

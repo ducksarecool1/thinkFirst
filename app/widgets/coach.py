@@ -210,8 +210,8 @@ TOURS: dict[str, list[tuple[Target, str, str]]] = {
         (view_attr("pick_switch"), "Dates",
          "Pick the test date on the calendar. To begin later than today, switch to Start date."),
         (view_attr("submit_btn"), "Make my plan",
-         "Your plan opens within 15 seconds. If the full one needs longer, you start with a "
-         "starter plan and switch when it's ready."),
+         "You can watch each step as it's written, which usually takes a minute or two. The "
+         "plan opens when it's done."),
     ],
     "CreateStudySetView": [
         (view_attr("source_switch"), "Pick a source",

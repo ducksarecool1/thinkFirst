@@ -22,6 +22,41 @@ PACES = {
     "final": "Final push: every day right before it",
 }
 MODES = {"flashcards": "Flashcards", "test": "Practice test", "learn": "Learn"}
+# Kinds of practice, same keys as levels.ts
+PRACTICES = {
+    "concept": "Key idea", "vocabulary": "Vocabulary", "formula": "Formulas",
+    "problems": "Problem solving", "graphing": "Graphing", "diagram": "Diagrams",
+    "reading": "Reading", "events": "Events", "experiment": "Lab skills", "writing": "Writing",
+    "research": "Research", "compare": "Compare", "mistakes": "Fix mistakes",
+    "recall": "From memory", "review": "Review", "test": "Practice test", "timed": "Timed practice",
+}
+MODE_PRACTICE = {"flashcards": "recall", "test": "test", "learn": "concept"}
+# First match wins, older plans have no kind
+PRACTICE_WORDS = tuple((kind, re.compile(words, re.IGNORECASE)) for kind, words in (
+    ("timed", r"\btimed\b|time limit|against the clock"),
+    ("mistakes", r"\bmistakes?\b|\berrors?\b|\bcorrections?\b"),
+    ("review", r"\breview\b|\brecap\b|\brevis(?:e|ion|it)\b"),
+    ("graphing", r"\bgraph(?:s|ing)?\b|\bslope\b|\bintercepts?\b|\bplot(?:ting)?\b|\bparabolas?\b"),
+    ("formula", r"\bformulas?\b|\btheorem\b|\blaws? of\b|\bidentit(?:y|ies)\b"),
+    ("compare", r"\bcompar(?:e|ing|ison)\b|\bvs\.?|\bversus\b|\bdifferences?\b"),
+    ("experiment", r"\blabs?\b|\bexperiments?\b|\bhypothes[ie]s\b"),
+    ("diagram", r"\bcycles?\b|\bdiagrams?\b|\bstructures?\b|\bpathways?\b|\bstages\b"),
+    ("events", r"\bwars?\b|\brevolutions?\b|\btreat(?:y|ies)\b|\btimelines?\b|\bcauses\b"),
+    ("writing", r"\bessays?\b|\bdraft(?:ing)?\b|\bthesis\b|\boutlin(?:e|ing)\b|\bwriting\b"),
+    ("research", r"\bresearch\b|\bsources\b"),
+    ("reading", r"\breading\b|\bpassages?\b|\bpoems?\b|\bnovels?\b|\bchapters?\b"),
+    ("problems", r"\bsolv(?:e|ing)\b|\bequations?\b|\bfactoring\b|\bword problems?\b"),
+    ("vocabulary", r"\bvocab(?:ulary)?\b|\bterms\b|\bdefinitions?\b"),
+))
+MAX_LEVEL_NAME = 60
+# Labels the app already shows
+NAME_PREFIX = re.compile(
+    r"^(?:(?:level|session|day|lesson)\s*\d+|flashcards?|learn|(?:quick |practice )?test|quiz)"
+    r"\s*[:.\-\u2010-\u2014]\s*", re.IGNORECASE)
+EMPTY_NAME = re.compile(
+    r"(?:(?:level|session|day|lesson|part|week|study|practice|review|test|quiz|flashcards?|learn|"
+    r"introduction|intro|overview|basics|final|topic|more|mixed|the|and|of|to)\b[\W\d_]*)+",
+    re.IGNORECASE)
 
 LEARN_ROUND = 7
 LEARN_CHOICES = 4
@@ -35,6 +70,7 @@ class Session:
     focus: str = ""
     mode: str = "flashcards"
     tasks: list[str] = field(default_factory=list)
+    practice: str = "concept"
 
 
 @dataclass
@@ -89,9 +125,6 @@ class StudyPlan:
     materials: dict = field(default_factory=dict)
     # This run only, never saved
     owner: str = field(default="", repr=False, compare=False)
-    waiting: bool = False  # Engine still writing
-    fresh: dict = field(default_factory=dict, repr=False, compare=False)
-    note: str = ""  # Why it's a starter
     saving: bool = False
     save_problem: str = ""
     dropped: bool = False
@@ -118,24 +151,11 @@ class StudyPlan:
         plan.apply_materials(materials)
         return plan
 
-    # Made without the engine
-    @property
-    def starter(self) -> bool:
-        return bool(self.materials.get("starter"))
-
     # Modes these materials can fill
     @property
     def open_modes(self) -> list[str]:
         allowed = self.materials.get("modes")
         return [m for m in self.modes if not allowed or m in allowed] or list(self.modes)
-
-    # Swap starter for full materials
-    def use_fresh(self) -> None:
-        self.apply_materials(self.fresh)
-        self.fresh, self.note = {}, ""
-        # Card numbers changed
-        for key in ("known", "learn", "best", "last"):
-            self.progress.pop(key, None)
 
     def apply_materials(self, materials: dict) -> None:
         self.materials = dict(materials or {})
@@ -143,16 +163,6 @@ class StudyPlan:
         days = level_days(self.start_date, self.due_date, self.days_per_week, self.pace)
         made = [s for s in materials.get("sessions") or [] if isinstance(s, dict)]
         modes = mix_modes(len(days), self.open_modes)
-        self.sessions = []
-        for index, day in enumerate(days):
-            found = made[index] if index < len(made) else {}
-            self.sessions.append(Session(
-                day=day,
-                title=str(found.get("title") or f"Session {index + 1}"),
-                focus=str(found.get("focus") or ""),
-                mode=modes[index],
-                tasks=[str(t) for t in found.get("tasks") or [] if str(t).strip()][:5],
-            ))
         self.flashcards = [
             Flashcard(str(c["front"]).strip(), str(c["back"]).strip(),
                       _clean_distractors(c.get("distractors"), str(c["back"])))
@@ -160,6 +170,21 @@ class StudyPlan:
             if isinstance(c, dict) and str(c.get("front", "")).strip()
             and str(c.get("back", "")).strip()
         ]
+        names = level_names([str(s.get("title") or "") for s in made], len(days),
+                            [c.front for c in self.flashcards], (self.topic, self.title))
+        self.sessions = []
+        for index, day in enumerate(days):
+            found = made[index] if index < len(made) else {}
+            focus = str(found.get("focus") or "")
+            tasks = [str(t) for t in found.get("tasks") or [] if str(t).strip()][:5]
+            self.sessions.append(Session(
+                day=day,
+                title=names[index],
+                focus=focus,
+                mode=modes[index],
+                tasks=tasks,
+                practice=practice_kind(found.get("practice"), modes[index], names[index], focus),
+            ))
         self.questions = parse_questions(materials.get("practice_test"))
         self.readings = parse_readings(materials.get("readings"))
 
@@ -252,6 +277,59 @@ class StudyPlan:
         return [(i, s) for i, s in enumerate(self.sessions) if s.day == day]
 
 
+def practice_kind(given, mode: str, *texts: str) -> str:
+    if given in PRACTICES:
+        return given
+    # The name says more than the focus
+    for text in texts:
+        for kind, words in PRACTICE_WORDS:
+            if words.search(text):
+                return kind
+    return MODE_PRACTICE.get(mode, "concept")
+
+
+# Clear, different name per level
+def level_names(raw: list[str], count: int, fronts: list[str],
+                copies: tuple[str, ...] = ()) -> list[str]:
+    taken = {normalize(text) for text in copies}
+    names = []
+    for index in range(count):
+        name = " ".join(raw[index].split()) if index < len(raw) else ""
+        name = NAME_PREFIX.sub("", name).strip(" .")
+        key = normalize(name)
+        if not key or key in taken or len(name) > MAX_LEVEL_NAME or EMPTY_NAME.fullmatch(name):
+            name = ""
+        taken.add(key)
+        names.append(name)
+    # Fill gaps from the plan's own cards
+    taken |= {normalize(name) for name in names}
+    ideas = [f for f in (plain(front).strip(" .") for front in fronts)
+             if f and len(f) <= 40 and not f.endswith("?") and normalize(f) not in taken]
+    ideas = list(dict.fromkeys(ideas))
+    gaps = [i for i, name in enumerate(names) if not name]
+    for place, index in enumerate(gaps):
+        if len(ideas) >= len(gaps):
+            names[index] = ideas[place * len(ideas) // len(gaps)]
+        elif ideas:
+            again = place // len(ideas)
+            names[index] = ideas[place % len(ideas)] + (f", round {again + 1}" if again else "")
+        else:
+            names[index] = f"Level {index + 1}"
+    return names
+
+
+# Study advice posing as a question
+ADVICE = re.compile(
+    r"in your own words|^make up an?\b|^(?:review|study|go over|look over|re-?read) (?:the|your)\b(?!.*\?)|"
+    r"best way to (?:study|prepare|review)|"
+    r"\b(?:check|see|refer to|look (?:in|at)|compare (?:it )?(?:with|to)) [^.]{0,24}\byour (?:own )?"
+    r"(?:notes|textbook|book|teacher)|answers? (?:will|may|can) vary", re.IGNORECASE)
+
+
+def real_question(ask, answer) -> bool:
+    return not ADVICE.search(str(ask).strip()) and not ADVICE.search(str(answer).strip())
+
+
 # Clean engine reply, {} when unusable
 def usable_materials(raw) -> dict:
     if not isinstance(raw, dict):
@@ -266,8 +344,10 @@ def usable_materials(raw) -> dict:
         if not isinstance(session.get("tasks"), list):
             session["tasks"] = []
     cards = [c for c in rows("flashcards")
-             if str(c.get("front") or "").strip() and str(c.get("back") or "").strip()]
-    questions = [q for q in rows("practice_test") if isinstance(q.get("choices"), list)]
+             if str(c.get("front") or "").strip() and str(c.get("back") or "").strip()
+             and real_question(c["front"], c["back"])]
+    questions = [q for q in rows("practice_test") if isinstance(q.get("choices"), list)
+                 and real_question(q.get("question") or "", "")]
     if not cards and not parse_questions(questions):
         return {}
     made = {"summary": str(raw.get("summary") or ""), "sessions": sessions, "flashcards": cards,

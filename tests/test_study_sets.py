@@ -1,11 +1,16 @@
+import io
+import json
 import random
 import tempfile
 import unittest
 import zipfile
 from datetime import date, datetime, timedelta, timezone
+from email.message import Message
 from pathlib import Path
+from unittest import mock
 
 from app import study_import
+from app.services import supabase_client
 from app.study_sets import (
     MASTERED, FlashcardRun, ItemProgress, LearnRun, StudyAssignment, StudyItem, StudySet,
     StudySubmission, TestQuestion, assignment_form_problem, assignment_report, assignment_status,
@@ -326,6 +331,32 @@ class TestImportingNotes(unittest.TestCase):
             study_import.read_notes(odd)
 
 
+class TestEngineReplies(unittest.TestCase):
+    def ask(self, body: bytes, kind: str) -> tuple[dict, list[dict]]:
+        reply = io.BytesIO(body)
+        reply.headers = Message()
+        reply.headers["Content-Type"] = kind
+        events: list[dict] = []
+        with mock.patch("urllib.request.urlopen", return_value=reply):
+            made = supabase_client.generate_study_materials(
+                "https://example.test", "key", "token", {"topic": "Slope"}, events.append)
+        return made, events
+
+    def test_streamed_reply_reports_progress_then_the_plan(self) -> None:
+        lines = [{"step": "cards", "done": 1, "total": 2}, {"result": {"summary": "s"}}]
+        body = "\n".join(map(json.dumps, lines)).encode()
+        self.assertEqual(self.ask(body, "application/x-ndjson"), ({"summary": "s"}, lines[:1]))
+
+    def test_plain_reply_from_an_older_engine_still_works(self) -> None:
+        self.assertEqual(self.ask(b'{"summary": "s"}', "application/json"), ({"summary": "s"}, []))
+
+    def test_broken_replies_are_explained(self) -> None:
+        for body, kind in ((b"{oops", "application/json"), (b"", "application/x-ndjson"),
+                           (b'{"error": "No", "status": 429}', "application/x-ndjson")):
+            with self.subTest(body=body), self.assertRaises(supabase_client.SupabaseError):
+                self.ask(body, kind)
+
+
 class TestTheKeyStaysOnTheServer(unittest.TestCase):
 
     def test_no_client_file_mentions_openrouter_or_a_key(self) -> None:
@@ -364,7 +395,7 @@ class TestTheKeyStaysOnTheServer(unittest.TestCase):
     def test_requests_cap_the_reply_and_the_reasoning(self) -> None:
         shared = (ROOT / "supabase/functions/study-engine/openrouter.ts").read_text(encoding="utf-8")
         self.assertIn("max_tokens: MAX_TOKENS", shared)
-        self.assertIn('reasoning: { effort: "low", exclude: true }', shared)
+        self.assertIn('reasoning: { effort: "low", exclude: !request.think }', shared)
 
 
 if __name__ == "__main__":

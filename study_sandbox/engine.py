@@ -288,8 +288,44 @@ READING = {
 }
 
 
+KINDS = ("concept", "vocabulary", "diagram", "compare", "recall", "problems", "mistakes")
+
+
+def _level_names(bank: list, count: int) -> list[tuple[str, str]]:
+    terms = [t for t, _d, _p in bank]
+    names = [(terms[i % len(terms)] + (" in depth" if i >= len(terms) else ""),
+              KINDS[i % len(KINDS)]) for i in range(count)]
+    if count > 2:
+        names[-2] = (f"{terms[0]} against the clock", "timed")
+        names[-1] = (f"{terms[0]} to {terms[-1]} review", "review")
+    return names
+
+
+def _show_writing(on_event, topic: str, names: list, bank: list) -> None:
+    def say(**event) -> None:
+        on_event(event)
+        time.sleep(STAGE_DELAY / 2)
+
+    say(step="materials", state="started")
+    say(step="materials", state="finished", courses=1, assignments=2)
+    for step in ("levels", "cards", "questions"):
+        say(step=step, state="started")
+    say(thought=f"The student wants {topic}, so the basics come first and the mixed review last.")
+    for i, (name, _practice) in enumerate(names, start=1):
+        say(step="levels", done=i, total=len(names))
+        say(step="levels", wrote=name)
+    say(step="levels", state="finished")
+    say(step="tasks", state="started")
+    for i, (term, _d, _p) in enumerate(bank, start=1):
+        say(step="cards", done=i, total=len(bank))
+        say(step="cards", wrote=term)
+        say(step="questions", done=min(i, 6), total=6)
+    for step in ("cards", "questions", "tasks"):
+        say(step=step, state="finished")
+
+
 # Old plan engine
-def generate_study_materials(url, key, access_token, request):
+def generate_study_materials(url, key, access_token, request, on_event=None):
     time.sleep(STAGE_DELAY * 2)
     topic = request.get("topic") or request.get("title") or "the topic"
     bank = terms_for_topic(topic)
@@ -303,12 +339,18 @@ def generate_study_materials(url, key, access_token, request):
              "answer": 0, "explanation": d}
             for (t, d, _p), (_x, o, _y) in zip(bank, bank[1:] + bank[:1])
         ][:int(request.get("count") or 8)]}
+    # #fail triggers error screen
+    if "#fail" in topic.lower():
+        raise SupabaseError("The study engine couldn't make materials right now. Try again.", 502)
+    names = _level_names(bank, len(request.get("session_dates") or []))
+    if on_event is not None:
+        _show_writing(on_event, topic, names, bank)
     return {
         "summary": f"Work through {topic} a little each day, then test yourself.",
-        "sessions": [{"title": bank[i % len(bank)][0], "focus": bank[i % len(bank)][0],
-                      "mode": ("learn", "flashcards", "test")[min(2, i * 3 // max(1, len(request.get('session_dates') or [1])))],
-                      "tasks": [f"Review {bank[i % len(bank)][0]}", "Quiz yourself"]}
-                     for i in range(len(request.get("session_dates") or []))],
+        "sessions": [{"title": name, "focus": f"Get {name} right without notes.",
+                      "practice": practice, "tasks": [f"Write what you know about {name}",
+                                                      "Check it and fix the gaps"]}
+                     for name, practice in names],
         "flashcards": [{"front": t, "back": d} for t, d, _p in bank],
         "practice_test": [
             {"question": f"What is {t}?", "choices": [d] + [o for _x, o, _y in bank if o != d][:3],

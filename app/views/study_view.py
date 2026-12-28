@@ -292,7 +292,7 @@ class StudyView(SetsTab, PlansTab, FocusTab, TodayPanel, BaseView):
     # Plans only this run knows
     def _held_plans(self) -> list[StudyPlan]:
         return [p for p in self.plans if p.owner and p.owner == str(self._user_id())
-                and not p.dropped and (not p.id or p.waiting or p.fresh)]
+                and not p.dropped and not p.id]
 
     def _merge_plans(self, kept: list[StudyPlan], rows: list[dict]) -> None:
         self.plans = list(kept)

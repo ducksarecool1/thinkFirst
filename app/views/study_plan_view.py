@@ -8,7 +8,7 @@ from app.services import (
     SupabaseError, create_study_plan, delete_study_plan, generate_study_materials, save_study_materials,
     save_study_progress,
 )
-from app.study import MODES, StudyPlan, engine_request, questions_request, usable_materials
+from app.study import MODES, PRACTICES, StudyPlan, questions_request
 from app.views.base_view import BaseView
 from app.widgets import ui
 from app.widgets.level_path import CURRENT, DONE, GOAL, LOCKED, Level, LevelPath
@@ -20,6 +20,7 @@ ROADMAP_WIDTH = 350
 PROGRESS_SAVE_MS = 800
 DELETE_ARM_MS = 3000
 SCROLL_MS = 520
+CHEER_MS = 260  # After the page fades in
 READING = "reading"
 MODE_TITLES = {**MODES, READING: "Reading"}
 MODE_MARKS = {"flashcards": "cards", "test": "clipboard", "learn": "bolt", READING: "letters"}
@@ -66,10 +67,12 @@ class StudyPlanView(BaseView):
 
         self.current_level: int | None = None
         self._sections: list[tuple[str, str]] = []
-        # Starter and unsaved notices
+        # Unsaved notice
         self.banner = ctk.CTkFrame(self, fg_color=config.COLOR_BLUE_MID, corner_radius=16)
         sketch(self.banner, width=1.3)
-        self.banner_btn = ui.secondary_button(self.banner, "", self._on_banner, width=150)
+        self.banner_btn = ui.secondary_button(
+            self.banner, "Save plan", lambda: self.plan and self.save_plan(self.plan), width=150)
+        self.banner_btn.pack(side="right", padx=14, pady=10)
         self.banner_label = ui.body_label(self.banner, wraplength=640, anchor="w")
         self.banner_label.pack(side="left", padx=16, pady=10)
 
@@ -233,7 +236,12 @@ class StudyPlanView(BaseView):
             self.show_mode(mode)
         else:
             self.show_path()
-            self.after_idle(lambda: self.jump_to_current(slide=False))
+            self.after_idle(self._land)
+
+    def _land(self) -> None:
+        if self.plan is not None and self.level_path.levels:
+            self.jump_to_current(slide=False)
+            self.level_path.drop_in(self._next_level())
 
     def _make_mode(self, name: str) -> ctk.CTkFrame:
         if name not in self.mode_names:
@@ -360,7 +368,7 @@ class StudyPlanView(BaseView):
         title = plain(session.title)
         parts = [f"Level {index + 1}", MODES[mode]]
         # Skip titles that only number
-        if title and title not in (parts[0], f"Session {index + 1}"):
+        if title and title != parts[0]:
             parts.append(title)
         self.level_label.configure(text="  |  ".join(parts))
 
@@ -371,7 +379,12 @@ class StudyPlanView(BaseView):
     def _finish_level(self) -> None:
         if self.current_level is not None and self.plan is not None \
                 and self.current_level < len(self.plan.sessions):
-            self.set_session_done(self.current_level, True)
+            level = self.current_level
+            self.set_session_done(level, True)
+            self._back_to_path()
+            self.after(CHEER_MS, lambda: self.level_path.celebrate(level))
+            self.after(CHEER_MS + 900, self.jump_to_current)
+            return
         self._back_to_path()
 
     def _next_level(self) -> int:
@@ -431,8 +444,9 @@ class StudyPlanView(BaseView):
             state = DONE if index in done else CURRENT if index == upcoming else LOCKED
             when = "Today" if session.day == date.today() else f"{session.day:%a %b} {session.day.day}"
             levels.append(Level(plain(session.title) or f"Level {index + 1}",
-                                f"{MODES.get(session.mode, 'Study')}  |  {when}",
-                                session.mode, state, firsts.get(index) if index else None))
+                                f"{PRACTICES[session.practice]}  |  {when}",
+                                session.mode, state, firsts.get(index) if index else None,
+                                session.practice))
         finish = ("Finish line", f"{'Test' if plan.kind == 'test' else 'Due'}  |  "
                                  f"{plan.due_date:%a %b} {plan.due_date.day}")
         levels.append(Level("100% mastery", "Mastery check", "test", GOAL,
@@ -482,71 +496,11 @@ class StudyPlanView(BaseView):
     def _show_banner(self) -> None:
         plan = self.plan
         self.banner.pack_forget()
-        self.banner_btn.pack_forget()
-        if plan is None or not (plan.starter or plan.save_problem):
+        if plan is None or not plan.save_problem:
             return
-        button = ""
-        if not plan.starter:
-            text, button = "This plan isn't saved yet.", "Save plan"
-        elif plan.waiting:
-            text = "Starter plan. Your full one is still being written, so keep studying."
-        elif plan.fresh:
-            text = "Your full plan is ready. Switching restarts your cards and scores."
-            button = "Switch"
-        else:
-            text = f"Starter plan. {plan.note}".strip()
-            button = "Get full plan"
-        if plan.save_problem:
-            text += f" {plan.save_problem}"
-        self.banner_label.configure(text=text)
-        if button:
-            self.banner_btn.configure(text=button)
-            self.banner_btn.pack(side="right", padx=14, pady=10)
-            ui.set_enabled(self.banner_btn, not plan.saving or plan.starter)
+        self.banner_label.configure(text=f"This plan isn't saved yet. {plan.save_problem}")
+        ui.set_enabled(self.banner_btn, not plan.saving)
         self.banner.pack(fill="x", pady=(0, 12), before=self.body)
-
-    def _on_banner(self) -> None:
-        plan = self.plan
-        if plan is None:
-            return
-        if not plan.starter:
-            self.save_plan(plan)
-        elif plan.fresh:
-            plan.use_fresh()
-            self._build_plan("")
-            self.save_plan(plan)
-        elif not plan.waiting:
-            self._ask_full(plan)
-
-    def _ask_full(self, plan: StudyPlan) -> None:
-        session = self.app.session
-        if not session or session.get("offline"):
-            plan.note = "Log in with a real account to get the full plan."
-            self._show_banner()
-            return
-        plan.waiting = True
-        plan.owner = str(self.app.views["StudyView"]._user_id())
-        self._show_banner()
-        if not plan.id:
-            self.save_plan(plan)
-        token, request = session["access_token"], engine_request(plan)
-        self.app.run_in_background(
-            lambda: generate_study_materials(config.SUPABASE_URL, config.SUPABASE_ANON_KEY, token,
-                                             request),
-            lambda raw, error: self.materials_arrived(plan, raw, error),
-        )
-
-    # Use full plan or fallback
-    def materials_arrived(self, plan: StudyPlan, raw, error: SupabaseError | None) -> None:
-        plan.waiting = False
-        if plan.dropped:
-            return
-        plan.fresh = {} if error is not None else usable_materials(raw)
-        plan.note = "" if plan.fresh else (
-            study_error_text(error, "write the full plan") if error is not None
-            else "The study engine came back empty.")
-        if self.plan is plan:
-            self._show_banner()
 
     def save_plan(self, plan: StudyPlan) -> None:
         session = self.app.session

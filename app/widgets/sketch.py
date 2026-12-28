@@ -1775,7 +1775,8 @@ class SketchBar(tk.Canvas):
             self._shown = [a + (b - a) * t for a, b in zip(start, target)]
             self.drawable.safe_redraw()
 
-        self.drawable.animator.tween(420, step, ease_out_cubic, key=(id(self), "fill"))
+        # Overshoots a little, then settles
+        self.drawable.animator.tween(620, step, spring, key=(id(self), "fill"))
 
     def configure(self, cnf=None, **kwargs):
         if "progress_color" in kwargs:
@@ -1825,7 +1826,7 @@ class SketchBar(tk.Canvas):
             if index >= len(self.parts) or share * span < 1:
                 stroke.draw([], "", 0, still)
                 continue
-            end = x + span * share
+            end = min(width - pad, x + span * share)
             coords, line_width = self._line(x, end, y, self._jitters[index], thick)
             stroke.draw(coords, self.parts[index][1], line_width, still)
             stroke.raise_()
@@ -1876,6 +1877,25 @@ ICONS: dict[str, list[list[tuple[float, float]]]] = {
                [(3, 11.5), (3, 17.5), (17, 17.5), (17, 11.5)]],
     "question": [_ring(10, 6.8, 5, 180, 250) + [(10, 13.2)], _ring(10, 17.3, 1.6)],
     "plus": [[(10, 3), (10, 17)], [(3, 10), (17, 10)]],
+    # Kinds of practice
+    "bulb": [_ring(10, 8, 5.6, 125, 290) + [(12.8, 14.6), (7.2, 14.6), (6.8, 12.6)],
+             [(7.8, 17.4), (12.2, 17.4)]],
+    "root": [[(2, 11), (4.5, 10), (7, 16.5), (10, 4), (18, 4)], [(11.5, 8.5), (16.5, 15.5)],
+             [(16.5, 8.5), (11.5, 15.5)]],
+    "pencil": [[(3, 17), (4.2, 12.6), (13.4, 3.4), (16.6, 6.6), (7.4, 15.8), (3, 17)],
+               [(11.4, 5.4), (14.6, 8.6)]],
+    "graph": [[(3, 2), (3, 17), (18, 17)],
+              [(5, 5), (6.5, 10), (8.5, 13), (10.5, 13.6), (12.5, 12.4), (14.5, 9), (16.5, 3.5)]],
+    "book": [[(10, 5), (7, 3.4), (2, 3.6), (2, 15.6), (7, 15.4), (10, 17), (10, 5)],
+             [(10, 5), (13, 3.4), (18, 3.6), (18, 15.6), (13, 15.4), (10, 17)]],
+    "flask": [[(8, 3), (8, 8), (3.4, 16), (4.4, 17.6), (15.6, 17.6), (16.6, 16), (12, 8), (12, 3)],
+              [(6.6, 3), (13.4, 3)], [(5.8, 12.4), (14.2, 12.4)]],
+    "lens": [_ring(8.5, 8.5, 5.6), [(12.7, 12.7), (17.6, 17.6)]],
+    "scales": [[(10, 2.5), (10, 17)], [(6, 17), (14, 17)], [(3.5, 5), (16.5, 5)],
+               [(3.5, 5), (1.2, 11), (5.8, 11), (3.5, 5)],
+               [(16.5, 5), (14.2, 11), (18.8, 11), (16.5, 5)]],
+    "eraser": [[(3, 12), (11, 4), (17, 10), (10.5, 16.5), (7, 16.5), (3, 12)], [(7, 8), (13, 14)],
+               [(5, 18.4), (17, 18.4)]],
     "down": [[(4, 7), (10, 13), (16, 7)]],
 }
 

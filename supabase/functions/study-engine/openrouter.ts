@@ -16,6 +16,7 @@ export type ChatRequest = {
   schema: object;
   useSchema: boolean;
   stream?: boolean;
+  think?: boolean; // Send planning notes too
   tries?: number;
   signal: AbortSignal;
 };
@@ -52,7 +53,7 @@ export function chatBody(request: ChatRequest, pinned = ""): Record<string, unkn
     stream: request.stream ?? false,
     max_tokens: MAX_TOKENS,
     // Some free models default to max
-    reasoning: { effort: "low", exclude: true },
+    reasoning: { effort: "low", exclude: !request.think },
     provider: { sort: "throughput" },
     ...(request.useSchema
       ? {
@@ -90,4 +91,48 @@ export async function chat(request: ChatRequest): Promise<Response> {
     throw new Error(`${request.name} ${response.status}: ${detail}`);
   }
   return response;
+}
+
+// Read OpenRouter SSE stream
+export async function readStream(
+  response: Response,
+  progress: (soFar: string) => void,
+  thinking: (piece: string) => void = () => undefined,
+) {
+  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  let content = "";
+  let used = "";
+  let finish = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += value;
+    let newline;
+    while ((newline = buffer.indexOf("\n")) >= 0) {
+      const line = buffer.slice(0, newline).trim();
+      buffer = buffer.slice(newline + 1);
+      // Skip colon keep-alives
+      if (!line.startsWith("data:")) continue;
+      const data = line.slice(5).trim();
+      if (data === "[DONE]") continue;
+      let chunk: Record<string, any>;
+      try {
+        chunk = JSON.parse(data);
+      } catch {
+        continue;
+      }
+      if (chunk.error) throw new Error(`stream error: ${JSON.stringify(chunk.error)}`);
+      used = chunk.model ?? used;
+      const choice = chunk.choices?.[0] ?? {};
+      if (choice.finish_reason) finish = choice.finish_reason;
+      if (choice.delta?.reasoning) thinking(String(choice.delta.reasoning));
+      const piece = choice.delta?.content;
+      if (piece) {
+        content += piece;
+        progress(content);
+      }
+    }
+  }
+  return { content, model: used, finish };
 }

@@ -1,6 +1,7 @@
 // Warning, OpenRouter key stays server-side, needs OPENROUTER_API_KEY, OPENROUTER_MODEL optional
 
-import { chat, KeyProblem } from "../study-engine/openrouter.ts";
+import { chat, KeyProblem, readStream } from "../study-engine/openrouter.ts";
+import { isAdvice } from "../study-engine/quality.ts";
 import { ENGINE } from "../study-engine/skills/engine.ts";
 import { FLASHCARDS } from "../study-engine/skills/flashcards.ts";
 import { GROUNDING } from "../study-engine/skills/grounding.ts";
@@ -295,7 +296,7 @@ function checkItems(json: Json, o: Json): Json {
     const term = text(raw.term, 2000);
     const definition = text(raw.definition, 4000);
     const key = term.toLowerCase();
-    if (!term || !definition || seen.has(key)) continue;
+    if (!term || !definition || seen.has(key) || isAdvice(term, definition)) continue;
     seen.add(key);
     items.push({
       term,
@@ -319,7 +320,7 @@ function checkQuestions(json: Json, o: Json, itemIds: Set<number>): Json {
   for (const raw of Array.isArray(json.questions) ? json.questions : []) {
     if (!raw || typeof raw !== "object" || !QUESTION_TYPES.includes(raw.type)) continue;
     const prompt = text(raw.prompt, 3000);
-    if (!prompt) continue;
+    if (!prompt || isAdvice(prompt, raw.answer_text)) continue;
     const q: Json = {
       type: raw.type,
       prompt,
@@ -385,45 +386,6 @@ function openrouter(
   signal: AbortSignal,
 ): Promise<Response> {
   return chat({ name: kind, messages, schema: SCHEMAS[kind], useSchema, stream, tries, signal });
-}
-
-// Read OpenRouter SSE stream
-async function readStream(response: Response, progress: (soFar: string) => void) {
-  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
-  let buffer = "";
-  let content = "";
-  let used = "";
-  let finish = "";
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += value;
-    let newline;
-    while ((newline = buffer.indexOf("\n")) >= 0) {
-      const line = buffer.slice(0, newline).trim();
-      buffer = buffer.slice(newline + 1);
-      // Skip colon keep-alives
-      if (!line.startsWith("data:")) continue;
-      const data = line.slice(5).trim();
-      if (data === "[DONE]") continue;
-      let chunk: Json;
-      try {
-        chunk = JSON.parse(data);
-      } catch {
-        continue;
-      }
-      if (chunk.error) throw new Error(`stream error: ${JSON.stringify(chunk.error)}`);
-      used = chunk.model ?? used;
-      const choice = chunk.choices?.[0] ?? {};
-      if (choice.finish_reason) finish = choice.finish_reason;
-      const piece = choice.delta?.content;
-      if (piece) {
-        content += piece;
-        progress(content);
-      }
-    }
-  }
-  return { content, model: used, finish };
 }
 
 async function attempt(

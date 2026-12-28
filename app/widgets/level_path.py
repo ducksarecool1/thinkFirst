@@ -5,9 +5,10 @@ import tkinter as tk
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from app import config
+from app import config, settings
+from app.widgets.bounce import bounce_out, hop_height
 from app.widgets.sketch import (
-    icon_image, Jitter, Stroke, _CanvasDrawable, background_of, font_for, mix, resample, scaling,
+    Animator, icon_image, Jitter, Stroke, _CanvasDrawable, background_of, font_for, mix, resample, scaling,
     stroke_points, svg_supported,
 )
 
@@ -23,7 +24,24 @@ GATE_Y = 92  # Room for a section sign
 GATE_H = 62
 BOB_MS = 50
 BOB_PX = 3
-MODE_ICONS = {"flashcards": "cards", "learn": "bolt", "test": "clipboard"}
+DROP = 70  # Coins fall in from here
+DROP_MS = 620
+DROP_GAP_MS = 55
+HOP = 20
+HOP_MS = 720
+HOP_EVERY = 3.2  # Seconds between idle hops
+CONFETTI = 34
+CONFETTI_MS = 1300
+CONFETTI_COLORS = (config.COLOR_TROPHY, config.COLOR_ACCENT, config.COLOR_ERROR,
+                   config.COLOR_TEST, config.COLOR_FLASHCARDS)
+PRACTICE_ICONS = {
+    "concept": "bulb", "vocabulary": "letters", "formula": "root", "problems": "pencil",
+    "graphing": "graph", "diagram": "nodes", "reading": "book", "events": "calendar",
+    "experiment": "flask", "writing": "note", "research": "lens", "compare": "scales",
+    "mistakes": "eraser", "recall": "cards", "review": "review", "test": "clipboard",
+    "timed": "timer",
+}
+BADGE_R = 17  # Done tick on the coin
 MODE_COLORS = {"flashcards": config.COLOR_FLASHCARDS, "learn": config.COLOR_LEARN,
                "test": config.COLOR_TEST}
 DONE, CURRENT, LOCKED, GOAL = "done", "current", "locked", "goal"
@@ -36,6 +54,7 @@ class Level:
     mode: str = "flashcards"
     state: str = LOCKED
     section: tuple[str, str] | None = None  # Sign above this level
+    practice: str = "concept"
 
 
 # Smooth hand-cut coin, cached
@@ -97,6 +116,7 @@ class _Node:
         self.halo = Stroke(canvas)
         self.jitter = Jitter()
         self.icon_item: int | None = None
+        self.tick_item: int | None = None
 
 
 # Hand-drawn Duolingo-style level path
@@ -119,6 +139,8 @@ class LevelPath(tk.Canvas):
         self._bob = 0
         self._bob_after: str | None = None
         self._tops: list[float] = []  # Level centres
+        self._lift: dict[int, float] = {}  # Coin height above its spot
+        self._hopped = time.monotonic()
         self.gates: list[tuple[int, float]] = []  # First level, sign top
         self.view_height = 0
         self.drawable = _CanvasDrawable(self, self._redraw, amplitude=0.8)
@@ -184,9 +206,10 @@ class LevelPath(tk.Canvas):
     def _icon_name(self, level: Level) -> str:
         if level.state == GOAL:
             return "trophy"
-        if level.state == DONE:
-            return "check"
-        return MODE_ICONS.get(level.mode, "cards")
+        return PRACTICE_ICONS.get(level.practice, "bulb")
+
+    def _badge(self, x: float, y: float) -> tuple[float, float]:
+        return x + NODE_R * 0.72 * self.scale, y + NODE_R * 0.72 * self.scale
 
     def _current(self) -> int | None:
         return next((i for i, lv in enumerate(self.levels) if lv.state == CURRENT), None)
@@ -197,6 +220,7 @@ class LevelPath(tk.Canvas):
             self.delete(item)
         self._fills, self._texts = [], []
         self._bob = 0
+        self._lift = {}
         s = self.scale
         width = max(self.winfo_width(), 400 * s)
         title_font = font_for(self, (config.FONT_SANS_BOLD, 19, "bold"))
@@ -216,6 +240,15 @@ class LevelPath(tk.Canvas):
                 for drop, color in ((lip, under), (0, face)):
                     self._fills.append(self.create_oval(x - r, y - r + drop, x + r, y + r + drop,
                                                         fill=color, outline="", tags=(tag, coin)))
+            if level.state == DONE:
+                bx, by, br = *self._badge(x, y), BADGE_R * s
+                gold = config.COLOR_TROPHY
+                spot = {"tags": (tag, coin, "badge")}
+                self._fills.append(self.create_image(
+                    bx - br - 4, by - br - 4, anchor="nw", **spot,
+                    image=coin_image(self, br, 4 * s, gold, mix(gold, config.COLOR_BG, 0.45)))
+                    if solid else self.create_oval(bx - br, by - br, bx + br, by + br, fill=gold,
+                                                   outline="", **spot))
             # Text on the open side
             right = math.sin(index * 1.1) <= 0
             tx = x + (r + (HALO + 14) * s) * (1 if right else -1)
@@ -273,6 +306,62 @@ class LevelPath(tk.Canvas):
         if down != (getattr(self, "_held", None) == index):
             self._held = index if down else None
             self.move(f"coin{index}", 0, shift if down else -shift)
+
+    def _set_lift(self, index: int, lift: float) -> None:
+        change = round(lift) - self._lift.get(index, 0)
+        if change and index < len(self.levels):
+            self._lift[index] = round(lift)
+            self.move(f"coin{index}", 0, -change)
+
+    # Coins near this level fall into place
+    def drop_in(self, around: int) -> None:
+        if not settings.current.animations:
+            return
+        first = max(0, around - 3)
+        for order, index in enumerate(range(first, min(len(self.levels), first + 8))):
+            self._set_lift(index, DROP * self.scale)
+            Animator.of(self).tween(
+                DROP_MS, lambda t, i=index: self._set_lift(i, DROP * self.scale * (1 - t)),
+                bounce_out, delay_ms=120 + order * DROP_GAP_MS, key=(id(self), "coin", index))
+
+    def hop(self, index: int, height: float = HOP) -> None:
+        self._hopped = time.monotonic()
+        if settings.current.animations and index < len(self.levels):
+            Animator.of(self).tween(
+                HOP_MS, lambda t: self._set_lift(index, height * self.scale * hop_height(t)),
+                lambda t: t, key=(id(self), "coin", index))
+
+    # Finished level hops and throws confetti
+    def celebrate(self, index: int) -> None:
+        if not settings.current.animations or index >= len(self.levels):
+            return
+        self.hop(index, HOP * 2)
+        s = self.scale
+        x, y = self.center(index)
+        bits = []
+        for number in range(CONFETTI):
+            angle = math.radians(random.uniform(200, 340))
+            speed = random.uniform(260, 620) * s
+            size = random.uniform(7, 12) * s
+            item = self.create_polygon(0, 0, 0, 0, 0, 0, outline="", tags=("confetti",),
+                                       fill=CONFETTI_COLORS[number % len(CONFETTI_COLORS)])
+            bits.append((item, math.cos(angle) * speed, math.sin(angle) * speed, size,
+                         random.uniform(-9, 9)))
+
+        def step(t: float) -> None:
+            seconds = t * CONFETTI_MS / 1000
+            for item, vx, vy, size, spin in bits:
+                cx = x + vx * seconds
+                cy = y + vy * seconds + 560 * s * seconds * seconds
+                r = size * min(1.0, (1 - t) * 3)  # Shrink away at the end
+                turn = spin * seconds
+                self.coords(item, *(c for k in range(4) for c in (
+                    cx + r * math.cos(turn + k * math.pi / 2),
+                    cy + r * 0.6 * math.sin(turn + k * math.pi / 2))))
+            self.tag_raise("confetti")
+
+        Animator.of(self).tween(CONFETTI_MS, step, lambda t: t,
+                                done=lambda: [self.delete(bit[0]) for bit in bits])
 
     def _click(self, index: int) -> None:
         if getattr(self, "_held", None) != index:
@@ -356,6 +445,7 @@ class LevelPath(tk.Canvas):
             stroke.raise_()
 
         for number, ((x, y), level, node) in enumerate(zip(centers, self.levels, self._nodes)):
+            top = y - self._lift.get(number, 0)
             face, _under, icon_color = self._colors(level)
             if level.state == CURRENT:
                 draw(node.halo, node, arc(x, y + lip / 2, r + HALO * s, -90, 360), face, 6 * s)
@@ -363,7 +453,7 @@ class LevelPath(tk.Canvas):
                 node.halo.draw([], face, 0, still)
             # Icon on 20 unit grid
             unit = r * 0.82 / 20 * 2
-            ox, oy = x - 10 * unit, y - 10 * unit
+            ox, oy = x - 10 * unit, top - 10 * unit
             # Tint under ink
             tint = mix(face, icon_color if level.state in (LOCKED, GOAL) else "#ffffff",
                        0.55 if level.state == LOCKED else 0.6)
@@ -375,10 +465,13 @@ class LevelPath(tk.Canvas):
             self.itemconfigure(node.icon_item, image=photo, state="normal",
                                tags=(f"level{number}", f"coin{number}"))
             self.tag_raise(node.icon_item)
+            self._draw_tick(node, number, x, top)
         for node in self._nodes[len(self.levels):]:
             node.halo.draw([], config.COLOR_BG, 0, still)
             if node.icon_item is not None:
                 self.itemconfigure(node.icon_item, state="hidden")
+            if node.tick_item is not None:
+                self.itemconfigure(node.tick_item, state="hidden")
         current = self._current()
         if current is not None and hasattr(self, "_bubble_box"):
             face = self._colors(self.levels[current])[0]
@@ -391,6 +484,23 @@ class LevelPath(tk.Canvas):
             self._bubble.draw([], config.COLOR_BG, 0, still)
         for item in self._texts:
             self.tag_raise(item)
+
+    # Tick over the practice icon
+    def _draw_tick(self, node: _Node, number: int, x: float, y: float) -> None:
+        if self.levels[number].state != DONE:
+            if node.tick_item is not None:
+                self.itemconfigure(node.tick_item, state="hidden")
+            return
+        self.tag_raise(f"badge&&level{number}")
+        unit = BADGE_R * 1.3 / 20 * self.scale
+        bx, by = self._badge(x, y)
+        photo = icon_image(self, "check", config.COLOR_TROPHY, 24 * unit, unit, 2 * unit, 2.6)
+        if node.tick_item is None:
+            node.tick_item = self.create_image(0, 0, anchor="nw")
+        self.coords(node.tick_item, bx - 12 * unit, by - 12 * unit)
+        self.itemconfigure(node.tick_item, image=photo, state="normal",
+                           tags=(f"level{number}", f"coin{number}"))
+        self.tag_raise(node.tick_item)
 
     # Bobbing bubble, moves items only
     def _tag_bubble(self) -> None:
@@ -416,6 +526,8 @@ class LevelPath(tk.Canvas):
         if not self.winfo_ismapped():
             self._bob_after = self.after(400, self._bob_tick)  # Wait while hidden
             return
+        if time.monotonic() - self._hopped > HOP_EVERY:
+            self.hop(self._current())
         wanted = round(-BOB_PX * self.scale * (0.5 + 0.5 * math.sin(time.monotonic() * 4)))
         if wanted != self._bob:
             self._tag_bubble()

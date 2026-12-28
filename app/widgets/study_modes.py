@@ -8,13 +8,15 @@ from app import config
 from app.mathtext import plain
 from app.study import Learn, LearnQuestion, Reading, StudyPlan, grade_test
 from app.widgets import ui
+from app.widgets.bounce import hop, shake
 from app.widgets.markdown import Markdown
 from app.widgets.sketch import SketchBar, sketch
 
 CARD_HEIGHT = 230
 PICTURE_CARD_HEIGHT = 400
 PICTURE_HEIGHT = 170
-LEARN_NEXT_MS = 900
+LEARN_NEXT_MS = 1000
+STREAK_FROM = 3
 
 
 def _progress_bar(master) -> SketchBar:
@@ -91,12 +93,14 @@ class FlashcardDeck(ctk.CTkFrame):
         self.flipped = not self.flipped
         self.card._sketch.kick(0.6)
         self._show()
+        hop(self.card)
 
     def step(self, delta: int) -> None:
         if self.order:
             self.position = (self.position + delta) % len(self.order)
             self.flipped = False
             self._show()
+            hop(self.card, 6)
 
     def shuffle(self) -> None:
         random.shuffle(self.order)
@@ -145,7 +149,7 @@ class FlashcardDeck(ctk.CTkFrame):
         card = self.plan.flashcards[index]
         self.count_label.configure(text=f"Card {self.position + 1} of {len(self.order)}")
         shown = card.back if self.flipped else card.front
-        self.side_label.configure(text="Answer" if self.flipped else "Term")
+        self.side_label.configure(text="Answer" if self.flipped else "Question")
         self.text_label.configure(
             text=shown,
             text_color=config.COLOR_ACCENT_SOFT if self.flipped else config.COLOR_TEXT,
@@ -153,8 +157,8 @@ class FlashcardDeck(ctk.CTkFrame):
         self.card.configure(height=PICTURE_CARD_HEIGHT if self.text_label.has_pictures()
                             else CARD_HEIGHT)
         mark = "  |  ✓ known" if index in self.plan.known_cards else ""
-        self.hint_label.configure(text=("Click to see the term" if self.flipped
-                                        else "Click the card to flip it") + mark)
+        self.hint_label.configure(text=("Click to see the question" if self.flipped
+                                        else "Answer it in your head, then click to flip") + mark)
 
 
 class PracticeTest(ctk.CTkFrame):
@@ -172,7 +176,7 @@ class PracticeTest(ctk.CTkFrame):
         top = ctk.CTkFrame(self, fg_color="transparent")
         top.pack(fill="x", pady=(0, 6))
         self.score_label = ui.body_label(top, muted=True)
-        self.score_label.pack(side="left")
+        self.score_label.pack(side="left", pady=8)
         self.submit_btn = ui.primary_button(top, "Check my answers", self.check, width=150)
         self.submit_btn.pack(side="right")
         self.retake_btn = ui.secondary_button(top, "Retake", self.retake, width=90)
@@ -251,6 +255,7 @@ class PracticeTest(ctk.CTkFrame):
             self.new_btn.pack(side="right", padx=(8, 0))
         self.retake_btn.pack(side="right")
         self._to_top()
+        (hop if percent >= 60 else shake)(self.score_label)
         return right, percent
 
     def missed(self) -> list:
@@ -349,6 +354,7 @@ class LearnPanel(ctk.CTkFrame):
         self.question: LearnQuestion | None = None
         self._next_after: str | None = None
         self.hinted = False
+        self.streak = 0
 
         self.trail = ThinkingTrail(self)
         self.trail.pack(fill="x", pady=(0, 6))
@@ -390,6 +396,7 @@ class LearnPanel(ctk.CTkFrame):
         self.typed_entry = None
         self.feedback_label.configure(text="")
         self.continue_btn.pack_forget()
+        self.inner._parent_canvas.yview_moveto(0)
 
     def _show_progress(self) -> None:
         total = len(self.plan.flashcards)
@@ -433,6 +440,7 @@ class LearnPanel(ctk.CTkFrame):
             return
         q = self.question
         self.prompt_label.configure(text=q.prompt)
+        hop(self.kind_label)
         if q.written:
             self.kind_label.configure(text="Type the answer")
             self.typed_var.set("")
@@ -496,7 +504,11 @@ class LearnPanel(ctk.CTkFrame):
             mastered = self.learn.levels[q.card] >= 2
             text = ("✓ Right! Try it again later without the hint." if self.hinted else
                     "✓ Mastered without a hint." if mastered else "✓ Right!")
+            self.streak += 1
+            if self.streak >= STREAK_FROM:
+                text += f" {self.streak} in a row!"
             self.feedback_label.configure(text=text, text_color=config.COLOR_ACCENT)
+            hop(self.feedback_label)
             if mastered:
                 self.trail.show("Mastery")
             self._next_after = self.after(LEARN_NEXT_MS, self.advance)
@@ -506,11 +518,15 @@ class LearnPanel(ctk.CTkFrame):
                 text_color=config.COLOR_ERROR,
             )
             self.continue_btn.pack(anchor="w", padx=22, pady=(8, 14))
+            shake(self.answer_area)
+        self._show_feedback()
         self._show_progress()
         return right
 
     def _give_hint(self, q: LearnQuestion, given: str) -> None:
         self.hinted = True
+        self.streak = 0
+        shake(self.answer_area)
         self.plan.count_thinking("hints")
         self.trail.show("Hint")
         for button in self.choice_buttons:
@@ -522,8 +538,14 @@ class LearnPanel(ctk.CTkFrame):
         opener = "Not quite. Try again." if given.strip() else "Here's a hint."
         self.feedback_label.configure(text=f"{opener} {self.learn.hint(q, given)}",
                                       text_color=config.COLOR_ACCENT_SOFT)
+        self._show_feedback()
         self._save()
         self._show_progress()
+
+    # Scroll feedback into view
+    def _show_feedback(self) -> None:
+        self.update_idletasks()
+        self.inner._parent_canvas.yview_moveto(1)
 
     def _save(self) -> None:
         self.plan.progress["learn"] = self.learn.saved_levels()

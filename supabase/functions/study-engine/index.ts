@@ -1,12 +1,16 @@
 // Warning, OpenRouter key stays server-side, needs OPENROUTER_API_KEY, OPENROUTER_MODEL optional
 
-import { chat, KeyProblem } from "./openrouter.ts";
+import { nameProblem, PRACTICES } from "./levels.ts";
+import { type Emit, finished, Tally, thoughts } from "./live.ts";
+import { chat, KeyProblem, readStream } from "./openrouter.ts";
+import { cardProblem, questionProblem, realCard, realQuestion } from "./quality.ts";
 import { BOOKS, fetchPassage, readsBooks, shelfText } from "./readings.ts";
 import { skillsFor } from "./skills/index.ts";
 
 // Warning, 150 s wall limit
 const DEADLINE_MS = 135_000;
-const TRY_MS = 70_000;
+const FIRST_WORD_MS = 35_000; // Busy models queue silently
+const STALL_MS = 20_000;
 const MATERIALS_LIMIT = 60_000; // Max material characters
 const MAX_SESSIONS = 40;
 
@@ -92,16 +96,21 @@ async function courseMaterials(plan: { course_id: number | null }, auth: string)
   return parts.join("\n").slice(0, MATERIALS_LIMIT);
 }
 
-const SESSION = {
+const LEVEL = {
   type: "object",
   additionalProperties: false,
-  required: ["title", "focus", "mode", "tasks"],
+  required: ["title", "focus", "practice"],
   properties: {
     title: { type: "string" },
     focus: { type: "string" },
-    mode: { type: "string", enum: ["flashcards", "test", "learn"] },
-    tasks: { type: "array", items: { type: "string" } },
+    practice: { type: "string", enum: PRACTICES },
   },
+};
+const TASKS = {
+  type: "object",
+  additionalProperties: false,
+  required: ["tasks"],
+  properties: { tasks: { type: "array", items: { type: "string" } } },
 };
 const CARD = {
   type: "object",
@@ -135,7 +144,26 @@ function shape(properties: Record<string, unknown>) {
 }
 
 // Write plan in parallel parts
-type Part = { name: string; schema: object; brief: string };
+type Json = Record<string, any>;
+type Part = {
+  name: string;
+  schema: object;
+  brief: string;
+  half?: number;
+  think?: boolean;
+  check?: (json: Json) => string; // Problem, or nothing
+};
+type Level = { title: string; focus: string; practice: string };
+
+// Step, key counted, key shown
+const LIVE: Record<string, [string, string, string]> = {
+  levels: ["levels", "title", "title"],
+  tasks: ["tasks", "tasks", ""],
+  flashcards: ["cards", "back", "front"],
+  practice_test: ["questions", "explanation", ""],
+};
+const CARDS_PER_HALF = 12;
+const QUESTIONS_PER_HALF = 7;
 
 // Split topic for shorter replies
 const HALVES = [
@@ -146,50 +174,76 @@ const HALVES = [
 function parts(plan: Plan): Part[] {
   const dates = plan.session_dates.slice(0, MAX_SESSIONS);
   const list: Part[] = [{
-    name: "roadmap",
-    schema: shape({ summary: { type: "string" }, sessions: { type: "array", items: SESSION } }),
+    name: "levels",
+    think: true,
+    schema: shape({ summary: { type: "string" }, sessions: { type: "array", items: LEVEL } }),
     brief: [
       `- summary: two or three sentences on what to focus on and why, written to the student.`,
-      `- sessions: exactly ${dates.length} items, one per level above in that order. Each has a short ` +
-      `title, a one-sentence focus, a mode, and 2 to 4 concrete tasks that fit in ${plan.minutes} ` +
-      `minutes. Build from basics to harder material, and leave the last sessions for review.`,
+      `- sessions: exactly ${dates.length} items, one per level above in that order. Each has a ` +
+      `title that names its exact skill or idea, a one-sentence focus, and its kind of practice. ` +
+      `Build from basics to harder material, and leave the last levels for review.`,
       modeBrief(plan, dates.length),
     ].join("\n"),
+    check: (json) => nameProblem(
+      (Array.isArray(json.sessions) ? json.sessions : []).map((s: any) => String(s?.title ?? "")),
+      dates.length, plan.topic, plan.title,
+    ),
   }];
   if (plan.modes.includes("flashcards") || plan.modes.includes("learn")) {
-    for (const half of HALVES) {
+    for (const [index, half] of HALVES.entries()) {
       list.push({
         name: "flashcards",
+        half: index,
         schema: shape({ flashcards: { type: "array", items: CARD } }),
-        brief: `- flashcards: 10 to 15 cards. ${half} Front: a term, question or prompt. ` +
-          "Back: a short, exact answer (a few words to one sentence) that could be typed " +
-          "from memory. Distractors: 3 believable wrong answers of the same kind as the back.",
+        brief: `- flashcards: 10 to 15 cards. ${half} Front: a real question about the topic ` +
+          "that takes recall or reasoning to answer. Back: the one right answer, short enough to " +
+          "type from memory. Distractors: 3 believable wrong answers of the same kind as the back.",
+        check: (json) => cardProblem(json.flashcards),
       });
     }
   }
   if (plan.modes.includes("test")) {
-    for (const half of HALVES) {
+    for (const [index, half] of HALVES.entries()) {
       list.push({
         name: "practice_test",
+        half: index,
         schema: shape({ practice_test: { type: "array", items: QUESTION } }),
         brief: `- practice_test: 6 to 8 multiple choice questions like the real test. ${half} ` +
           "Each has 4 choices, answer as the 0-based index of the right choice, and a " +
-          "one-sentence explanation.",
+          "one-sentence explanation of the reasoning.",
+        check: (json) => questionProblem(json.practice_test),
       });
     }
   }
   return list;
 }
 
+// Tasks for levels already named
+function tasksPart(plan: Plan, levels: Level[]): Part {
+  const modes = plan.session_modes;
+  return {
+    name: "tasks",
+    schema: shape({ sessions: { type: "array", items: TASKS } }),
+    brief: [
+      `- sessions: exactly ${levels.length} items, one per level below in that order. Each has 2 to ` +
+      `4 concrete tasks on that level's own subject that fit in ${plan.minutes} minutes.`,
+      "",
+      "LEVELS",
+      ...levels.map((l, i) =>
+        `${i + 1}. ${l.title}${modes[i] ? ` (${modes[i]})` : ""}, ${l.practice}: ${l.focus}`),
+    ].join("\n"),
+  };
+}
+
 // Fixed modes, spaced mix
 function modeBrief(plan: Plan, count: number): string {
   const fixed = plan.session_modes.slice(0, count);
   if (fixed.length !== count) {
-    return `  Pick each mode from [${plan.modes.join(", ")}] to suit that point in the plan ` +
-      `(learning new material early, practice tests nearer the date).`;
+    return `  They study with ${plan.modes.join(", ")}: new material early, practice tests nearer ` +
+      `the date.`;
   }
-  return `  The modes are already set, in order: ${fixed.join(", ")}. Use exactly these, and make ` +
-    `each session's tasks fit its mode (learn: new material and Learn mode, flashcards: recall ` +
+  return `  The way of studying is already set per level, in order: ${fixed.join(", ")}. Make each ` +
+    `level fit it (learn: new material and Learn mode, flashcards: recall ` +
     `of earlier material, test: the practice test and fixing what was missed). Bring earlier ` +
     `subtopics back in later sessions so they are spaced out.`;
 }
@@ -227,6 +281,7 @@ function ask(
   useSchema: boolean,
   tries: number,
   signal: AbortSignal,
+  stream: boolean,
 ): Promise<Response> {
   return chat({
     name: part.name,
@@ -240,6 +295,8 @@ function ask(
     ],
     schema: part.schema,
     useSchema,
+    stream,
+    think: stream && part.think,
     tries,
     signal,
   });
@@ -252,41 +309,100 @@ function readJson(text: string): Record<string, unknown> {
   return JSON.parse(text.slice(start, end + 1));
 }
 
-async function attempt(prompt: string, part: Part, tries: number, signal: AbortSignal) {
-  let response = await ask(prompt, part, true, tries, signal);
-  // On 400, retry without schema
-  if (response.status === 400 || response.status === 404) {
-    console.error("study-engine schema refused", part.name, response.status, await response.text());
-    response = await ask(prompt, part, false, tries, signal);
+// Abort when the reply goes quiet
+function patience(deadline: number) {
+  const control = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const wait = (ms: number) => {
+    clearTimeout(timer);
+    const left = Math.max(0, Math.min(ms, deadline - Date.now()));
+    timer = setTimeout(() => control.abort(new Error(`quiet for ${left}ms`)), left);
+  };
+  wait(FIRST_WORD_MS);
+  return { signal: control.signal, heard: () => wait(STALL_MS), stop: () => clearTimeout(timer) };
+}
+
+async function attempt(prompt: string, part: Part, tries: number, deadline: number, live?: Live) {
+  const watch = patience(deadline);
+  try {
+    let response = await ask(prompt, part, true, tries, watch.signal, true);
+    // On 400, retry without schema
+    if (response.status === 400 || response.status === 404) {
+      console.error("study-engine schema refused", part.name, response.status, await response.text());
+      response = await ask(prompt, part, false, tries, watch.signal, true);
+    }
+    if (!response.ok) {
+      throw new Error(`${part.name} ${response.status}: ${await response.text()}`);
+    }
+    const think = live && part.think ? thoughts(live.emit) : () => undefined;
+    const { content, model, finish } = await readStream(response, (soFar) => {
+      watch.heard();
+      live?.wrote(part, soFar);
+    }, (piece) => {
+      watch.heard();
+      think(piece);
+    });
+    if (finish === "length") throw new Error(`${part.name} reply was cut off`);
+    const json = readJson(content);
+    const problem = part.check?.(json);
+    if (problem) throw new WeakReply(problem, json);
+    return { json, model: model || "?" };
+  } finally {
+    watch.stop();
   }
-  if (!response.ok) {
-    throw new Error(`${part.name} ${response.status}: ${await response.text()}`);
+}
+
+// Readable, but worth another try
+class WeakReply extends Error {
+  constructor(message: string, public json: Json) {
+    super(message);
   }
-  const data = await response.json();
-  if (data.error) throw new Error(`${part.name} error: ${JSON.stringify(data.error)}`);
-  const choice = data.choices?.[0] ?? {};
-  const message = choice.message ?? {};
-  if (message.refusal) throw new Error(`${part.name} refused: ${message.refusal}`);
-  if (choice.finish_reason === "length") throw new Error(`${part.name} reply was cut off`);
-  const json = readJson(String(message.content ?? ""));
-  return { json, model: data.model ?? "?" };
 }
 
 // Retry on another model
-async function write(prompt: string, part: Part, deadline: number) {
+async function write(prompt: string, part: Part, deadline: number, live?: Live): Promise<Json> {
+  let weak: Json | null = null;
   for (let tries = 1; ; tries++) {
-    const left = deadline - Date.now();
     const started = Date.now();
     try {
-      const { json, model } = await attempt(
-        prompt, part, tries, AbortSignal.timeout(Math.min(TRY_MS, left)),
-      );
+      const { json, model } = await attempt(prompt, part, tries, deadline, live);
       console.log(`study-engine ${part.name} ${model} ${Date.now() - started}ms try ${tries}`);
       return json;
     } catch (error) {
       console.error(`study-engine ${part.name} try ${tries} after ${Date.now() - started}ms`, error);
-      if (error instanceof KeyProblem || tries >= 2 || deadline - Date.now() < 15_000) throw error;
+      if (error instanceof WeakReply) weak = error.json;
+      const last = error instanceof KeyProblem || tries >= 3 || deadline - Date.now() < 15_000;
+      if (last && weak) return weak; // The app fixes the odd weak name
+      if (last) throw error;
+      if (error instanceof WeakReply) {
+        prompt += `\n\nYour last try was refused: ${error.message}. Fix that, and reply ` +
+          "with the complete JSON object only.";
+      }
     }
+  }
+}
+
+// Turns reply text into progress
+class Live {
+  private tally: Tally;
+  private shown = new Map<string, number>();
+
+  constructor(public emit: Emit, totals: Record<string, number>) {
+    this.tally = new Tally(emit, totals);
+  }
+
+  wrote(part: Part, soFar: string): void {
+    const [step, counted, shown] = LIVE[part.name] ?? [];
+    if (!step) return;
+    const half = part.half ?? 0;
+    this.tally.set(step, half, (soFar.match(new RegExp(`"${counted}"\\s*:`, "g")) ?? []).length);
+    if (!shown) return;
+    const key = `${step}${half}`;
+    const names = finished(soFar, shown);
+    for (const name of names.slice(this.shown.get(key) ?? 0)) {
+      this.emit({ step, wrote: name.slice(0, 120) });
+    }
+    this.shown.set(key, Math.max(names.length, this.shown.get(key) ?? 0));
   }
 }
 
@@ -353,16 +469,55 @@ async function reading(
   return [made];
 }
 
-async function generate(plan: Plan, materials: string): Promise<unknown> {
+async function generate(plan: Plan, materials: string, emit: Emit): Promise<unknown> {
   const deadline = Date.now() + DEADLINE_MS;
   const list = parts(plan);
+  const halves = (name: string) => list.filter((part) => part.name === name).length;
+  const live = new Live(emit, {
+    levels: plan.session_dates.length,
+    tasks: plan.session_dates.length,
+    cards: halves("flashcards") * CARDS_PER_HALF,
+    questions: halves("practice_test") * QUESTIONS_PER_HALF,
+  });
   const passages = reading(plan, materials, deadline).catch((error) => {
     console.error("study-engine reading skipped", error);
     return [] as unknown[];
   });
-  const settled = await Promise.allSettled(
-    list.map((part) => write(instructions(plan, materials, part), part, deadline)),
-  );
+  const left = new Map<string, number>();
+  const writePart = async (part: Part): Promise<Json> => {
+    const step = LIVE[part.name][0];
+    left.set(step, (left.get(step) ?? 0) + 1);
+    emit({ step, state: "started" });
+    try {
+      let json = await write(instructions(plan, materials, part), part, deadline, live);
+      if (part.name === "levels") json = await withTasks(json);
+      return json;
+    } finally {
+      left.set(step, left.get(step)! - 1);
+      if (!left.get(step)) emit({ step, state: "finished" });
+    }
+  };
+  // Names first, then their tasks
+  const withTasks = async (json: Json): Promise<Json> => {
+    const levels: Level[] = (Array.isArray(json.sessions) ? json.sessions : [])
+      .slice(0, plan.session_dates.length)
+      .map((s: any) => ({
+        title: String(s?.title ?? ""), focus: String(s?.focus ?? ""),
+        practice: String(s?.practice ?? ""),
+      }));
+    emit({ step: "levels", state: "finished" });
+    let tasks: Json[] = [];
+    if (deadline - Date.now() > 10_000) {
+      try {
+        const made = await writePart(tasksPart(plan, levels));
+        if (Array.isArray(made.sessions)) tasks = made.sessions;
+      } catch (error) {
+        console.error("study-engine tasks skipped", error); // Names still help
+      }
+    }
+    return { ...json, sessions: levels.map((l, i) => ({ ...l, tasks: tasks[i]?.tasks ?? [] })) };
+  };
+  const settled = await Promise.allSettled(list.map(writePart));
 
   // Keep finished parts
   const result: Record<string, unknown> = {
@@ -379,6 +534,8 @@ async function generate(plan: Plan, materials: string): Promise<unknown> {
       result[name] = Array.isArray(had) && Array.isArray(value) ? [...had, ...value] : value;
     }
   });
+  result.flashcards = (result.flashcards as Json[]).filter(realCard);
+  result.practice_test = (result.practice_test as Json[]).filter(realQuestion);
   const written = (name: string) => Array.isArray(result[name]) && (result[name] as unknown[]).length > 0;
   if (!written("flashcards") && !written("practice_test")) {
     const failed = settled.find((o) => o.status === "rejected") as PromiseRejectedResult | undefined;
@@ -497,7 +654,7 @@ async function newQuestions(ask: Ask, materials: string): Promise<unknown> {
       continue;
     }
     const got = (outcome.value as Record<string, unknown>).practice_test;
-    if (Array.isArray(got)) questions.push(...got);
+    if (Array.isArray(got)) questions.push(...got.filter(realQuestion));
   }
   if (!questions.length) {
     const failed = settled.find((o) => o.status === "rejected") as PromiseRejectedResult | undefined;
@@ -534,11 +691,53 @@ Deno.serve(async (req) => {
   }
   const plan = readPlan(body);
   if (typeof plan === "string") return failure(plan, 400);
-  try {
+  const make = async (emit: Emit) => {
+    emit({ step: "materials", state: "started" });
     const materials = await courseMaterials(plan, auth);
-    return reply(await generate(plan, materials));
-  } catch (error) {
-    console.error("study-engine", error); // Details stay in logs
-    return engineFailure(error, "The study engine couldn't make materials right now. Try again in a minute.");
+    const found = (pattern: RegExp) => (materials.match(pattern) ?? []).length;
+    emit({
+      step: "materials", state: "finished", courses: found(/^# Course: /gm),
+      assignments: found(/^## Assignment: /gm),
+    });
+    return await generate(plan, materials, emit);
+  };
+  const problem = "The study engine couldn't make materials right now. Try again in a minute.";
+  if (!(body as any).stream) {
+    try {
+      return reply(await make(() => undefined));
+    } catch (error) {
+      console.error("study-engine", error); // Details stay in logs
+      return engineFailure(error, problem);
+    }
   }
+
+  // Stream progress, then result
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream({
+    async start(controller) {
+      const emit: Emit = (event) => {
+        try {
+          controller.enqueue(encoder.encode(JSON.stringify(event) + "\n"));
+        } catch {
+          // Client gone, keep logging
+        }
+      };
+      try {
+        emit({ result: await make(emit) });
+      } catch (error) {
+        console.error("study-engine", error);
+        const failed = engineFailure(error, problem);
+        emit({ ...await failed.json(), status: failed.status });
+      } finally {
+        try {
+          controller.close();
+        } catch {
+          // Already closed
+        }
+      }
+    },
+  });
+  return new Response(stream, {
+    headers: { "Content-Type": "application/x-ndjson", "Cache-Control": "no-store" },
+  });
 });

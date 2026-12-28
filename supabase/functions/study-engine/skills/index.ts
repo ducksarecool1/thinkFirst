@@ -2,6 +2,7 @@
 import { ENGINE } from "./engine.ts";
 import { FLASHCARDS } from "./flashcards.ts";
 import { GROUNDING } from "./grounding.ts";
+import { LEVEL_NAMES } from "./level_names.ts";
 import { NOTATION } from "./notation.ts";
 import { PRACTICE_TEST } from "./practice_test.ts";
 import { PROSE } from "./prose.ts";
@@ -12,7 +13,8 @@ import { VISUALS } from "./visuals.ts";
 export const SHARED = [ENGINE, GROUNDING, PROSE, NOTATION];
 
 export const PART_SKILLS: Record<string, string> = {
-  roadmap: ROADMAP,
+  levels: `${ROADMAP}\n\n${LEVEL_NAMES}`,
+  tasks: ROADMAP,
   flashcards: `${VISUALS}\n\n${FLASHCARDS}`,
   practice_test: `${VISUALS}\n\n${PRACTICE_TEST}`,
   reading_pick: READING,

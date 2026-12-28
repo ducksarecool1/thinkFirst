@@ -10,18 +10,18 @@ from app.services import (
     SupabaseError, create_study_plan, fetch_all_submissions, fetch_assignments,
     fetch_study_assignments, fetch_study_submissions, generate_study_materials,
 )
-from app.starter_plans import starter_materials
 from app.study import (
     KINDS, MODES, PACES, StudyPlan, engine_request, level_days, plan_form_problem,
     suggested_dates, usable_materials,
 )
 from app.study_sets import StudyAssignment
 from app.views.base_view import BaseView
-from app.views.study_common import engine_ready
+from app.views.study_common import engine_ready, run_streamed
 from app.views.study_plan_view import study_error_text
 from app.views.study_tabs.today_panel import open_work
 from app.widgets import ui
 from app.widgets.calendar import MonthCalendar
+from app.widgets.plan_timeline import PlanTimeline
 from app.widgets.sketch import SketchIcon, sketch
 
 ALL_COURSES = "All my courses"
@@ -36,17 +36,6 @@ PACE_WORDS = {
     "build": ("Build up", "More as it gets close"),
     "final": ("Final push", "Every day right before"),
 }
-# Pencil steps while working
-WORKING_STEPS = (
-    "Reading your course materials",
-    "Picking out what matters",
-    "Mapping out your sessions",
-    "Writing your flashcards",
-    "Writing practice questions",
-    "Finishing your plan",
-)
-STEP_MS = 2500
-STARTER_WAIT_MS = 15000  # Longest wait before a starter
 # Setup and login errors
 FORM_ERRORS = (400, 401, 403, 404)
 
@@ -75,27 +64,12 @@ class CreateStudyPlanView(BaseView):
         self.start_date = date.today()
         self.due_date: date | None = None
         self._job = 0
-        self._step_after: str | None = None
-        self._step = 0
-        self._starter_after: str | None = None
-        self._pending: StudyPlan | None = None
         self.course_work: list = []
         self.dates_message = ""
         self._work_id = 0
         self._shown_ideas: tuple | None = None
 
-        self.pencil = ui.loader(self, WORKING_STEPS[0])
-        self.wait_label = ui.body_label(
-            self, "If this takes over 15 seconds, you'll start with a starter plan and get the "
-                  "full one when it's ready.",
-            muted=True,
-        )
-        self.wait_buttons = ctk.CTkFrame(self, fg_color="transparent")
-        self.starter_btn = ui.primary_button(self.wait_buttons, "Start now",
-                                             self._skip_wait, width=130)
-        self.starter_btn.pack(side="left", padx=6)
-        self.stop_btn = ui.secondary_button(self.wait_buttons, "Cancel", self._cancel, width=100)
-        self.stop_btn.pack(side="left", padx=6)
+        self.timeline = PlanTimeline(self, on_cancel=self._cancel, on_retry=self._on_submit)
 
         self.body = ctk.CTkFrame(self, fg_color="transparent")
         self.body.pack(fill="both", expand=True)
@@ -238,7 +212,7 @@ class CreateStudyPlanView(BaseView):
                  course: Course | None = None) -> None:
         self.courses = courses
         self.back_view = back_view
-        self._show_form()
+        self._cancel()
         self.title_var.set("")
         self.topic_box.delete("1.0", "end")
         self.kind_var.set("test")
@@ -404,37 +378,35 @@ class CreateStudyPlanView(BaseView):
             return
         self.feedback_label.configure(text="")
         plan.owner = str(self.app.views["StudyView"]._user_id())
-        self._pending = plan
         self._job += 1
         job = self._job
-        self._show_working()
-        self._starter_after = self.after(STARTER_WAIT_MS, self._skip_wait)
+        self._show_working(plan)
         token = session["access_token"]
         request = engine_request(plan)
-        self.app.run_in_background(
-            lambda: generate_study_materials(config.SUPABASE_URL, config.SUPABASE_ANON_KEY,
-                                             token, request),
+        run_streamed(
+            self.app,
+            lambda emit: generate_study_materials(config.SUPABASE_URL, config.SUPABASE_ANON_KEY,
+                                                  token, request, on_event=emit),
             lambda raw, error: self._on_materials(job, plan, token, raw, error),
+            on_event=lambda event: job == self._job and self.timeline.on_event(event),
         )
 
     def _on_materials(self, job: int, plan: StudyPlan, token: str, raw,
                       error: SupabaseError | None) -> None:
-        # Starter already open
-        if plan.starter:
-            self.app.views["StudyPlanView"].materials_arrived(plan, raw, error)
-            return
         if job != self._job:
             return
-        if error is not None and error.status in FORM_ERRORS:
+        # Logged out while it was writing
+        if not self.app.session:
+            self._cancel()
+            return
+        if error is not None:
             self._fail(error)
             return
-        materials = {} if error is not None else usable_materials(raw)
+        materials = usable_materials(raw)
         if not materials:
-            reason = study_error_text(error, "make the plan") if error is not None else \
-                "The study engine came back empty."
-            self._open_starter(reason)
+            self._fail(SupabaseError("The study engine came back empty. Try again."))
             return
-        self._stop_starter_timer()
+        self.timeline.saving()
         plan.apply_materials(materials)
         row = plan.to_row(materials)
         self.app.run_in_background(
@@ -459,33 +431,17 @@ class CreateStudyPlanView(BaseView):
             plan.id = str(row["id"])
         self._open(plan)
 
+    # Fixable on the form, or worth a retry
     def _fail(self, error: SupabaseError) -> None:
-        self._pending = None
-        self._show_form()
-        self.feedback_label.configure(text=study_error_text(error, "make the plan"))
+        text = study_error_text(error, "make the plan")
         self.app.set_status("Couldn't make the study plan")
-
-    # Starter now, engine keeps going
-    def _skip_wait(self) -> None:
-        self._open_starter("", waiting=True)
-
-    def _open_starter(self, reason: str, waiting: bool = False) -> None:
-        plan = self._pending
-        if plan is None:
-            return
-        # Full plan already saving
-        if plan.materials and not plan.starter:
-            return
-        if not self.app.session:
-            self._cancel()
-            return
-        plan.apply_materials(starter_materials(plan))
-        plan.waiting, plan.note = waiting, reason
-        self._open(plan)
-        self.app.views["StudyPlanView"].save_plan(plan)
+        if error.status in FORM_ERRORS:
+            self._show_form()
+            self.feedback_label.configure(text=text)
+        else:
+            self.timeline.fail(text)
 
     def _open(self, plan: StudyPlan) -> None:
-        self._pending = None
         self._show_form()
         study = self.app.views["StudyView"]
         study.plans.append(plan)
@@ -497,46 +453,23 @@ class CreateStudyPlanView(BaseView):
     # Back to the filled form
     def _cancel(self) -> None:
         self._job += 1
-        self._pending = None
         self._show_form()
 
-    def _stop_starter_timer(self) -> None:
-        if self._starter_after is not None:
-            self.after_cancel(self._starter_after)
-            self._starter_after = None
-
-    def _show_working(self) -> None:
+    def _show_working(self, plan: StudyPlan) -> None:
         self.body.pack_forget()
-        self._step = 0
-        self.pencil.set_text(WORKING_STEPS[0])
-        self.pencil.show(expand=True, pady=(40, 0))
-        self.wait_label.pack(pady=(0, 16))
-        self.wait_buttons.pack(pady=(0, 100))
-        self._step_after = self.after(STEP_MS, self._next_step)
+        self.timeline.start(plan.title)
+        self.timeline.pack(fill="both", expand=True)
         self.app.coach.show_for("")
 
-    def _next_step(self) -> None:
-        self._step = min(self._step + 1, len(WORKING_STEPS) - 1)
-        self.pencil.set_text(WORKING_STEPS[self._step])
-        if self._step < len(WORKING_STEPS) - 1:
-            self._step_after = self.after(STEP_MS, self._next_step)
-        else:
-            self._step_after = None
-
     def _show_form(self) -> None:
-        if self._step_after is not None:
-            self.after_cancel(self._step_after)
-            self._step_after = None
-        self._stop_starter_timer()
-        self.pencil.hide()
-        self.wait_label.pack_forget()
-        self.wait_buttons.pack_forget()
+        self.timeline.stop()
+        self.timeline.pack_forget()
         if not self.body.winfo_manager():
             self.body.pack(fill="both", expand=True)
 
     @property
     def working(self) -> bool:
-        return bool(self.pencil.winfo_manager())
+        return bool(self.timeline.winfo_manager())
 
     def coach_key(self) -> str:
         return "" if self.working else "CreateStudyPlanView"

@@ -24,7 +24,7 @@ export const ROADMAP = `# Planning the roadmap
   the practice test, then redo every question you missed". Never "review the material" or
   "study hard". Together they fit the session's minutes; add a time like "(10 min)" when it
   helps.
-- Session titles are at most 6 words. The focus is one sentence on what this session is for.
+- The focus is one sentence on what this session is for.
 - For a project instead of a test, plan the work itself: research, outline, draft, revise,
   check against the instructions, with the finished piece due on the last day.
 - The summary is 2 or 3 sentences: what matters most for this test or project and the order
