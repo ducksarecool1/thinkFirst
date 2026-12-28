@@ -20,10 +20,6 @@ class CreateCourseView(BaseView):
         header.pack(fill="x", pady=(0, config.PADDING))
 
         ui.title_label(header, "New course").pack(anchor="w")
-        ui.body_label(header, "Give the course a title and a short description.").pack(
-            anchor="w", pady=(4, 0)
-        )
-
 
         self.feedback_label = ui.error_label(self)
         self.feedback_label.pack(side="bottom", anchor="w", pady=(config.PADDING, 0))
@@ -63,8 +59,8 @@ class CreateCourseView(BaseView):
         ui.body_label(
             preview, "How the course shows up on dashboards", muted=True, font=config.FONT_SMALL
         ).pack(anchor="w", padx=20)
-        self.preview_card = ui.course_card(preview, "")
-        self.preview_card.pack(anchor="w", padx=20, pady=(16, 12))
+        self.preview_card = ui.course_card(preview, "", meta="0 assignments", due="Nothing due")
+        self.preview_card.pack(fill="x", padx=20, pady=(16, 12))
         self.preview_description = ui.body_label(
             preview, muted=True, wraplength=PREVIEW_WIDTH - 44
         )
@@ -90,6 +86,7 @@ class CreateCourseView(BaseView):
             text_color=config.COLOR_TEXT if title else config.COLOR_TEXT_MUTED,
         )
         description = self.description
+        self.preview_card.configure(description=description)
         if len(description) > PREVIEW_DESCRIPTION:
             description = description[:PREVIEW_DESCRIPTION].rstrip() + "…"
         self.preview_description.configure(text=description)

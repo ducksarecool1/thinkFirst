@@ -14,7 +14,7 @@ FORM_WIDTH = 500
 
 class SignUpView(BaseView):
     def build(self) -> None:
-        ui.title_label(self, "Create an Account", font=config.FONT_DISPLAY, align="center").pack(
+        ui.title_label(self, "Create an account", font=config.FONT_DISPLAY, align="center").pack(
             pady=(0, 8)
         )
 

@@ -23,8 +23,6 @@ class FocusTab:
         tab.rowconfigure(0, weight=1)
         timer = self.timer_panel = ctk.CTkFrame(tab, fg_color="transparent")
         timer.grid(row=0, column=0, sticky="n", padx=(0, config.PADDING))
-        ui.body_label(timer, "Work on one thing, then take a short break.", muted=True,
-                      font=config.FONT_SMALL).pack(anchor="w")
         self.ring = FocusRing(timer, size=200)
         self.ring.pack(pady=(8, 6))
         modes = ctk.CTkFrame(timer, fg_color="transparent")
@@ -50,7 +48,7 @@ class FocusTab:
         self.up_next_message = ui.body_label(work, muted=True, wraplength=380)
         self.up_next_message.pack(anchor="w", padx=18)
         self.up_next_list = ui.scrollable(work)
-        self.up_next_list._parent_frame.pack(fill="both", expand=True, padx=(8, 4), pady=(4, 10))
+        self.up_next_list._parent_frame.pack(fill="both", expand=True, padx=8, pady=(4, 12))
         self.up_next_fill = ui.fill_under(
             self.up_next_list, "timer", "Pick something to work on",
             [("Review due cards", self.review_due),

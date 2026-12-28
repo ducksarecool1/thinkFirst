@@ -114,7 +114,7 @@ def restore(app: "Application", state: dict) -> None:
     if view in STUDY_VIEWS and app.session:
         _restore_study(app, view, state.get("study") or {})
         return
-    if view in app.views and (app.session or view in {"HomeView", "SignUpView"}):
+    if app.views.known(view or "") and (app.session or view in {"HomeView", "SignUpView"}):
         app.show_view(view)
 
 
@@ -199,15 +199,14 @@ def hot_reload(app: "Application") -> None:
         hook()
 
     application = sys.modules["app.application"]
-    views = sys.modules["app.views"]
     widgets = sys.modules["app.widgets"]
     app.__class__ = application.Application  # Swap methods in place
 
     # build every new view first, so a broken edit leaves the old window up
-    new_views = {}
+    new_views = application.Pages(app, application.VIEWS)
     try:
         for name in app.views:
-            new_views[name] = getattr(views, name)(app.container, app)
+            new_views[name]
     except Exception:
         for view in new_views.values():
             view.destroy()

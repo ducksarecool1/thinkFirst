@@ -4,13 +4,16 @@ from datetime import date, datetime, timedelta
 import customtkinter as ctk
 
 from app import config
+from app.activity import time_mark
 from app.assignments import Assignment, Submission
 from app.courses import Course
+from app.notes import upcoming_reminders
 from app.services import (
     SupabaseError, fetch_all_submissions, fetch_assignments, fetch_courses, fetch_item_progress,
     fetch_study_assignments, fetch_study_plans, fetch_study_sessions, fetch_study_sets,
     fetch_study_submissions,
 )
+from app.services.at_once import at_once
 from app.study import StudyPlan
 from app.study_sets import ItemProgress, StudyAssignment, StudySet, StudySubmission
 from app.views.assignment_view import assignment_error_text
@@ -23,7 +26,6 @@ from app.views.study_tabs.sets_tab import SetsTab
 from app.views.study_tabs.sidebar import StudySidebar
 from app.views.study_tabs.today_panel import SIDE_WIDTH, TodayPanel, open_work
 from app.widgets import ui
-from app.widgets.curtain import redraw_area
 from app.widgets.sticky_notes import NotesBoard
 from app.widgets.study_intro import StudyIntro
 
@@ -34,12 +36,13 @@ __all__ = ["StudyView", "format_clock", "open_work"]
 TABS = ("Sets", "Library", "Assigned", "Plans", "Notes", "Focus")
 STREAK_DAYS = 60
 # Minimum pencil time
-MIN_LOADING_MS = 1400
+MIN_LOADING_MS = 350
 PLAY_INTRO = True  # Tests switch this off
 
 
 class StudyView(SetsTab, PlansTab, FocusTab, TodayPanel, BaseView):
     _loaded_for: tuple = ()
+    _desk_of: tuple | None = None  # Who the desk was filled for
 
     def build(self) -> None:
         self.back_view = "DashboardView"
@@ -117,6 +120,9 @@ class StudyView(SetsTab, PlansTab, FocusTab, TodayPanel, BaseView):
             return f"StudyView:{'teacher' if self.is_teacher else 'student'}"
         return "StudyView"
 
+    def _desk_key(self) -> tuple:
+        return (*self._session_key(), self.is_teacher)
+
     def _session_key(self) -> tuple:
         session = self.app.session or {}
         return (self.app.current_user, session.get("access_token"))
@@ -125,26 +131,30 @@ class StudyView(SetsTab, PlansTab, FocusTab, TodayPanel, BaseView):
         self.app.set_status("Study")
         self.app.notes_store.use(self.app.current_user or "")
         self.notes_board.render()
-        if self.desk.winfo_manager() and self._loaded_for == self._session_key():
+        fresh = self._loaded_for == self._session_key()
+        keep = bool(self.desk.winfo_manager()) and (fresh or self._desk_of == self._desk_key())
+        if keep:
             # Redraw on return
             self._sync_progress_from_set_page()
             # nothing changed since last time, so skip the rebuild
             shown = self._desk_fingerprint()
-            if shown == self._shown_fingerprint:
-                return
-            self._fill_sets()
-            self._fill_plans()
-            self._fill_side()
-            self._show_stats(open_work(self.assignments, self.submissions, self.is_teacher))
-            self._shown_fingerprint = shown
-            return
-        self._load()
+            if shown != self._shown_fingerprint:
+                self._fill_sets()
+                self._fill_plans()
+                self._fill_side()
+                self._show_stats(open_work(self.assignments, self.submissions, self.is_teacher))
+                self._shown_fingerprint = shown
+        if not (keep and fresh):
+            self._load(keep)
 
-    # includes the minute, so due times still refresh
+    # Everything the desk shows
     def _desk_fingerprint(self) -> str:
-        minute = datetime.now().strftime("%Y-%m-%d %H:%M")
+        reminders = upcoming_reminders(self.app.notes_store.notes)
+        mark = time_mark((*(x.due_at for x in (*self.assignments, *self.study_assignments,
+                                               *self.item_progress)),
+                          *(n.reminder for n in reminders)))
         return repr((
-            minute, self.is_teacher, self.study_sets, sorted(map(repr, self.item_progress)),
+            mark, [(n.label, n.remind_at) for n in reminders], self.is_teacher, self.study_sets, sorted(map(repr, self.item_progress)),
             self.plans, self.assignments, self.submissions, self.study_assignments,
             self.study_submissions, sorted(map(str, self.session_days)),
         ))
@@ -184,13 +194,12 @@ class StudyView(SetsTab, PlansTab, FocusTab, TodayPanel, BaseView):
         if self.app.current_view != "StudyView" or not self.desk.winfo_manager():
             change()
         elif self.current_tab != TABS[index]:
-            back = self.current_tab in TABS and index < TABS.index(self.current_tab)
-            redraw_area(self.tab_area, change, entrance=shown, back=back)
+            self.app.animator.swap(change)
         if self.app.current_view == "StudyView":
             self.app.set_status(f"Study: {'Home' if TABS[index] == 'Sets' else TABS[index]}")
             self.app.refresh_chrome()  # Sets tab tour
 
-    def _load(self) -> None:
+    def _load(self, keep: bool = False) -> None:
         self._load_id += 1
         load_id = self._load_id
         self._cancel_reveal()
@@ -207,8 +216,10 @@ class StudyView(SetsTab, PlansTab, FocusTab, TodayPanel, BaseView):
                            if session else "Log in again to see your work.")
             self._reveal()
             return
-        self.desk.pack_forget()
-        self.pencil.show(expand=True, pady=(0, 60))
+        # Same person keeps the desk while it refreshes
+        if not keep:
+            self.desk.pack_forget()
+            self.pencil.show(expand=True, pady=(0, 60))
         self._loading_since = time.monotonic()
         token = session["access_token"]
         user_id = self._user_id()
@@ -216,23 +227,30 @@ class StudyView(SetsTab, PlansTab, FocusTab, TodayPanel, BaseView):
 
         def sets_work(url: str, key: str) -> tuple:
             try:
-                return (fetch_study_sets(url, key, token),
-                        fetch_item_progress(url, key, token, user_id=user_id),
-                        fetch_study_assignments(url, key, token),
-                        fetch_study_submissions(url, key, token),
-                        fetch_study_sessions(url, key, token, user_id, since), "")
+                return (*at_once(
+                    lambda: fetch_study_sets(url, key, token),
+                    lambda: fetch_item_progress(url, key, token, user_id=user_id),
+                    lambda: fetch_study_assignments(url, key, token),
+                    lambda: fetch_study_submissions(url, key, token),
+                    lambda: fetch_study_sessions(url, key, token, user_id, since)), "")
             except SupabaseError as exc:
                 return [], [], [], [], [], study_set_error_text(exc, "load your study sets")
 
+        def plans_work(url: str, key: str) -> tuple:
+            try:
+                return fetch_study_plans(url, key, token), ""
+            except SupabaseError as exc:
+                return [], study_error_text(exc, "load your study plans")
+
         def work() -> tuple:
             url, key = config.SUPABASE_URL, config.SUPABASE_ANON_KEY
-            try:
-                plans, problem = fetch_study_plans(url, key, token), ""
-            except SupabaseError as exc:
-                plans, problem = [], study_error_text(exc, "load your study plans")
-            return (plans, problem, fetch_courses(url, key, token),
-                    fetch_assignments(url, key, token), fetch_all_submissions(url, key, token),
-                    sets_work(url, key))
+            plans, courses, assignments, submissions, sets = at_once(
+                lambda: plans_work(url, key),
+                lambda: fetch_courses(url, key, token),
+                lambda: fetch_assignments(url, key, token),
+                lambda: fetch_all_submissions(url, key, token),
+                lambda: sets_work(url, key))
+            return *plans, courses, assignments, submissions, sets
 
         self.app.run_in_background(
             work, lambda result, error: self._on_loaded(load_id, result, error)
@@ -241,9 +259,8 @@ class StudyView(SetsTab, PlansTab, FocusTab, TodayPanel, BaseView):
     def _on_loaded(self, load_id: int, result, error: SupabaseError | None) -> None:
         if load_id != self._load_id:
             return
-        # Plans only this run knows
-        held = [p for p in self.plans if p.owner and p.owner == str(self._user_id())
-                and not p.dropped and (not p.id or p.waiting or p.fresh)]
+        held = self._held_plans()
+        kept = not self.pencil.winfo_manager()
         if error is not None or result is None:
             self.plans, self.courses, self.assignments, self.submissions = held, [], [], []
             self._clear_sets()
@@ -252,28 +269,47 @@ class StudyView(SetsTab, PlansTab, FocusTab, TodayPanel, BaseView):
             self._fill_all(assignment_error_text(error, "see your work"))
             self.app.set_status("Couldn't load your work")
             self._loaded_for = ()
+            self._desk_of = None
         else:
             plan_rows, self.plans_problem, course_rows, rows, submission_rows, sets = result
             self._take_sets(*sets)
-            self.plans = held
-            held_ids = {p.id for p in held if p.id}
-            for row in plan_rows:
-                if str(row.get("id")) in held_ids:
-                    continue
-                try:
-                    self.plans.append(StudyPlan.from_row(row))
-                except (KeyError, ValueError, TypeError):
-                    continue  # Skip damaged row
-            self.plans.sort(key=lambda p: p.due_date)
+            self._merge_plans(held, plan_rows)
             self.courses = [Course.from_row(r) for r in course_rows]
             self.assignments = [Assignment.from_row(r) for r in rows]
             self.submissions = [Submission.from_row(r) for r in submission_rows]
+            self._desk_of = self._desk_key()
+            if kept and self._desk_fingerprint() == self._shown_fingerprint:
+                return
             self._fill_all("")
+        if kept:
+            return
         waited = (time.monotonic() - self._loading_since) * 1000
         if waited >= MIN_LOADING_MS:
             self._reveal()
         else:
             self._reveal_after = self.after(round(MIN_LOADING_MS - waited), self._reveal)
+
+    # Plans only this run knows
+    def _held_plans(self) -> list[StudyPlan]:
+        return [p for p in self.plans if p.owner and p.owner == str(self._user_id())
+                and not p.dropped and (not p.id or p.waiting or p.fresh)]
+
+    def _merge_plans(self, kept: list[StudyPlan], rows: list[dict]) -> None:
+        self.plans = list(kept)
+        kept_ids = {p.id for p in kept if p.id}
+        for row in rows:
+            if str(row.get("id")) in kept_ids:
+                continue
+            try:
+                self.plans.append(StudyPlan.from_row(row))
+            except (KeyError, ValueError, TypeError):
+                continue  # Skip damaged row
+        self.plans.sort(key=lambda p: p.due_date)
+
+    # Plans fetched by the course page
+    def adopt_plans(self, rows: list[dict]) -> None:
+        loaded = self._loaded_for == self._session_key()
+        self._merge_plans(self.plans if loaded else self._held_plans(), rows)
 
     def _clear_sets(self) -> None:
         self.study_sets, self.item_progress = [], []
@@ -329,11 +365,7 @@ class StudyView(SetsTab, PlansTab, FocusTab, TodayPanel, BaseView):
             if not self.desk.winfo_manager():
                 self.desk.pack(fill="both", expand=True)
 
-        intro = PLAY_INTRO and not getattr(self.app, "study_intro_played", False)
-        if self.app.current_view != "StudyView" or intro:
-            change()
-        else:
-            redraw_area(self, change, entrance=self.desk)
+        self.app.animator.swap(change)
         if self.app.current_view == "StudyView":
             if PLAY_INTRO and not getattr(self.app, "study_intro_played", False):
                 self.app.study_intro_played = True  # Once per session
@@ -345,7 +377,6 @@ class StudyView(SetsTab, PlansTab, FocusTab, TodayPanel, BaseView):
     def _intro_done(self) -> None:
         self._intro = None
         if self.app.current_view == "StudyView":
-            self.app.animator.play_entrance(self.desk)
             self.app.refresh_chrome()
 
     def _go_back(self) -> None:

@@ -12,6 +12,7 @@ from app.services import (
     log_study_session, publish_study_set, save_item_progress, save_test_attempt,
     sync_study_assignment, unpublish_study_set, update_study_item,
 )
+from app.services.at_once import at_once
 from app.study_sets import (
     MASTERY_LABELS, MODES, ItemProgress, QuestionResult, StudyAssignment, StudyItem, StudySet,
     TestQuestion, assignment_status, ASSIGNMENT_STATUSES, item_problem, missed_item_ids,
@@ -25,7 +26,6 @@ from app.views.study_common import (
 from app.widgets import ui
 from app.widgets.set_modes import MasteryBar, SetFlashcards, SetLearn, SetTest
 from app.widgets.sketch import TabBar, sketch
-from app.widgets.curtain import redraw_area
 from app.widgets.rich_text import RichText
 from app.widgets.stage_loader import StageLoader
 
@@ -104,7 +104,7 @@ class StudySetView(BaseView):
         self.publish_list.pack(fill="x")
         self.publish_boxes: dict[str, ctk.CTkCheckBox] = {}
         self.terms_list = ui.scrollable(terms)
-        self.terms_list.pack(fill="both", expand=True, padx=(8, 4), pady=(6, 10))
+        self.terms_list.pack(fill="both", expand=True, padx=8, pady=(6, 12))
         self.term_rows: dict[str, ctk.CTkFrame] = {}
 
         right = self.modes_panel = ui.panel(body, strokes=2)
@@ -120,10 +120,12 @@ class StudySetView(BaseView):
         self.banner_text = ui.body_label(self.assignment_banner, "", font=config.FONT_SMALL,
                                          wraplength=560)
         self.banner_text.pack(anchor="w", padx=16, pady=(0, 10))
+        ui.wrap_to(self.banner_text, self.assignment_banner, 40)
+        ui.on_cramped(right, 440, self._squeeze_banner)
         tab_shell = self.tab_shell = ui.panel(right, radius=26)
         tab_shell.pack(anchor="w", padx=18, pady=(14, 8))
         self.tab_bar = TabBar(tab_shell, [MODES[m] for m in MODE_NAMES], self._on_tab)
-        self.tab_bar.pack(padx=(22, 16), pady=(10, 12))
+        self.tab_bar.pack(padx=(22, 16), pady=(12, 9))
         self.mode_area = ctk.CTkFrame(right, fg_color="transparent")
         self.mode_area.pack(fill="both", expand=True, padx=20, pady=(0, 12))
         self.test_loader = StageLoader(self.mode_area, TEST_STAGES, on_retry=self._retry_test,
@@ -440,11 +442,11 @@ class StudySetView(BaseView):
 
         def work() -> tuple:
             url, key = config.SUPABASE_URL, config.SUPABASE_ANON_KEY
-            items = fetch_study_items(url, key, token, study_set.id)
-            progress = fetch_item_progress(url, key, token, user_id=user_id,
-                                           set_id=study_set.id)
-            attempts = fetch_test_attempts(url, key, token, study_set.id, user_id)
-            return items, progress, attempts
+            return tuple(at_once(
+                lambda: fetch_study_items(url, key, token, study_set.id),
+                lambda: fetch_item_progress(url, key, token, user_id=user_id,
+                                            set_id=study_set.id),
+                lambda: fetch_test_attempts(url, key, token, study_set.id, user_id)))
 
         self.app.run_in_background(work, lambda r, e: self.pencil.after_lap(
             lambda: self._on_loaded(load_id, r, e)))
@@ -466,12 +468,6 @@ class StudySetView(BaseView):
         self._show_body()
 
     def _show_body(self) -> None:
-        if self.app.current_view == "StudySetView" and not self.body.winfo_manager():
-            redraw_area(self, self._fill_body, entrance=self.body)
-        else:
-            self._fill_body()
-
-    def _fill_body(self) -> None:
         self.pencil.hide()
         if not self.body.winfo_manager():
             self.body.pack(fill="both", expand=True)
@@ -498,9 +494,9 @@ class StudySetView(BaseView):
             button.pack_forget()
         if self.can_edit:
             if study.is_teacher:
-                self.assign_btn.pack(side="right", anchor="n", padx=(8, 0), before=self.back_btn)
-                self.results_btn.pack(side="right", anchor="n", padx=(8, 0), before=self.assign_btn)
-            self.delete_btn.pack(side="right", anchor="n", padx=8)
+                self.assign_btn.pack(side="right", anchor="n", padx=(0, 8))
+                self.results_btn.pack(side="right", anchor="n", padx=(0, 8))
+            self.delete_btn.pack(side="right", anchor="n", padx=(0, 8))
         self._disarm("delete")
 
     def _show_mastery(self) -> None:
@@ -512,7 +508,7 @@ class StudySetView(BaseView):
         self.mastery_bar.set(new, total - new - mastered, mastered)
         self.mastery_label.configure(
             text=f"{mastered} of {total} mastered  |  {total - new - mastered} familiar")
-        self.terms_heading.configure(text=f"Terms ({total})")
+        self.terms_heading.configure(text=f"Terms  |  {total}")
 
     def _fill_terms(self) -> None:
         for child in self.terms_list.winfo_children():
@@ -763,6 +759,14 @@ class StudySetView(BaseView):
             lambda: call(config.SUPABASE_URL, config.SUPABASE_ANON_KEY, token, study_set.id,
                          course_id), done)
 
+    # Short windows keep the title
+    def _squeeze_banner(self, tight: bool) -> None:
+        self.banner_title.pack_configure(pady=10 if tight else (10, 0))
+        if tight:
+            self.banner_text.pack_forget()
+        else:
+            self.banner_text.pack(anchor="w", padx=16, pady=(0, 10))
+
     def _show_banner(self) -> None:
         study = self.app.views["StudyView"]
         mine = [a for a in self.assignments if a.is_for(self._user_id())]
@@ -809,8 +813,7 @@ class StudySetView(BaseView):
             flash._show()
 
     def _on_tab(self, index: int) -> None:
-        back = index < MODE_NAMES.index(self.mode)
-        redraw_area(self.mode_area, lambda: self.show_mode(MODE_NAMES[index]), back=back)
+        self.app.animator.swap(lambda: self.show_mode(MODE_NAMES[index]))
 
     def show_mode(self, mode: str, notify_tab: bool = False) -> None:
         if mode != self.mode and self.mode in self.modes:

@@ -1,4 +1,5 @@
 import tkinter as tk
+from functools import partial
 
 import customtkinter as ctk
 
@@ -9,6 +10,7 @@ from app.services import (
     SupabaseError, delete_study_assignment, fetch_enrollments, fetch_item_progress,
     fetch_students, fetch_study_assignments, fetch_study_items, fetch_study_submissions,
 )
+from app.services.at_once import at_once
 from app.study_sets import (
     ASSIGNMENT_STATUSES, AssignmentReport, ItemProgress, StudyAssignment, StudyItem, StudySet,
     StudySubmission, assignment_report,
@@ -17,7 +19,6 @@ from app.views.base_view import BaseView
 from app.views.study_common import study_set_error_text
 from app.widgets import ui
 from app.widgets.sketch import SketchBar
-from app.widgets.curtain import redraw_area
 
 STATUS_COLORS = {
     "complete": config.COLOR_ACCENT, "in_progress": config.COLOR_ACCENT_SOFT,
@@ -46,7 +47,7 @@ class StudyAnalyticsView(BaseView):
         titles.pack(side="left", fill="x", expand=True)
         self.title_label = ui.title_label(titles, "Results")
         self.title_label.pack(anchor="w")
-        self.subtitle_label = ui.body_label(titles, muted=True)
+        self.subtitle_label = ui.split_label(titles)
         self.subtitle_label.pack(anchor="w")
         self.back_btn = ui.secondary_button(header, "Back", self._go_back, width=90)
         self.back_btn.pack(side="right", anchor="n")
@@ -87,12 +88,12 @@ class StudyAnalyticsView(BaseView):
         students.grid(row=0, column=0, sticky="nsew", padx=(0, config.PADDING))
         ui.heading_label(students, "Students").pack(anchor="w", padx=18, pady=(10, 0))
         self.student_rows = ui.scrollable(students)
-        self.student_rows.pack(fill="both", expand=True, padx=(8, 4), pady=(4, 10))
+        self.student_rows.pack(fill="both", expand=True, padx=8, pady=(4, 12))
         missed = self.missed_panel = ui.panel(lower)
         missed.grid(row=0, column=1, sticky="nsew")
         ui.heading_label(missed, "Missed most").pack(anchor="w", padx=18, pady=(10, 0))
         self.missed_rows = ui.scrollable(missed)
-        self.missed_rows.pack(fill="both", expand=True, padx=(8, 4), pady=(4, 10))
+        self.missed_rows.pack(fill="both", expand=True, padx=8, pady=(4, 12))
 
     def open_for(self, study_set: StudySet, items: list[StudyItem] | None = None,
                  assignment_id: str = "") -> None:
@@ -133,16 +134,23 @@ class StudyAnalyticsView(BaseView):
 
         def work() -> tuple:
             url, key = config.SUPABASE_URL, config.SUPABASE_ANON_KEY
-            assignments = fetch_study_assignments(url, key, token, study_set.id)
-            submissions = [row for a in assignments
-                           for row in fetch_study_submissions(url, key, token, str(a["id"]))]
-            items = fetch_study_items(url, key, token, study_set.id) if need_items else None
-            return (assignments, submissions, items,
-                    fetch_item_progress(url, key, token, set_id=study_set.id),
-                    fetch_enrollments(url, key, token), fetch_students(url, key, token))
+
+            def handed_in() -> tuple:
+                assignments = fetch_study_assignments(url, key, token, study_set.id)
+                found = at_once(*(partial(fetch_study_submissions, url, key, token, str(a["id"]))
+                                  for a in assignments)) if assignments else []
+                return assignments, [row for rows in found for row in rows]
+
+            handed, *rest = at_once(
+                handed_in,
+                lambda: fetch_study_items(url, key, token, study_set.id) if need_items else None,
+                lambda: fetch_item_progress(url, key, token, set_id=study_set.id),
+                lambda: fetch_enrollments(url, key, token),
+                lambda: fetch_students(url, key, token))
+            return *handed, *rest
 
         self.app.run_in_background(work, lambda r, e: self.pencil.after_lap(
-            lambda: redraw_area(self, lambda: self._on_loaded(load_id, r, e))))
+            lambda: self._on_loaded(load_id, r, e)))
 
     def _failed(self, text: str) -> None:
         self.pencil.hide()
@@ -213,12 +221,13 @@ class StudyAnalyticsView(BaseView):
         self.body.pack(fill="both", expand=True)
         self.bar.pack(fill="x", pady=(0, 10), before=self.body)
         self.delete_btn.pack(side="right", anchor="n", padx=8)
-        self.due_label.configure(text=f"Due {format_due(a.due_at)}  |  {a.requirement_text()}")
+        self.due_label.configure(text=f"Due {format_due(a.due_at)}")
         report = self.report = assignment_report(a, self.roster_for(a), self.submissions,
                                                  self.items, self.progress)
         count = len(report.students)
         self.subtitle_label.configure(
-            text=f"{count} student{'' if count == 1 else 's'} in {a.course_title or 'the class'}")
+            text=f"{count} student{'' if count == 1 else 's'} in {a.course_title or 'the class'}"
+                 f"  |  {a.requirement_text()}")
         ui.show_stat(self.tile_values["complete"], f"{report.completion_rate * 100:.0f}%")
         self.tile_values["average"].configure(
             text=f"{report.average_score:.0f}%" if report.average_score is not None else "–")
@@ -249,13 +258,13 @@ class StudyAnalyticsView(BaseView):
     def _student_row(self, student) -> None:
         row = ctk.CTkFrame(self.student_rows, fg_color="transparent", corner_radius=10)
         row.pack(fill="x", pady=2, padx=4)
-        ctk.CTkLabel(row, text=student.name, font=config.FONT_BODY, width=150, anchor="w",
+        ctk.CTkLabel(row, text=student.name, font=config.FONT_BODY, width=120, anchor="w",
                      text_color=config.COLOR_TEXT).pack(side="left")
-        ctk.CTkLabel(row, text=ASSIGNMENT_STATUSES[student.status], width=100, anchor="w",
+        ctk.CTkLabel(row, text=ASSIGNMENT_STATUSES[student.status], width=90, anchor="w",
                      font=config.FONT_SMALL,
                      text_color=STATUS_COLORS[student.status]).pack(side="left")
         s = student.submission
-        bar = SketchBar(row, width=120, height=8, fg_color=config.COLOR_SURFACE_ALT,
+        bar = SketchBar(row, width=90, height=8, fg_color=config.COLOR_SURFACE_ALT,
                                  progress_color=config.COLOR_ACCENT)
         bar.set(s.mastered / s.total if s and s.total else 0)
         bar.pack(side="left", padx=(0, 8))

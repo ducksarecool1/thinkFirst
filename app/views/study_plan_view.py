@@ -11,7 +11,6 @@ from app.services import (
 from app.study import MODES, StudyPlan, engine_request, questions_request, usable_materials
 from app.views.base_view import BaseView
 from app.widgets import ui
-from app.widgets.curtain import redraw_area
 from app.widgets.level_path import CURRENT, DONE, GOAL, LOCKED, Level, LevelPath
 from app.widgets.markdown import Markdown
 from app.widgets.sketch import SketchBar, TabBar, card_face, sketch
@@ -157,13 +156,16 @@ class StudyPlanView(BaseView):
         # Study any way, any time
         self.free_rows = ctk.CTkFrame(self.roadmap_panel, fg_color="transparent")
         self.free_rows.pack(side="bottom", fill="x", padx=16, pady=(4, 6))
+        self.free_buttons: dict[str, ctk.CTkFrame] = {}
+        self.free_row_height = 44
+        ui.on_cramped(self.roadmap_panel, 580, self._squeeze_rows)
         self.summary_label.pack(anchor="w", fill="x", padx=18, pady=(4, 0))
 
         # Lesson view, one level
         self.modes_panel = ui.panel(self.body, strokes=2)
         lesson_bar = ctk.CTkFrame(self.modes_panel, fg_color="transparent")
         lesson_bar.pack(fill="x", padx=18, pady=(14, 0))
-        self.path_btn = ui.secondary_button(lesson_bar, "←  Path", self.show_path, width=96)
+        self.path_btn = ui.secondary_button(lesson_bar, "←  Path", self._back_to_path, width=96)
         self.path_btn.pack(side="left")
         self.level_label = ui.SplitLabel(lesson_bar, text="", font=config.FONT_HEADING,
                                          text_color=config.COLOR_TEXT, anchor="w")
@@ -224,13 +226,13 @@ class StudyPlanView(BaseView):
         self.mode_widgets = _Modes(self._make_mode)
         labels = [MODE_TITLES[m] for m in self.mode_names]
         self.tab_bar = TabBar(self.tab_shell, labels, self._on_tab)
-        self.tab_bar.pack(padx=(22, 16), pady=(10, 12))
+        self.tab_bar.pack(padx=(22, 16), pady=(12, 9))
         self._fill_free_rows()
         self._shown_section = None
         if mode in self.mode_names:
             self.show_mode(mode)
         else:
-            self._show_path()
+            self.show_path()
             self.after_idle(lambda: self.jump_to_current(slide=False))
 
     def _make_mode(self, name: str) -> ctk.CTkFrame:
@@ -245,6 +247,11 @@ class StudyPlanView(BaseView):
             return PracticeTest(area, plan, save, on_new=self._new_questions)
         return LearnPanel(area, plan, save)
 
+    def _squeeze_rows(self, short: bool) -> None:
+        self.free_row_height = 34 if short else 44
+        for row in self.free_buttons.values():
+            row.configure(height=self.free_row_height)
+
     def _fill_free_rows(self) -> None:
         for child in self.free_rows.winfo_children():
             child.destroy()
@@ -258,7 +265,7 @@ class StudyPlanView(BaseView):
                       font=config.FONT_SMALL).pack(anchor="w", padx=4, pady=(0, 4))
         for name in self.mode_names:
             row = ctk.CTkFrame(self.free_rows, fg_color=config.COLOR_BLUE, corner_radius=14,
-                               height=44, cursor="hand2")
+                               height=self.free_row_height, cursor="hand2")
             card_face(row)
             sketch(row, width=1.2, hover=True, hover_color=config.COLOR_ACCENT)
             row.pack(fill="x", pady=3)
@@ -276,20 +283,15 @@ class StudyPlanView(BaseView):
 
     def _study(self, name: str) -> None:
         self.current_level = None
-        redraw_area(self.body, lambda: self.show_mode(name), entrance=self.modes_panel)
+        self.app.animator.swap(lambda: self.show_mode(name))
 
     def _on_tab(self, index: int) -> None:
-        names = self.mode_names
-        back = self.current_mode in names and index < names.index(self.current_mode)
-        redraw_area(self.mode_area, lambda: self.show_mode(names[index]), back=back)
+        self.app.animator.swap(lambda: self.show_mode(self.mode_names[index]))
+
+    def _back_to_path(self) -> None:
+        self.app.animator.swap(self.show_path)
 
     def show_path(self) -> None:
-        if self.path_page.winfo_manager():
-            self._show_path()
-        else:
-            redraw_area(self.body, self._show_path, entrance=self.path_page, back=True)
-
-    def _show_path(self) -> None:
         self.current_level = None
         self.modes_panel.pack_forget()
         if not self.path_page.winfo_manager():
@@ -338,11 +340,7 @@ class StudyPlanView(BaseView):
                 self.jump_btn.pack_forget()
 
     def open_level(self, index: int) -> None:
-        if self.path_page.winfo_ismapped():
-            redraw_area(self.body, lambda: self._open_level(index), entrance=self.modes_panel,
-                        grow=True)
-        else:
-            self._open_level(index)
+        self.app.animator.swap(lambda: self._open_level(index))
 
     def _open_level(self, index: int) -> None:
         plan = self.plan
@@ -374,7 +372,7 @@ class StudyPlanView(BaseView):
         if self.current_level is not None and self.plan is not None \
                 and self.current_level < len(self.plan.sessions):
             self.set_session_done(self.current_level, True)
-        self.show_path()
+        self._back_to_path()
 
     def _next_level(self) -> int:
         plan = self.plan

@@ -1,7 +1,9 @@
 # Supabase auth and REST client
 
+import functools
 import http.client
 import json
+import ssl
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -9,6 +11,9 @@ from collections.abc import Callable
 from typing import Any
 
 TIMEOUT_SECONDS = 10
+
+# Loading certificates takes 15 ms
+_tls = functools.cache(ssl.create_default_context)
 
 
 class SupabaseError(Exception):
@@ -266,12 +271,15 @@ POST_COLUMNS = "id,course_id,body,created_at"
 POST_LIMIT = 50
 
 
-def fetch_posts(url: str, key: str, access_token: str) -> list[dict]:
-    query = urllib.parse.urlencode({
+def fetch_posts(url: str, key: str, access_token: str, course_id: str = "") -> list[dict]:
+    params = {
         "select": f"{POST_COLUMNS},courses(title)",
         "order": "created_at.desc",
         "limit": str(POST_LIMIT),
-    })
+    }
+    if course_id:
+        params["course_id"] = f"eq.{course_id}"
+    query = urllib.parse.urlencode(params)
     return _request(url, key, "GET", f"/rest/v1/posts?{query}", access_token=access_token)
 
 
@@ -597,7 +605,8 @@ def study_generate(
         method="POST",
     )
     try:
-        with urllib.request.urlopen(http_request, timeout=GENERATE_TIMEOUT_SECONDS) as response:
+        with urllib.request.urlopen(http_request, timeout=GENERATE_TIMEOUT_SECONDS,
+                                    context=_tls()) as response:
             for raw_line in response:
                 line = raw_line.strip()
                 if not line:
@@ -651,7 +660,7 @@ def _request(
     )
 
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with urllib.request.urlopen(request, timeout=timeout, context=_tls()) as response:
             raw = response.read()
             if raw_response:
                 return raw

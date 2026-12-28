@@ -2,6 +2,7 @@ import io
 import json
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from datetime import date, datetime, timedelta, timezone
@@ -16,8 +17,9 @@ from app.assignments import Assignment, Submission
 from app.application import Application
 from app.courses import MAX_TITLE_LENGTH, Course
 from app.services import SupabaseError, supabase_client
+from app.services.at_once import at_once
 from app.study_sets import ItemProgress
-from app.widgets import ui
+from app.widgets import sketch as sketch_module, ui
 from app.widgets.sketch import SketchSwitch
 
 ACCOUNTS = {
@@ -300,8 +302,10 @@ def fake_fetch_enrollments(url, key, access_token):
     return [{"course_id": c, "student_id": s} for c, s in sorted(ENROLLMENTS) if c in owned]
 
 
-def fake_fetch_posts(url, key, access_token):
+def fake_fetch_posts(url, key, access_token, course_id=""):
     titles = _visible_course_titles(access_token)
+    if course_id:
+        titles = {key: title for key, title in titles.items() if key == course_id}
     rows = [{**row, "courses": {"title": titles[row["course_id"]]}}
             for row in POST_ROWS if row["course_id"] in titles]
     return sorted(rows, key=lambda r: r["created_at"], reverse=True)
@@ -691,6 +695,22 @@ class TestApplication(unittest.TestCase):
                        fake_generate_study_materials),
             mock.patch("app.views.create_study_plan_view.create_study_plan",
                        fake_create_study_plan),
+            mock.patch("app.views.create_study_plan_view.fetch_assignments",
+                       fake_fetch_assignments),
+            mock.patch("app.views.create_study_plan_view.fetch_all_submissions",
+                       fake_fetch_all_submissions),
+            mock.patch("app.views.create_study_plan_view.fetch_study_assignments",
+                       fake_fetch_study_assignments),
+            mock.patch("app.views.create_study_plan_view.fetch_study_submissions",
+                       fake_fetch_study_submissions),
+            mock.patch("app.views.course_view.fetch_study_plans", fake_fetch_study_plans),
+            mock.patch("app.views.course_view.fetch_posts", fake_fetch_posts),
+            mock.patch("app.views.course_view.create_post", fake_create_post),
+            mock.patch("app.views.course_view.delete_post", fake_delete_post),
+            mock.patch("app.views.course_view.fetch_students", fake_fetch_students),
+            mock.patch("app.views.course_view.fetch_enrolled_student_ids",
+                       fake_fetch_enrolled_student_ids),
+            mock.patch("app.views.course_view.fetch_all_submissions", fake_fetch_all_submissions),
             mock.patch("app.views.study_plan_view.create_study_plan", fake_create_study_plan),
             mock.patch("app.views.study_plan_view.save_study_progress",
                        fake_save_study_progress),
@@ -1281,6 +1301,24 @@ class TestApplication(unittest.TestCase):
         self.assertEqual(page.add_buttons["student-id"].cget("text"), "Added")
         self.assertEqual(page.message_label.cget("text"), "")
 
+    def test_finding_a_student_filters_and_counts(self) -> None:
+        ENROLLMENTS.add(("course-1", "student-id"))
+        page = self._open_add_students()
+        rows = dict(page.rows)
+        self.assertEqual(page.count_label.cget("text"), "Students | 1 of 2 added")
+        # Students left to add first
+        self.assertEqual(page.rows[0][0], "zoe")
+
+        page.search_var.set("ZO")
+        self.assertTrue(rows["zoe"].grid_info())
+        self.assertFalse(any(row.grid_info() for name, row in rows.items() if name != "zoe"))
+
+        page.search_var.set("nobody")
+        self.assertIn("nobody", page.message_label.cget("text"))
+        page.search_var.set("")
+        self.assertTrue(all(row.grid_info() for row in rows.values()))
+        self.assertEqual(page.message_label.cget("text"), "")
+
     def test_refused_enrollment_explained_and_button_reenabled(self) -> None:
         page = self._open_add_students()
         refused = SupabaseError("new row violates row-level security policy", 403, "42501")
@@ -1307,26 +1345,116 @@ class TestApplication(unittest.TestCase):
         self.app.views["DashboardView"].courses_frame.winfo_children()[0].invoke()
 
         self.assertFalse(self.app.views["CourseView"].add_students_btn.winfo_ismapped())
-        self.assertFalse(self.app.views["CourseView"].add_students_btn.grid_info())
+        self.assertEqual(self.app.views["CourseView"].add_students_btn.winfo_manager(), "")
+        self.assertEqual(self.app.views["CourseView"].tab_bar.tabs, ["Upcoming", "Classwork"])
 
-    def test_course_view_places_materials_in_bordered_contrast_bar(self) -> None:
+    def test_course_tabs_swap_pages_and_slim_the_banner(self) -> None:
+        course_view = self._open_teacher_course()
+        pages = course_view.tab_frames
+        self.assertEqual(course_view.tab_bar.tabs, ["Upcoming", "Classwork", "People"])
+        self.assertEqual(course_view.stats_label.winfo_manager(), "pack")
+
+        course_view.show_tab("Classwork")
+        self.assertEqual([n for n, f in pages.items() if f.winfo_manager()], ["Classwork"])
+        self.assertEqual(course_view.stats_label.winfo_manager(), "")
+        # Making work returns to Classwork
+        self._new_assignment(course_view, "Essay")
+        self.assertEqual(course_view.current_tab, "Classwork")
+
+        course_view.back_btn.invoke()
+        self.app.views["TeacherDashboardView"].courses_frame.winfo_children()[0].invoke()
+        self.assertEqual([n for n, f in pages.items() if f.winfo_manager()], ["Upcoming"])
+
+    def test_teacher_posts_and_deletes_in_the_course_stream(self) -> None:
+        course_view = self._open_teacher_course()
+        self.assertIn("Nothing posted yet", course_view.stream_empty.cget("text"))
+        box = course_view.composer
+        self.assertFalse(box.is_open)
+        box.open()
+        box.post_btn.invoke()
+        self.assertEqual(box.error.cget("text"), "Write something to post first.")
+        box.box.insert("1.0", "Goggles tomorrow")
+        box.post_btn.invoke()
+
+        self.assertEqual([r["body"] for r in POST_ROWS], ["Goggles tomorrow"])
+        self.assertFalse(box.is_open)
+        (card,) = course_view.stream_cards
+        self.assertIn("Goggles tomorrow", _label_texts(card))
+        delete = next(w for w in card.winfo_children()[-2].winfo_children()
+                      if isinstance(w, ctk.CTkButton))
+        delete.invoke()
+        self.assertEqual(len(POST_ROWS), 1)
+        delete.invoke()
+        self.assertEqual((POST_ROWS, course_view.stream_cards), ([], []))
+
+    def test_stream_mixes_posts_and_new_work_for_one_course(self) -> None:
+        self._enroll_test_student()
+        now = datetime.now(timezone.utc)
+        for index in range(9):
+            POST_ROWS.append({"id": index + 1, "course_id": "seed-1", "body": f"Note {index}",
+                              "created_at": (now - timedelta(hours=index + 1)).isoformat()})
+        POST_ROWS.append({"id": 50, "course_id": "seed-2", "body": "Other class",
+                          "created_at": now.isoformat()})
+        self._seed_assignment("seed-1", "Sketch")["created_at"] = now.isoformat()
+        self._login("student", "student@example.com", "testpass")
+        self.app.views["DashboardView"].courses_frame.winfo_children()[0].invoke()
         course_view = self.app.views["CourseView"]
 
-        self.assertIs(course_view.materials_label.master, course_view.contrast_box)
-        self.assertIs(course_view.folder_list.master, course_view.contrast_box)
-        self.assertIs(course_view.folder_controls.master, course_view.contrast_box)
-        self.assertEqual(course_view.contrast_box.place_info(), {})
+        self.assertEqual(course_view.composer.winfo_manager(), "")
+        self.assertIn("Sketch", _label_texts(course_view.stream_cards[0]))
+        self.assertEqual(len(course_view.stream_cards), 8)
+        course_view._show_older()
+        self.assertEqual(len(course_view.stream_cards), 10)
+        self.assertNotIn("Other class", _label_texts(course_view.stream_list))
 
-        for panel in (course_view.left_contrast_box, course_view.contrast_box):
-            self.assertIsNotNone(getattr(panel, "_sketch", None))
-            self.assertEqual(panel.cget("border_color"), config.COLOR_BORDER)
+    def test_classwork_says_where_each_assignment_stands(self) -> None:
+        lab = self._teacher_course_with_hand_ins()
+        self._seed_assignment("course-1", "Old quiz", days=-3)
+        self._seed_assignment("course-1", "Essay", days=3)
+        self._login("teacher", "teacher@example.com", "teacherpass")
+        self.app.views["TeacherDashboardView"].courses_frame.winfo_children()[0].invoke()
+        course_view = self.app.views["CourseView"]
+        rows = course_view.assignment_buttons
+        self.assertEqual(rows["/Lab"].status_label.cget("text"),
+                         "1 of 2 handed in  |  1 to score")
+        self.assertEqual(rows["/Essay"].status_label.cget("text"), "0 of 2 handed in")
+        people = _label_texts(course_view.people_list)
+        self.assertIn("1 missing", people)
+        self.assertIn("2 missing", people)
 
-        left_grid = course_view.left_contrast_box.grid_info()
-        materials_grid = course_view.contrast_box.grid_info()
-        self.assertEqual(int(left_grid["row"]), 2)
-        self.assertEqual(int(left_grid["column"]), 0)
-        self.assertEqual(int(materials_grid["row"]), 2)
-        self.assertEqual(int(materials_grid["column"]), 1)
+        SUBMISSION_ROWS[0]["grade"] = 18
+        self.app.log_out()
+        self._login("student", "student@example.com", "testpass")
+        self.app.views["DashboardView"].courses_frame.winfo_children()[0].invoke()
+        states = {path: row.status_label.cget("text")
+                  for path, row in course_view.assignment_buttons.items()}
+        self.assertEqual(states, {"/Lab": "18/20", "/Old quiz": "Missing", "/Essay": "Assigned"})
+        self.assertEqual(lab["points"], 20)
+
+    def test_grades_button_opens_that_courses_gradebook(self) -> None:
+        self._enroll_test_student()
+        self._login("student", "student@example.com", "testpass")
+        dashboard = self.app.views["DashboardView"]
+        cards = dashboard.courses_frame.winfo_children()
+        next(c for c in cards if c.cget("text") == "Biology").invoke()
+        self.app.views["CourseView"].grades_btn.invoke()
+
+        self.assertEqual(self.app.current_view, "DashboardView")
+        self.assertEqual(dashboard.tab_frames["Grades"].winfo_manager(), "pack")
+        self.assertEqual(dashboard.grades_course_var.get(), "Biology")
+
+    def test_dashboard_tiles_open_what_they_count(self) -> None:
+        self._teacher_course_with_hand_ins()
+        self._login("teacher", "teacher@example.com", "teacherpass")
+        dashboard = self.app.views["TeacherDashboardView"]
+        self.assertEqual(dashboard.stat_numbers()["to_score"], 1)
+        self.assertIn("1 hand-in to score", dashboard.summary_label.cget("text"))
+        dashboard._open_stat("to_score")
+        self.assertEqual(dashboard.tab_frames["Grades"].winfo_manager(), "pack")
+        dashboard._open_stat("courses")
+        self.assertEqual(dashboard.course_actions.winfo_manager(), "pack")
+        dashboard._open_stat("upcoming")
+        self.assertEqual(self.app.current_view, "CalendarView")
 
     def _open_teacher_course(self, title: str = "Chemistry"):
         self._login("teacher", "teacher@example.com", "teacherpass")
@@ -1353,7 +1481,7 @@ class TestApplication(unittest.TestCase):
 
         course_view.folder_buttons["/Week 1"].invoke()
         self.assertIsNone(course_view.selected_folder)
-        self.assertEqual(course_view.folder_target_label.cget("text"), "Adds to Materials")
+        self.assertEqual(course_view.folder_target_label.cget("text"), "Click a folder to add inside it")
 
     def test_blank_folder_name_rejected(self) -> None:
         course_view = self._open_teacher_course()
@@ -1695,6 +1823,7 @@ class TestApplication(unittest.TestCase):
         pending = []
         self.app.run_in_background = lambda work, on_done: pending.append((work, on_done))
         study = self.app.views["StudyView"]
+        study._desk_of = None  # First visit
         study.open_for("DashboardView", is_teacher=False)
 
         self.assertTrue(study.pencil.winfo_manager())
@@ -1708,6 +1837,12 @@ class TestApplication(unittest.TestCase):
         self.assertEqual(study.coach_key(), "StudyView:student")  # Sets tab tour
         study.show_tab("Plans")
         self.assertEqual(study.coach_key(), "StudyView")
+
+        # Later visits refresh behind the finished desk
+        study.open_for("DashboardView", is_teacher=False)
+        self.assertEqual(len(pending), 1)
+        self.assertFalse(study.pencil.winfo_manager())
+        self.assertTrue(study.desk.winfo_manager())
 
     def test_study_lists_open_work_late_first(self) -> None:
         self._enroll_test_student()
@@ -1890,6 +2025,106 @@ class TestApplication(unittest.TestCase):
         self.assertEqual(form.pick_var.get(), "Test date")
         form.kind_radios["project"].invoke()
         self.assertEqual(form.pick_var.get(), "Due date")
+
+    def _open_student_course(self):
+        COURSE_ROWS["token-teacher-id"] = [
+            {"id": "course-1", "title": "Physics", "description": ""},
+            {"id": "course-2", "title": "Art", "description": ""},
+        ]
+        ENROLLMENTS.update({("course-1", "student-id"), ("course-2", "student-id")})
+        self._login("student", "student@example.com", "testpass")
+        cards = self.app.views["DashboardView"].courses_frame.winfo_children()
+        next(c for c in cards if c.cget("text") == "Physics").invoke()
+        return self.app.views["CourseView"]
+
+    def _seed_plan(self, title: str, course_id: str, days: int = 5,
+                   user: str = "token-student-id") -> None:
+        today = date.today()
+        STUDY_ROWS.append({
+            "id": len(STUDY_ROWS) + 1, "user": user, "title": title, "topic": "Forces",
+            "kind": "test", "start_date": today.isoformat(),
+            "due_date": (today + timedelta(days=days)).isoformat(),
+            "course_id": course_id, "courses": {"title": course_id}, "progress": {},
+            "materials": {"sessions": [{"title": "One", "mode": "learn", "tasks": []}]},
+        })
+
+    def test_course_page_links_to_my_plans_for_that_course(self) -> None:
+        self._seed_plan("Old quiz", "course-1", days=-3)
+        self._seed_plan("Forces test", "course-1")
+        self._seed_plan("Color wheel", "course-2")
+        self._seed_plan("Someone else's", "course-1", user="token-student-2")
+        course_view = self._open_student_course()
+        self.assertEqual([p.title for p in course_view.course_plans()],
+                         ["Forces test", "Old quiz"])
+        self.assertEqual(list(course_view.plan_rows), ["2", "1"])
+
+        course_view._open_plan(course_view.course_plans()[0])
+        page = self.app.views["StudyPlanView"]
+        self.assertEqual((self.app.current_view, page.plan.title),
+                         ("StudyPlanView", "Forces test"))
+        page.delete_btn.invoke()
+        page.delete_btn.invoke()
+        self.assertEqual(self.app.current_view, "CourseView")
+        self.assertEqual(list(course_view.plan_rows), ["1"])
+
+    def test_plan_made_from_a_course_comes_back_to_it(self) -> None:
+        course_view = self._open_student_course()
+        self.assertEqual(course_view.plan_rows, {})
+        course_view.new_plan_btn.invoke()
+        form = self.app.views["CreateStudyPlanView"]
+        self.assertEqual(form.course_var.get(), "Physics")
+        form.title_var.set("Forces")
+        form.topic_box.insert("1.0", "Newton's laws")
+        form.calendar.select(date.today() + timedelta(days=6), notify=True)
+        form.submit_btn.invoke()
+        self.app.views["StudyPlanView"].back_btn.invoke()
+        self.assertEqual(self.app.current_view, "CourseView")
+        self.assertEqual(len(course_view.plan_rows), 1)
+
+    def test_plan_list_failure_leaves_the_course_page_working(self) -> None:
+        down = SupabaseError("Couldn't reach the server.")
+        self._seed_assignment("course-1", "Lab")
+        with mock.patch("app.views.course_view.fetch_study_plans", side_effect=down):
+            course_view = self._open_student_course()
+        self.assertIn("reach the server", course_view.plans_message)
+        self.assertEqual(len(course_view.assignment_buttons), 1)
+
+    def test_plan_form_suggests_dates_from_the_linked_course(self) -> None:
+        lab = self._seed_assignment("course-1", "Lab", days=4)
+        done = self._seed_assignment("course-1", "Handed in", days=2)
+        self._seed_assignment("course-1", "Late", days=-2)
+        self._seed_assignment("course-2", "Collage", days=3)
+        SUBMISSION_ROWS.append({
+            "assignment_id": done["id"], "student_id": "student-id", "comment": "done",
+            "submitted_at": datetime.now(timezone.utc).isoformat(),
+        })
+        course_view = self._open_student_course()
+        course_view.new_plan_btn.invoke()
+        form = self.app.views["CreateStudyPlanView"]
+        due = datetime.fromisoformat(lab["due_at"]).astimezone().date()
+        self.assertEqual(list(form.idea_rows), [(due, "Lab")])
+
+        form._use_date(due)
+        self.assertEqual((form.due_date, form.calendar.selected), (due, due))
+        form.course_var.set("Art")
+        self.assertEqual([title for _day, title in form.idea_rows], ["Collage"])
+        form.course_var.set("All my courses")
+        self.assertEqual(form.idea_rows, {})
+        self.assertFalse(form.ideas_box.winfo_manager())
+
+    def test_late_course_reply_never_replaces_the_new_course(self) -> None:
+        self._seed_assignment("course-1", "Lab", days=4)
+        self._seed_assignment("course-2", "Collage", days=3)
+        course_view = self._open_student_course()
+        pending = []
+        self.app.run_in_background = lambda work, on_done: pending.append((work, on_done))
+        course_view.new_plan_btn.invoke()
+        form = self.app.views["CreateStudyPlanView"]
+        form.course_var.set("Art")
+        physics, art = pending
+        art[1](art[0](), None)
+        physics[1](physics[0](), None)
+        self.assertEqual([title for _day, title in form.idea_rows], ["Collage"])
 
     def test_study_engine_errors_show_on_the_form(self) -> None:
         _dashboard, study = self._open_study()
@@ -2497,11 +2732,9 @@ class TestApplication(unittest.TestCase):
         with mock.patch.object(settings, "current", settings.Settings()):
             self.app.set_setting("squiggles", False)
             self.app.set_setting("animations", False)
-            self.app.set_setting("page_wipe", False)
             saved = json.loads(config.SETTINGS_FILE.read_text(encoding="utf-8"))
-            self.assertEqual(saved, {"animations": False, "squiggles": False, "page_wipe": False,
+            self.assertEqual(saved, {"animations": False, "squiggles": False,
                                      "walkthrough": False})
-            self.assertFalse(self.app.menu_bar.choices["page_wipe"].get())
             self.assertFalse(self.app.menu_bar.choices["squiggles"].get())
 
             self.app.set_setting("walkthrough", True)
@@ -2509,6 +2742,82 @@ class TestApplication(unittest.TestCase):
             self.assertTrue(self.app.coach.active)
             self.app.coach.turn_off()
             self.assertFalse(settings.current.walkthrough)
+
+    def test_swap_holds_one_frame_until_the_page_is_painted(self) -> None:
+        animator, held = self.app.animator, []
+
+        class FakeStill:
+            def __init__(self, _app) -> None:
+                self.dropped = False
+                held.append(self)
+
+            def fits(self) -> bool:
+                return True
+
+            def begin(self, _morph) -> bool:
+                return False
+
+            def paint_below(self) -> None:
+                pass
+
+            def drop(self) -> None:
+                self.dropped = True
+
+        def broken() -> None:
+            raise ValueError
+
+        with mock.patch.object(sketch_module, "Still", FakeStill), \
+                mock.patch.object(self.app, "winfo_viewable", return_value=True):
+            animator.swap(lambda: None)
+            animator.swap(lambda: None)  # Joins the first swap
+            self.assertEqual(len(held), 1)
+            self.assertTrue(animator.swapping)
+            self._wait(lambda: not animator.swapping)
+            self.assertTrue(held[0].dropped)
+
+            # Failed change still lets go
+            with self.assertRaises(ValueError):
+                animator.swap(broken)
+            self._wait(lambda: not animator.swapping)
+            self.assertTrue(held[1].dropped)
+
+    def test_pages_are_built_on_first_use(self) -> None:
+        pages = self.app.views
+        self.assertIn("HomeView", pages)
+        self.assertNotIn("CalendarView", pages)
+        self.assertTrue(pages.known("CalendarView"))
+        self.assertFalse(pages.known("NoSuchView"))
+        built = pages["CalendarView"]
+        self.assertIs(pages["CalendarView"], built)
+
+    def test_clicked_card_grows_and_back_shrinks_it(self) -> None:
+        app = self.app
+        card = ((40, 60, 200, 120), "#112233", config.COLOR_BG)
+        app.current_view = "HomeView"
+        self.assertIsNone(app._morph_for("SignUpView"))
+
+        app._clicked = (card, time.monotonic())
+        grow = app._morph_for("SignUpView")()
+        self.assertEqual((grow.start, grow.start_color), (card[0], card[1]))
+
+        app.current_view = "SignUpView"
+        shrink = app._morph_for("HomeView")()
+        self.assertEqual((shrink.end, shrink.end_color), (card[0], card[1]))
+        # Old clicks explain nothing
+        app._clicked = (card, time.monotonic() - 5)
+        self.assertIsNone(app._morph_for("SignUpView"))
+
+    def test_new_outlines_start_fully_drawn(self) -> None:
+        with mock.patch.object(settings, "current", settings.Settings()):
+            self.app.show_view("HomeView")
+            button = ui.primary_button(self.app.views["HomeView"], "Go", lambda: None)
+            self.assertEqual(button._sketch.reveal, 1.0)
+
+    def _wait(self, ready) -> None:
+        end = time.monotonic() + 3
+        while not ready() and time.monotonic() < end:
+            self.app.update()
+            time.sleep(0.005)
 
     def test_tutorial_note_turns_walkthrough_on(self) -> None:
         with mock.patch.object(settings, "current", settings.Settings()):
@@ -2583,8 +2892,12 @@ class TestApplication(unittest.TestCase):
         with mock.patch.object(settings, "current", settings.Settings(animations=False)):
             self.app.set_setting("walkthrough", True)
             targets = [widget for widget, _title, _text in self.app.coach.steps]
-        self.assertIn(course_view.contrast_box, targets)
-        self.assertNotIn(course_view.add_students_btn, targets)  # Teacher only
+        self.assertIn(course_view.left_contrast_box, targets)
+        self.assertNotIn(course_view.composer, targets)  # Teacher only
+        course_view.show_tab("Classwork")
+        with mock.patch.object(settings, "current", settings.Settings(animations=False)):
+            self.app.coach.show_for(course_view.coach_key())
+            targets = [widget for widget, _title, _text in self.app.coach.steps]
         self.assertNotIn(course_view.folder_controls, targets)
 
     def test_empty_course_list_shows_picture_and_next_step(self) -> None:
@@ -2619,10 +2932,11 @@ class TestApplication(unittest.TestCase):
 
     def test_course_page_sums_up_the_course(self) -> None:
         course_view = self._open_teacher_course()
-        self.assertEqual(course_view.stats_label.cget("text"), "0 assignments  |  0 folders")
-        self.assertEqual(course_view.image_label.cget("text"), "C")
-        self._add_folder(course_view, "Week 1")
-        self.assertEqual(course_view.stats_label.cget("text"), "0 assignments  |  1 folder")
+        self.assertEqual(course_view.stats_label.cget("text"), "0 assignments  |  0 students")
+        ENROLLMENTS.add((course_view.course.id, "student-id"))
+        self._new_assignment(course_view, "Essay")
+        self.assertTrue(course_view.stats_label.cget("text").startswith(
+            "1 assignment  |  1 student  |  next due "))
 
     def test_calendar_page_counts_the_month(self) -> None:
         self._enroll_test_student()
@@ -3393,6 +3707,53 @@ class TestSupabaseClient(unittest.TestCase):
             urlopen.return_value.__enter__.return_value = io.BytesIO(b"[]")
             with self.assertRaises(SupabaseError):
                 supabase_client.fetch_profile("https://x.supabase.co", "key", "t", "u1")
+
+
+class TestAtOnce(unittest.TestCase):
+    def test_results_keep_their_order(self) -> None:
+        slow = lambda: time.sleep(0.05) or "slow"
+        self.assertEqual(at_once(slow, lambda: "quick"), ["slow", "quick"])
+
+    def test_calls_overlap(self) -> None:
+        meeting = threading.Barrier(3, timeout=5)
+        self.assertEqual(sorted(at_once(*[meeting.wait] * 3)), [0, 1, 2])
+
+    def test_first_failed_call_wins(self) -> None:
+        def fail(text: str, wait: float) -> None:
+            time.sleep(wait)
+            raise SupabaseError(text)
+
+        with self.assertRaisesRegex(SupabaseError, "first"):
+            at_once(lambda: 1, lambda: fail("first", 0.05), lambda: fail("second", 0))
+
+
+class TestTimeMark(unittest.TestCase):
+    def test_changes_when_a_due_time_passes(self) -> None:
+        now = datetime(2026, 3, 2, 10, 15).astimezone()
+        due = [now + timedelta(minutes=5), None]
+        mark = activity.time_mark(due, now)
+        self.assertEqual(mark, activity.time_mark(due, now + timedelta(minutes=1)))
+        self.assertNotEqual(mark, activity.time_mark(due, now + timedelta(minutes=5)))
+        self.assertNotEqual(mark, activity.time_mark(due, now + timedelta(hours=1)))
+
+    def test_changes_when_work_comes_within_a_week(self) -> None:
+        now = datetime(2026, 3, 2, 10, 15).astimezone()
+        due = [now + timedelta(days=7, minutes=5)]
+        self.assertNotEqual(activity.time_mark(due, now),
+                            activity.time_mark(due, now + timedelta(minutes=5)))
+
+
+class TestCramped(unittest.TestCase):
+    def test_changes_once_and_back(self) -> None:
+        changes: list[bool] = []
+        with mock.patch.object(ui.tk.Misc, "bind") as bind, \
+                mock.patch.object(ui, "scaling", return_value=1.25):
+            ui.on_cramped(mock.Mock(), 300, changes.append)
+            fit = bind.call_args.args[2]
+            # Real pixels, 1 before layout
+            for height in (1, 500, 370, 200, 380):
+                fit(mock.Mock(height=height))
+        self.assertEqual(changes, [True, False])
 
 
 class TestConfig(unittest.TestCase):

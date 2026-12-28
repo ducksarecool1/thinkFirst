@@ -56,7 +56,8 @@ class MonthCalendar(ctk.CTkFrame):
 
     def _nav_button(self, master, text: str, command) -> ctk.CTkButton:
         button = ctk.CTkButton(
-            master, text=text, width=32, height=30, command=command, font=config.FONT_BODY,
+            master, text=text, width=34, height=34, command=command,
+            font=(config.FONT_SANS_BOLD, 14, "bold"),
             fg_color="transparent", hover_color=config.COLOR_HOVER,
             text_color=config.COLOR_TEXT, border_width=0, border_color=config.COLOR_BORDER,
             corner_radius=10,
@@ -139,7 +140,9 @@ class MonthCalendar(ctk.CTkFrame):
             text_color=text_color,
             border_width=0,
             border_color=(
-                self.mark_colors.get(day, config.COLOR_ACCENT) if marked else config.COLOR_TEXT_MUTED
+                config.COLOR_ACCENT_DEEP if picked
+                else self.mark_colors.get(day, config.COLOR_ACCENT) if marked
+                else config.COLOR_TEXT_MUTED
             ),
             command=lambda d=day: self.select(d, notify=True),
         )

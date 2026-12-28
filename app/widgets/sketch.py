@@ -10,11 +10,14 @@ import tkinter.font as tkfont
 import weakref
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
+from contextlib import contextmanager
 
 import customtkinter as ctk
 from PIL import Image, ImageDraw, ImageTk
 
 from app import config, settings
+from app.widgets import unseen
+from app.widgets.still import Morph, Still, mix_colors as mix, paused
 
 BOIL_MS = 280
 # Warning, idle boil repaints every line, stalls 50 to 200 ms
@@ -23,16 +26,15 @@ BOIL_DRIFT = 0.45
 FRAME_MS = 16
 BOIL_FRAMES = 3
 DRAW_ON_MS = 300
-STAGGER_MS = 35
-STAGGER_CAP_MS = 320
+DRAW_NOW_MS = 250  # Longest wait for outlines
+SWAP_CAP_MS = 1200  # Longest hold of old frame
+FADE_MS = 150
+MORPH_MS = 320
 KICK_MS = 420
 HOVER_MS = 150
 HOVER_GROW = 0.4  # Hover line thickening
 HOVER_POLL_MS = 90
 PRESS_GROW = 0.5  # Click line thickening
-FADE_MS = 280
-FADE_CAP = 160  # Most labels faded per page
-ENTRANCE_CAP = 24  # Max lines drawn per page
 KICK_GAIN = 1.0
 STROKE_SPREAD = 0.8  # Extra wobble per stroke
 SUPERSAMPLE = 4  # Smooth-line supersample factor
@@ -59,11 +61,16 @@ def ease_out_expo(t: float) -> float:
     return 1.0 if t >= 1 else 1 - 2 ** (-10 * t)
 
 
-# Spring ease with overshoot
 def ease_out_cubic(t: float) -> float:
     return 1 - (1 - t) ** 3
 
 
+# Soft start, long settle
+def ease_in_out(t: float) -> float:
+    return 16 * t ** 5 if t < 0.35 else 1 - (1 - t) ** 3 * (1 - 16 * 0.35 ** 5) / 0.65 ** 3
+
+
+# Spring ease with overshoot
 def spring(t: float, damping: float = 6.5, frequency: float = 1.9) -> float:
     if t >= 1:
         return 1.0
@@ -109,13 +116,6 @@ def background_of(widget) -> str:
                 pass
         current = current.master
     return config.COLOR_BG
-
-
-def mix(color_a: str, color_b: str, amount: float) -> str:
-    amount = max(0.0, min(1.0, amount))
-    a = [int(color_a[i:i + 2], 16) for i in (1, 3, 5)]
-    b = [int(color_b[i:i + 2], 16) for i in (1, 3, 5)]
-    return "#" + "".join(f"{round(x + (y - x) * amount):02x}" for x, y in zip(a, b))
 
 
 # Font scaled like CTk
@@ -232,12 +232,15 @@ class Animator:
         self.visible: Callable[[object], bool] = lambda widget: True
         self._after: str | None = None
         self._last_boil = 0.0
-        self._burst_start = 0.0
-        self._burst_count = 0
+        self._ticked = 0.0
         self._render_queue: list["Stroke"] = []
         self._frame_deadline: float | None = None
         self._parked: set["Stroke"] = set()  # Waiting to be seen
-        self._unpark_pending = False
+        self._still: Still | None = None
+        self._swaps = 0
+        self._fading = False
+        self._find_morph: Callable[[], Morph | None] | None = None
+        self._resized: dict["SketchBorder", None] | None = None  # Set while a page settles
 
     # Tick out of SVG time
     def over_budget(self) -> bool:
@@ -251,7 +254,11 @@ class Animator:
             found = Animator(root)
             root._sketch_animator = found
             # Draw skipped lines when mapped
-            root.bind("<Map>", lambda _e: found.unpark_soon(), add="+")
+            # One call per burst, Tcl does the waiting
+            pending, unpark = f"::unpark{id(found)}", root.register(found.unpark)
+            root.tk.call("bind", root._w, "<Map>",
+                         f"+if {{![info exists {pending}]}} "
+                         f"{{set {pending} [after idle {{unset {pending}; {unpark}}}]}}")
         return found
 
     def register(self, item: "Drawable") -> None:
@@ -270,17 +277,7 @@ class Animator:
     def park(self, stroke: "Stroke") -> None:
         self._parked.add(stroke)
 
-    # Unpark once per Map burst
-    def unpark_soon(self) -> None:
-        if self._parked and not self._unpark_pending:
-            self._unpark_pending = True
-            try:
-                self.root.after_idle(self.unpark)
-            except tk.TclError:
-                self._unpark_pending = False
-
     def unpark(self) -> None:
-        self._unpark_pending = False
         if not self._parked:
             return
         parked, self._parked = self._parked, set()
@@ -327,34 +324,108 @@ class Animator:
     def cancel(self, key: object) -> None:
         self.tweens = [t for t in self.tweens if t["key"] != key]
 
-    def stagger(self) -> float:
-        now = time.monotonic()
-        if now - self._burst_start > 0.25:
-            self._burst_start = now
-            self._burst_count = 0
-        delay = min(self._burst_count * STAGGER_MS, STAGGER_CAP_MS)
-        self._burst_count += 1
-        return delay
+    @property
+    def busy(self) -> bool:
+        return self._still is not None or bool(self.tweens or self._render_queue)
 
-    # Draw on container lines
-    def play_entrance(self, container) -> None:
-        prefix = str(container) + "."
-        items = [item for item in self.live_items() if str(item.widget).startswith(prefix)]
-        items.sort(key=_screen_y)
-        bottom = self.root.winfo_rooty() + self.root.winfo_height()
-        index = 0
-        for item in items:
-            # Show unseen lines at once
-            if (item.entered or index >= ENTRANCE_CAP or _screen_y(item) > bottom
-                    or not _shown(item.widget)):
-                if item.reveal < 1.0:
-                    item.reveal = 1.0
-                    item.safe_redraw()
-                continue
-            item.draw_on(min(index * STAGGER_MS, STAGGER_CAP_MS))
-            index += 1
-        fade_in_text(container)
-        self.unpark()
+    @property
+    def swapping(self) -> bool:
+        return self._still is not None
+
+    # Hold old frame until painted, then blend
+    def swap(self, change: Callable[[], None],
+             morph: Callable[[], Morph | None] | None = None) -> None:
+        root = self.root
+        if self._fading:
+            self._fading = False
+            self._find_morph = None
+            self._still.hold()
+        if self._still is None and root.winfo_viewable():
+            self._still = Still(root)
+            self._find_morph = None
+        if morph is not None:
+            self._find_morph = morph
+        self._swaps += 1
+        try:
+            if self._still is None:
+                change()
+                return
+            with paused(getattr(root, "container", None)), self._settling():
+                change()
+                root.update_idletasks()
+            self.unpark()
+            deadline = time.monotonic() + DRAW_NOW_MS / 1000
+            while self._render_queue and time.monotonic() < deadline:
+                self._render_some()
+        finally:
+            if self._still is not None:
+                self._await_paint(self._swaps, time.monotonic() + SWAP_CAP_MS / 1000)
+
+    # Layout resizes widgets several times, draw outlines once
+    @contextmanager
+    def _settling(self):
+        if self._resized is not None:
+            yield
+            return
+        self._resized = {}
+        try:
+            yield
+        finally:
+            resized, self._resized = self._resized, None
+            for border in resized:
+                border.safe_redraw()
+
+    # Outline waits for the final size
+    def wait_for_size(self, border: "SketchBorder") -> bool:
+        if self._resized is None:
+            return False
+        self._resized[border] = None
+        return True
+
+    # Idle twice means painted
+    def _await_paint(self, swap: int, deadline: float, quiet: int = 0) -> None:
+        def check() -> None:
+            if swap != self._swaps or self._still is None:
+                return
+            calm = 0 if self._render_queue else quiet + 1
+            if not self._still.fits():
+                self._let_go()
+            elif calm > 1 or time.monotonic() > deadline:
+                self._blend(swap)
+            else:
+                self._still.paint_below()
+                self._await_paint(swap, deadline, calm)
+
+        self.root.after(FRAME_MS, lambda: self.root.after_idle(check))
+
+    def _let_go(self) -> None:
+        self._still.drop()
+        self._still = None
+        self._fading = False
+        self._find_morph = None
+
+    # Old frame turns into the new page
+    def _blend(self, swap: int) -> None:
+        still = self._still
+        morph = self._find_morph() if self._find_morph else None
+        if not settings.current.animations or not still.begin(morph):
+            self._let_go()
+            return
+        self._fading = True
+        length = (MORPH_MS if morph else FADE_MS) / 1000
+        started = time.monotonic()
+
+        def step() -> None:
+            if swap != self._swaps or self._still is not still:
+                return
+            progress = (time.monotonic() - started) / length
+            if progress >= 1 or not still.fits():
+                self._let_go()
+                return
+            still.show(ease_in_out(progress))
+            self.root.after(1, step)
+
+        step()
 
     # Redraw after settings change
     def refresh_all(self) -> None:
@@ -400,7 +471,8 @@ class Animator:
                 pass
             self._after = None
         if self.tweens or self._render_queue:
-            delay = FRAME_MS
+            # Count work toward the frame
+            delay = max(1, FRAME_MS - round(1000 * (time.monotonic() - self._ticked)))
         elif self._boiling():
             delay = BOIL_MS
         else:
@@ -412,7 +484,7 @@ class Animator:
 
     def _tick(self) -> None:
         self._after = None
-        now = time.monotonic()
+        now = self._ticked = time.monotonic()
         self._frame_deadline = now + FRAME_BUDGET_MS / 1000
         try:
             self._run_tick(now)
@@ -455,7 +527,6 @@ class Animator:
 class Drawable:
 
     boils = True
-    entered = False  # Drew on once already
 
     def __init__(self, widget) -> None:
         self.widget = widget
@@ -466,9 +537,6 @@ class Drawable:
         self._last_kick = 0.0
         self.animator = Animator.of(widget)
         self.animator.register(self)
-        # Hidden views wait
-        if settings.current.animations and self.animator.visible(widget):
-            self.draw_on(self.animator.stagger())
 
     def alive(self) -> bool:
         try:
@@ -486,7 +554,6 @@ class Drawable:
             pass
 
     def draw_on(self, delay_ms: float = 0) -> None:
-        self.entered = True
         if not settings.current.animations:
             self.reveal = 1.0
             self.safe_redraw()
@@ -618,15 +685,31 @@ def _render_piece(points: list[tuple[float, float]], color: str, width: float, c
     return image, x0, y0
 
 
+# Same curve as bspline, SVG does the splitting
+def _curve_segments(points: list[tuple[float, float]]) -> list[tuple]:
+    if len(points) < 3:
+        return [(points[0], points[0], points[-1])]
+    segments, start = [], points[0]
+    last = len(points) - 2
+    for i in range(1, last + 1):
+        bend, after = points[i], points[i + 1]
+        end = after if i == last else ((bend[0] + after[0]) / 2, (bend[1] + after[1]) / 2)
+        segments.append((start, bend, end))
+        start = end
+    return segments
+
+
 # SVG tile for one run
-def _svg_piece(points: list[tuple[float, float]], color: str, width: float):
+def _svg_piece(run: list[tuple], box: tuple, color: str, width: float):
     pad = width / 2 + 2
-    xs = [x for x, _y in points]
-    ys = [y for _x, y in points]
-    x0, y0 = math.floor(min(xs) - pad), math.floor(min(ys) - pad)
-    w = max(1, math.ceil(max(xs) + pad) - x0)
-    h = max(1, math.ceil(max(ys) + pad) - y0)
-    path = "M" + " L".join(f"{x - x0:.2f} {y - y0:.2f}" for x, y in points)
+    left, top, right, bottom = box
+    x0, y0 = math.floor(left - pad), math.floor(top - pad)
+    w = max(1, math.ceil(right + pad) - x0)
+    h = max(1, math.ceil(bottom + pad) - y0)
+    (sx, sy), _bend, _end = run[0]
+    path = f"M{sx - x0:.2f} {sy - y0:.2f}" + "".join([
+        f"Q{bx - x0:.2f} {by - y0:.2f} {ex - x0:.2f} {ey - y0:.2f}"
+        for _start, (bx, by), (ex, ey) in run])
     svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}">'
            f'<path d="{path}" stroke="{color}" stroke-width="{width:.2f}" fill="none" '
            'stroke-linecap="round" stroke-linejoin="round"/></svg>')
@@ -634,21 +717,27 @@ def _svg_piece(points: list[tuple[float, float]], color: str, width: float):
 
 
 def svg_stroke(canvas, coords: Sequence[float], color: str, width: float) -> list:
-    points = bspline(list(zip(coords[0::2], coords[1::2])))
-    pieces, run = [], [points[0]]
-    left = right = points[0][0]
-    top = bottom = points[0][1]
-    for point in points[1:]:
-        run.append(point)
-        left, right = min(left, point[0]), max(right, point[0])
-        top, bottom = min(top, point[1]), max(bottom, point[1])
+    pieces, run = [], []
+    left = top = math.inf
+    right = bottom = -math.inf
+    for segment in _curve_segments(list(zip(coords[0::2], coords[1::2]))):
+        if not run:
+            (left, top) = (right, bottom) = segment[0]
+        run.append(segment)
+        for x, y in segment[1:]:
+            if x < left:
+                left = x
+            elif x > right:
+                right = x
+            if y < top:
+                top = y
+            elif y > bottom:
+                bottom = y
         if right - left > RENDER_TILE or bottom - top > RENDER_TILE:
-            pieces.append(_svg_piece(run, color, width))
-            run = [point]
-            left = right = point[0]
-            top = bottom = point[1]
-    if len(run) > 1:
-        pieces.append(_svg_piece(run, color, width))
+            pieces.append(_svg_piece(run, (left, top, right, bottom), color, width))
+            run = []
+    if run:
+        pieces.append(_svg_piece(run, (left, top, right, bottom), color, width))
     return [(tk.PhotoImage(master=canvas, data=svg, format="svg"), x0, y0)
             for svg, x0, y0 in pieces]
 
@@ -683,6 +772,7 @@ class Stroke:
             state="hidden",
         )
         self.images: list[int] = []  # Image items per piece
+        self.dy = 0.0
         self.queued = False
         self._wanted: tuple | None = None
         self._wanted_still = False
@@ -709,6 +799,7 @@ class Stroke:
         # Render later when hidden
         if not svg_supported(self.canvas):
             self.canvas.coords(self.line, *coords)
+            self.canvas.move(self.line, 0, self.dy)
             self.canvas.itemconfigure(self.line, fill=color, width=width, state="normal")
             self._hide_images()
         if not self.queued:
@@ -758,7 +849,7 @@ class Stroke:
             self.canvas.tag_raise(item, self.line)
             self.images.append(item)
         for item, (photo, x0, y0) in zip(self.images, entry):
-            self.canvas.coords(item, x0, y0)
+            self.canvas.coords(item, x0, y0 + self.dy)
             self.canvas.itemconfigure(item, image=photo, state="normal")
         for item in self.images[len(entry):]:
             self.canvas.itemconfigure(item, image="", state="hidden")
@@ -768,6 +859,13 @@ class Stroke:
     def _hide_images(self) -> None:
         for item in self.images:
             self.canvas.itemconfigure(item, state="hidden")
+
+    def shift(self, dy: float) -> None:
+        if dy == self.dy:
+            return
+        for item in (self.line, *self.images):
+            self.canvas.move(item, 0, dy - self.dy)
+        self.dy = dy
 
 
 class SketchBorder(Drawable):
@@ -787,6 +885,8 @@ class SketchBorder(Drawable):
         focus_widget=None,
         hover: bool = False,
     ) -> None:
+        if isinstance(widget, (ctk.CTkFrame, ctk.CTkLabel)):
+            unseen.keep_canvas(widget)
         self.canvas = widget._canvas
         # Chunky, steadier pencil
         self.line_width = max(2.0, width * 1.35)
@@ -826,10 +926,15 @@ class SketchBorder(Drawable):
 
         widget.configure = configure
         self.safe_redraw()
+        # Refit face inside outline
+        face = getattr(widget, "_face", None)
+        if face is not None:
+            face.redraw()
 
     def _resized(self) -> None:
         self._samples = []
-        self.safe_redraw()
+        if not self.animator.wait_for_size(self):
+            self.safe_redraw()
 
     def _set_hover(self, hovered: bool) -> None:
         if hovered == self.hovered:
@@ -886,8 +991,10 @@ class SketchBorder(Drawable):
             color = self.color
         else:
             color = resolve_color(widget, widget.cget("border_color"))
-        if not color.startswith("#"):  # Transparent edge
+        if color == "transparent":
             color = background_of(widget)
+        elif not color.startswith("#"):  # Unset, CTk's named grey
+            color = config.COLOR_BORDER
         is_error = color == config.COLOR_ERROR
         if self.focused and self.focus_color and not is_error:
             color = self.focus_color
@@ -897,11 +1004,18 @@ class SketchBorder(Drawable):
             color = mix(color, background_of(widget), 0.55)
         return color
 
-    def _outline(self, width: int, height: int, scale: float):
-        # Room for peak wobble
+    # Room for peak wobble
+    def inset(self, scale: float) -> float:
         peak = self.base_amplitude * scale * (1 + KICK_GAIN)
         reach = peak * (1 + STROKE_SPREAD * (len(self.jitters) - 1))
-        inset = self.line_width * scale / 2 + reach + 1
+        return self.line_width * scale / 2 + reach + 1
+
+    def shift(self, dy: float) -> None:
+        for stroke in self.strokes:
+            stroke.shift(dy)
+
+    def _outline(self, width: int, height: int, scale: float):
+        inset = self.inset(scale)
         radius = self.radius if self.radius is not None else getattr(self.widget, "_corner_radius", 8)
         radius *= scale
         tail = self.tail * scale
@@ -933,62 +1047,6 @@ class SketchBorder(Drawable):
             width = self.line_width * scale * grow * (1 if index == 0 else 0.8)
             stroke.draw(coords, color, width, still)
             stroke.raise_()  # Keep above CTk drawing
-
-
-# Top edge for ordering
-def _shown(widget) -> bool:
-    try:
-        return bool(widget.winfo_ismapped())
-    except tk.TclError:
-        return False
-
-
-def _screen_y(item: Drawable) -> int:
-    try:
-        return item.widget.winfo_rooty()
-    except tk.TclError:
-        return 0
-
-
-def fade_in_text(container) -> None:
-    if not settings.current.animations:
-        return
-    labels = []
-    stack = [container]
-    while stack and len(labels) < FADE_CAP:
-        widget = stack.pop()
-        try:
-            stack.extend(reversed(widget.winfo_children()))
-        except tk.TclError:
-            continue
-        if isinstance(widget, ctk.CTkLabel) and widget.cget("text"):
-            labels.append(widget)
-    animator = Animator.of(container)
-    for index, label in enumerate(labels):
-        _fade_label(animator, label, min(index * 8, STAGGER_CAP_MS))
-
-
-def _fade_label(animator: Animator, label, delay_ms: float) -> None:
-    try:
-        if label.cget("state") == tk.DISABLED:
-            return
-        final = resolve_color(label, label.cget("text_color"))
-        back = background_of(label)
-        if not (isinstance(final, str) and final.startswith("#") and len(final) == 7
-                and back.startswith("#") and len(back) == 7):
-            return
-        inner = label._label  # Raw Tk label, no redraw
-        inner.configure(fg=mix(back, final, 0.15))
-    except (tk.TclError, ValueError, AttributeError):
-        return
-
-    def step(progress: float) -> None:
-        # Stop if code recoloured it
-        if resolve_color(label, label.cget("text_color")) != final:
-            return
-        inner.configure(fg=final if progress >= 1 else mix(back, final, 0.15 + 0.85 * progress))
-
-    animator.tween(FADE_MS, step, ease_out_expo, delay_ms, key=(id(label), "fade"))
 
 
 class SketchToggle(Drawable):
@@ -1080,7 +1138,8 @@ class SketchToggle(Drawable):
             loop = dot * 0.4
             mark = [(cx + loop * math.cos(a / 12 * math.tau), cy + loop * math.sin(a / 12 * math.tau))
                     for a in range(13)]
-            return resample(box, 3 * scale), resample(mark, 0.8 * scale), dot * 1.25
+            return (resample(box, 3 * scale, extra=4 * scale), resample(mark, 0.8 * scale),
+                    dot * 1.25)
         radius = min(6 * scale, size / 3)
         box = rounded_outline(x0 + inset, y0 + inset, x0 + size - inset, y0 + size - inset,
                               radius, 0, False)
@@ -1339,6 +1398,7 @@ def sketch_scrollbar(bar) -> "SketchScrollbar":
 
 
 def install_sketch_scrollbars() -> None:
+    unseen.install()
     # Warning, keep first init across reloads
     if not hasattr(ctk.CTkScrollbar, "_plain_init"):
         ctk.CTkScrollbar._plain_init = ctk.CTkScrollbar.__init__
@@ -1369,6 +1429,8 @@ def _quiet_draw(widget_class) -> None:
 
 
 def sketch(widget, **options) -> SketchBorder:
+    if isinstance(widget, (ctk.CTkFrame, ctk.CTkLabel)) and not hasattr(widget, "_face"):
+        CardFace(widget, lip=0)
     return SketchBorder(widget, **options)
 
 
@@ -1392,9 +1454,16 @@ def _rounded(x0: float, y0: float, x1: float, y1: float, r: float, steps: int = 
 
 # Face and lip under content
 class _Face:
-    def __init__(self, widget) -> None:
+    def __init__(self, widget, lip: float = LIP_PX) -> None:
         self.widget = widget
+        if isinstance(widget, (ctk.CTkFrame, ctk.CTkLabel)):
+            unseen.keep_canvas(widget)
         self.canvas = widget._canvas
+        self.lip = lip
+        widget._face = self
+        self._drawn: tuple | None = None
+        # Face covers CTk fill
+        self.canvas.delete("inner_parts", "border_parts")
         self.offset = 0.0  # 0 resting, 1 pressed flat
         self.hovered = False
         _after_ctk_draw(widget, self.redraw)
@@ -1410,34 +1479,46 @@ class _Face:
             w, h = c.winfo_width(), c.winfo_height()
         except tk.TclError:
             return
+        if w < 6 or h < 6:
+            return
         colors = self.colors()
-        if w < 6 or h < 6 or colors is None:
+        if colors is None:
+            c.delete("lip_shape", "face_shape")
+            self._drawn = None
             return
         face, lip_color = colors
         widget = self.widget
-        lip = widget._apply_widget_scaling(LIP_PX)
-        r = widget._apply_widget_scaling(widget._corner_radius)
-        off = self.offset * (lip - 1)
+        scale = widget._apply_widget_scaling(1)
+        lip = self.lip * scale
+        r = widget._corner_radius * scale
+        off = self.offset * max(0, lip - 1)
         bg = widget._apply_appearance_mode(widget._bg_color)
-        # Hide CTk's own fill
-        for item in c.find_withtag("inner_parts") + c.find_withtag("border_parts"):
-            options = {"fill": bg}
-            if c.type(item) in ("polygon", "rectangle", "oval", "arc"):
-                options["outline"] = bg
-            c.itemconfigure(item, **options)
-        shapes = (("lip_shape", _rounded(0, lip, w, h, r), lip_color),
-                  ("face_shape", _rounded(0, off, w, h - lip + off, r), face))
-        for tag, points, color in shapes:
+        # Outline covers the polygon's stair steps
+        border = getattr(widget, "_sketch", None)
+        edge = border.inset(scale) if border is not None else 0
+        bottom = h - max(edge, lip)
+        r = max(0, r - edge / 2)
+        if border is not None:
+            border.shift(off)
+        look = (w, h, face, lip_color, bg, lip, r, off, edge)
+        if look == self._drawn:
+            self.after_draw(face, off, lip)
+            return
+        self._drawn = look
+        shapes = [("face_shape", _rounded(edge + 0.5, edge + 0.5 + off, w - edge - 1,
+                                          bottom - 1 + off, r), face, face)]
+        if lip:
+            shapes.insert(0, ("lip_shape", _rounded(edge, edge + lip, w - edge, bottom + lip - 1, r),
+                              lip_color, mix(lip_color, bg, 0.5)))
+        for tag, points, color, rim in shapes:
             if c.find_withtag(tag):
                 c.coords(tag, *points)
-                c.itemconfigure(tag, fill=color)
+                c.itemconfigure(tag, fill=color, outline=rim)
             else:
-                c.create_polygon(*points, fill=color, outline="", tags=(tag,))
-        # Order matters, CTk parts under ours
+                c.create_polygon(*points, fill=color, outline=rim, tags=(tag,))
+        # Order matters, face under outline
         c.tag_lower("face_shape")
         c.tag_lower("lip_shape")
-        c.tag_lower("inner_parts")
-        c.tag_lower("border_parts")
         self.after_draw(face, off, lip)
 
     def after_draw(self, face: str, off: float, lip: float) -> None:
@@ -1447,7 +1528,7 @@ class _Face:
 class CardFace(_Face):
     def colors(self) -> tuple[str, str] | None:
         face = self.widget._apply_appearance_mode(self.widget._fg_color)
-        if face == "transparent" or not face.startswith("#"):
+        if not face.startswith("#"):
             return None
         return face, mix(face, config.COLOR_BG, 0.55)
 
@@ -1622,9 +1703,6 @@ class Squiggle(tk.Canvas):
         self.color = color
         self.drawable.safe_redraw()
 
-    def draw_on(self, delay_ms: float = 0) -> None:
-        self.drawable.draw_on(delay_ms)
-
     def _resize(self) -> None:
         self._samples = []
         self.drawable.safe_redraw()
@@ -1798,6 +1876,7 @@ ICONS: dict[str, list[list[tuple[float, float]]]] = {
                [(3, 11.5), (3, 17.5), (17, 17.5), (17, 11.5)]],
     "question": [_ring(10, 6.8, 5, 180, 250) + [(10, 13.2)], _ring(10, 17.3, 1.6)],
     "plus": [[(10, 3), (10, 17)], [(3, 10), (17, 10)]],
+    "down": [[(4, 7), (10, 13), (16, 7)]],
 }
 
 
@@ -1977,9 +2056,6 @@ class LogoMark(tk.Canvas):
         self.drawable = _CanvasDrawable(self, self._redraw)
         self.drawable.safe_redraw()
 
-    def draw_on(self, delay_ms: float = 0) -> None:
-        self.drawable.draw_on(delay_ms)
-
     def _redraw(self) -> None:
         samples = self._samples if settings.current.squiggles else resample(self._flat, 5 * self.scale)
         amplitude = self.drawable.amplitude(0.8 * self.scale)
@@ -2063,9 +2139,6 @@ class ArrowNote(tk.Canvas):
     def invoke(self) -> None:
         if self.command is not None:
             self.command()
-
-    def draw_on(self, delay_ms: float = 0) -> None:
-        self.drawable.draw_on(delay_ms)
 
     def _on_enter(self, _event=None) -> None:
         for item in self._texts:
@@ -2306,9 +2379,6 @@ class SketchHeading(ctk.CTkFrame):
             return self.label.cget("text")
         return super().cget(attribute_name)
 
-    def draw_on(self) -> None:
-        self.underline.draw_on()
-
 
 class TabBar(tk.Canvas):
 
@@ -2432,7 +2502,7 @@ class PencilLoader(tk.Canvas):
     LINE_END = 0.74
     FADE_START = 0.86
     CYCLE_MS = 2600
-    LEAST_MS = 1150  # Shortest time on screen
+    LEAST_MS = 350  # Shortest time on screen
     WORDLESS_CYCLE_MS = 1500
     IDLE_MS = 250  # Hidden recheck interval
     PENCIL = 44  # Pencil length px
@@ -2534,7 +2604,7 @@ class PencilLoader(tk.Canvas):
 
         def run() -> None:
             self._waiting = None
-            then()
+            self.animator.swap(then)
 
         self._waiting = self.after(round(left), run)
 

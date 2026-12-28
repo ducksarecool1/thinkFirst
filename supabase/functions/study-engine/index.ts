@@ -1,10 +1,9 @@
 // Warning, OpenRouter key stays server-side, needs OPENROUTER_API_KEY, OPENROUTER_MODEL optional
 
+import { chat, KeyProblem } from "./openrouter.ts";
 import { BOOKS, fetchPassage, readsBooks, shelfText } from "./readings.ts";
 import { skillsFor } from "./skills/index.ts";
 
-const OPENROUTER = "https://openrouter.ai/api/v1";
-const DEFAULT_MODEL = "openrouter/free";
 // Warning, 150 s wall limit
 const DEADLINE_MS = 135_000;
 const TRY_MS = 70_000;
@@ -32,6 +31,12 @@ function reply(body: unknown, status = 200): Response {
 }
 
 // Fixed user-facing error
+function engineFailure(error: unknown, message: string): Response {
+  return error instanceof KeyProblem
+    ? failure(error.userMessage, error.status === 429 ? 429 : 503)
+    : failure(message, 502);
+}
+
 function failure(message: string, status: number): Response {
   return reply({ error: message }, status);
 }
@@ -216,40 +221,27 @@ function instructions(plan: Plan, materials: string, part: Part): string {
 }
 
 // Schema in prompt too
-async function ask(
-  key: string,
+function ask(
   prompt: string,
   part: Part,
   useSchema: boolean,
+  tries: number,
   signal: AbortSignal,
 ): Promise<Response> {
-  return await fetch(`${OPENROUTER}/chat/completions`, {
-    method: "POST",
+  return chat({
+    name: part.name,
+    messages: [
+      {
+        role: "system",
+        content: `${skillsFor(part.name)}\n\n# Output\nOne JSON object matching this ` +
+          `schema: ${JSON.stringify(part.schema)}`,
+      },
+      { role: "user", content: prompt },
+    ],
+    schema: part.schema,
+    useSchema,
+    tries,
     signal,
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${key}`,
-      "X-Title": "ThinkFirst",
-    },
-    body: JSON.stringify({
-      model: Deno.env.get("OPENROUTER_MODEL") || DEFAULT_MODEL,
-      messages: [
-        {
-          role: "system",
-          content: `${skillsFor(part.name)}\n\n# Output\nOne JSON object matching this ` +
-            `schema: ${JSON.stringify(part.schema)}`,
-        },
-        { role: "user", content: prompt },
-      ],
-      ...(useSchema
-        ? {
-          response_format: {
-            type: "json_schema",
-            json_schema: { name: part.name, strict: true, schema: part.schema },
-          },
-        }
-        : {}),
-    }),
   });
 }
 
@@ -260,12 +252,12 @@ function readJson(text: string): Record<string, unknown> {
   return JSON.parse(text.slice(start, end + 1));
 }
 
-async function attempt(key: string, prompt: string, part: Part, signal: AbortSignal) {
-  let response = await ask(key, prompt, part, true, signal);
+async function attempt(prompt: string, part: Part, tries: number, signal: AbortSignal) {
+  let response = await ask(prompt, part, true, tries, signal);
   // On 400, retry without schema
   if (response.status === 400 || response.status === 404) {
     console.error("study-engine schema refused", part.name, response.status, await response.text());
-    response = await ask(key, prompt, part, false, signal);
+    response = await ask(prompt, part, false, tries, signal);
   }
   if (!response.ok) {
     throw new Error(`${part.name} ${response.status}: ${await response.text()}`);
@@ -281,31 +273,31 @@ async function attempt(key: string, prompt: string, part: Part, signal: AbortSig
 }
 
 // Retry on another model
-async function write(key: string, prompt: string, part: Part, deadline: number) {
+async function write(prompt: string, part: Part, deadline: number) {
   for (let tries = 1; ; tries++) {
     const left = deadline - Date.now();
     const started = Date.now();
     try {
       const { json, model } = await attempt(
-        key, prompt, part, AbortSignal.timeout(Math.min(TRY_MS, left)),
+        prompt, part, tries, AbortSignal.timeout(Math.min(TRY_MS, left)),
       );
       console.log(`study-engine ${part.name} ${model} ${Date.now() - started}ms try ${tries}`);
       return json;
     } catch (error) {
       console.error(`study-engine ${part.name} try ${tries} after ${Date.now() - started}ms`, error);
-      if (tries >= 2 || deadline - Date.now() < 15_000) throw error;
+      if (error instanceof KeyProblem || tries >= 2 || deadline - Date.now() < 15_000) throw error;
     }
   }
 }
 
 // Reading passage with questions
 async function reading(
-  key: string, plan: Plan, materials: string, deadline: number,
+  plan: Plan, materials: string, deadline: number,
 ): Promise<unknown[]> {
   if (!readsBooks(`${plan.title} ${plan.topic} ${materials.slice(0, 200)}`, materials)) return [];
   const about = `A student is preparing for "${plan.title}". What it covers, in their words: ` +
     plan.topic;
-  const pick = await write(key, [
+  const pick = await write([
     about,
     "",
     "Pick one work from the shelf for them to practise reading with. Give:",
@@ -341,7 +333,7 @@ async function reading(
   if (deadline - Date.now() < 15_000) return [made];
   // Keep passage without questions
   try {
-    const asked = await write(key, [
+    const asked = await write([
       about,
       "",
       `Write 5 multiple choice questions on this passage from ${book.title} by ${book.author}.`,
@@ -362,16 +354,14 @@ async function reading(
 }
 
 async function generate(plan: Plan, materials: string): Promise<unknown> {
-  const key = Deno.env.get("OPENROUTER_API_KEY");
-  if (!key) throw new Error("OPENROUTER_API_KEY is not set");
   const deadline = Date.now() + DEADLINE_MS;
   const list = parts(plan);
-  const passages = reading(key, plan, materials, deadline).catch((error) => {
+  const passages = reading(plan, materials, deadline).catch((error) => {
     console.error("study-engine reading skipped", error);
     return [] as unknown[];
   });
   const settled = await Promise.allSettled(
-    list.map((part) => write(key, instructions(plan, materials, part), part, deadline)),
+    list.map((part) => write(instructions(plan, materials, part), part, deadline)),
   );
 
   // Keep finished parts
@@ -483,8 +473,6 @@ function askPrompt(ask: Ask, materials: string, focus: string, count: number): s
 }
 
 async function newQuestions(ask: Ask, materials: string): Promise<unknown> {
-  const key = Deno.env.get("OPENROUTER_API_KEY");
-  if (!key) throw new Error("OPENROUTER_API_KEY is not set");
   const deadline = Date.now() + DEADLINE_MS;
   const first = Math.ceil(ask.count / 2);
   // Write two halves at once
@@ -500,7 +488,7 @@ async function newQuestions(ask: Ask, materials: string): Promise<unknown> {
       schema: shape({ practice_test: { type: "array", items: QUESTION } }),
       brief: "",
     };
-    return write(key, askPrompt(ask, materials, focuses[i], count), part, deadline);
+    return write(askPrompt(ask, materials, focuses[i], count), part, deadline);
   }));
   const questions: unknown[] = [];
   for (const outcome of settled) {
@@ -511,7 +499,10 @@ async function newQuestions(ask: Ask, materials: string): Promise<unknown> {
     const got = (outcome.value as Record<string, unknown>).practice_test;
     if (Array.isArray(got)) questions.push(...got);
   }
-  if (!questions.length) throw new Error("no questions written");
+  if (!questions.length) {
+    const failed = settled.find((o) => o.status === "rejected") as PromiseRejectedResult | undefined;
+    throw failed?.reason ?? new Error("no questions written");
+  }
   return { practice_test: questions };
 }
 
@@ -538,7 +529,7 @@ Deno.serve(async (req) => {
       return reply(await newQuestions(ask, await courseMaterials(ask, auth)));
     } catch (error) {
       console.error("study-engine questions", error); // Details stay in logs
-      return failure("The study engine couldn't write new questions right now. Try again in a minute.", 502);
+      return engineFailure(error, "The study engine couldn't write new questions right now. Try again in a minute.");
     }
   }
   const plan = readPlan(body);
@@ -548,6 +539,6 @@ Deno.serve(async (req) => {
     return reply(await generate(plan, materials));
   } catch (error) {
     console.error("study-engine", error); // Details stay in logs
-    return failure("The study engine couldn't make materials right now. Try again in a minute.", 502);
+    return engineFailure(error, "The study engine couldn't make materials right now. Try again in a minute.");
   }
 });

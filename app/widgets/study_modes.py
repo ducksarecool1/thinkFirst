@@ -363,7 +363,7 @@ class LearnPanel(ctk.CTkFrame):
         self.box.pack(fill="both", expand=True, pady=(10, 0))
         # Scroll long questions
         self.inner = ui.scrollable(self.box)
-        self.inner.pack(fill="both", expand=True, padx=6, pady=6)
+        self.inner.pack(fill="both", expand=True, padx=12, pady=10)
         self.kind_label = ctk.CTkLabel(self.inner, text="", font=config.FONT_SMALL,
                                        text_color=config.COLOR_TEXT_MUTED)
         self.kind_label.pack(anchor="w", padx=22, pady=(14, 0))

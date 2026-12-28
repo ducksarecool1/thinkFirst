@@ -101,16 +101,17 @@ class SetsTab:
         library = self.library_bar = ctk.CTkFrame(tab, fg_color="transparent")
         library.pack(fill="x", pady=(0, 8))
         ctk.CTkLabel(library, text="Library", font=config.FONT_HEADING,
-                     text_color=config.COLOR_TEXT, anchor="w").pack(side="left")
+                     text_color=config.COLOR_TEXT, anchor="w").grid(row=0, column=0, sticky="w")
+        library.columnconfigure(1, weight=1)
         # Warning, textvariable hides CTk placeholder
         self.search_entry = ctk.CTkEntry(
             library, width=200, height=38, corner_radius=config.RADIUS_FIELD,
             placeholder_text="Search your sets", font=config.FONT_BODY,
-            fg_color=config.COLOR_BLUE_DEEP, border_color=config.COLOR_BORDER, border_width=0,
-            text_color=config.COLOR_TEXT, placeholder_text_color=config.COLOR_TEXT_MUTED)
+            fg_color=config.COLOR_BLUE_DEEP, border_color=config.COLOR_BORDER,
+            border_width=ui.FIELD_INSET, text_color=config.COLOR_TEXT, placeholder_text_color=config.COLOR_TEXT_MUTED)
         sketch(self.search_entry, width=1.4, focus_color=config.COLOR_ACCENT,
                focus_widget=self.search_entry._entry)
-        self.search_entry.pack(side="right", anchor="n")
+        self.search_entry.grid(row=0, column=2, sticky="ne")
         self.search_entry.bind("<KeyRelease>", lambda _e: self._fill_library(), add="+")
 
         self.filter_var = tk.StringVar(value=LIBRARY_FILTERS[0])
@@ -127,7 +128,8 @@ class SetsTab:
             self.filter_chips[name] = chip
         self.filter_var.trace_add("write", lambda *_a: self._on_filter())
         self._paint_filters()
-        self.filter_switch.pack(side="left", padx=(16, 0), pady=(6, 0))
+        self.filter_switch.grid(row=0, column=1, sticky="w", padx=(16, 0), pady=(6, 0))
+        ui.on_cramped(library, 640, self._drop_filters, side="width")
         self.library_body = ui.scrollable(tab)
         self.library_body._parent_frame.pack(fill="both", expand=True)
         self.library_fill = ui.fill_under(
@@ -148,6 +150,12 @@ class SetsTab:
         self._flow_library = {grid: ui.flow(grid, 200, (4, 3, 2, 1))
                               for grid in (self.mine_grid, self.shared_grid)}
         self.set_cards: dict[str, ctk.CTkFrame] = {}
+
+    # Chips under the title when narrow
+    def _drop_filters(self, narrow: bool) -> None:
+        self.filter_switch.grid_configure(row=int(narrow), column=0 if narrow else 1,
+                                          columnspan=3 if narrow else 1,
+                                          padx=(0 if narrow else 16, 0))
 
     # Chip colours follow filter
     def _paint_filters(self) -> None:
@@ -180,7 +188,7 @@ class SetsTab:
         mark_icon = SketchIcon(badge, mark, size=28, color=config.COLOR_ACCENT, width=2.2)
         mark_icon.place(relx=0.5, rely=0.5, anchor="center")
         words = ctk.CTkFrame(tile, fg_color="transparent")
-        words.pack(side="left", fill="x", expand=True, pady=10)
+        words.pack(side="left", fill="x", expand=True, padx=(0, 14), pady=10)
         labels = [
             ctk.CTkLabel(words, text=title, font=(config.FONT_SANS_BOLD, 14, "bold"),
                          text_color=config.COLOR_TEXT, anchor="w", height=18),
@@ -485,10 +493,11 @@ class SetsTab:
         card = ctk.CTkFrame(master, height=LIBRARY_CARD_HEIGHT, fg_color=config.COLOR_BLUE,
                             corner_radius=16, border_width=0, border_color=config.COLOR_BORDER,
                             cursor="hand2")
+        card_face(card)
         sketch(card, width=1.2, hover=True, hover_color=config.COLOR_ACCENT)
         card.pack_propagate(False)
         due = sum(1 for p in self.item_progress if p.set_id == study_set.id and p.is_due(now))
-        owner = "You" if study_set.owned_by(self._user_id()) else "Shared with your class"
+        owner = "You" if study_set.owned_by(self._user_id()) else "Shared"
         kind = SOURCE_KINDS.get(study_set.source_kind, "")
         tag = ctk.CTkLabel(card, text=f" {kind.upper()} " if kind else "", height=18,
                            corner_radius=6, fg_color=config.COLOR_BLUE_DEEP if kind else "transparent",
@@ -511,7 +520,7 @@ class SetsTab:
         bar.set(share)
         bar.pack(side="bottom", fill="x", padx=16, pady=(0, 14))
         caption = ui.SplitLabel(
-            card, text=f"{share * 100:.0f}% mastered" + (f"  |  {due} to review" if due else ""),
+            card, text=f"{share * 100:.0f}% mastered" + (f"  |  {due} due" if due else ""),
             font=config.FONT_SMALL, anchor="w", height=16,
             text_color=config.COLOR_ACCENT_SOFT if due else config.COLOR_TEXT_MUTED)
         caption.pack(side="bottom", anchor="w", padx=16, pady=(0, 4))
@@ -526,6 +535,7 @@ class SetsTab:
         row = ctk.CTkFrame(self.assigned_list, fg_color=config.COLOR_BLUE_MID,
                            corner_radius=14, border_width=0, border_color=STATUS_COLORS[status],
                            cursor="hand2")
+        card_face(row)
         sketch(row, width=1.3, hover=True, hover_color=config.COLOR_ACCENT)
         row.pack(fill="x", pady=4)
         # Order matters, chip keeps its width

@@ -6,7 +6,6 @@ from app import config, saved_session, settings
 from app.services import SupabaseError, fetch_profile, refresh_session, sign_in
 from app.views.base_view import BaseView
 from app.widgets import ui
-from app.widgets.curtain import redraw_area
 from app.widgets.sketch import (
     ArrowNote, LogoMark, RichText, SketchSwitch, WavyDivider, hop, sketch,
 )
@@ -184,11 +183,9 @@ class HomeView(BaseView):
             hidden.pack_forget()
             shown.pack(fill="both", expand=True)
 
+        self.app.animator.swap(change)
         if self.app.current_view == "HomeView":
-            redraw_area(self, change, entrance=shown, back=step == "choose")
             self.app.refresh_chrome()
-        else:
-            change()
         if step == "login":
             self.email_entry.focus_set()
 

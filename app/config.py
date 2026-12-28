@@ -3,7 +3,7 @@ from pathlib import Path
 
 APP_NAME = "ThinkFirst"
 WINDOW_SIZE = (1240, 780)
-MIN_SIZE = (940, 620)
+MIN_SIZE = (1080, 620)
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 ASSETS_DIR = BASE_DIR / "assets"

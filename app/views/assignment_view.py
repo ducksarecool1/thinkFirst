@@ -31,10 +31,11 @@ from app.services import (
     save_submission,
     upload_submission_file,
 )
+from app.services.at_once import at_once
 from app.views.base_view import BaseView
 from app.widgets import ui
 
-NO_FOLDER = "Materials (no folder)"
+NO_FOLDER = "No folder"
 COMMENT_HEIGHT = 80
 ICON_SIZE = (40, 40)
 
@@ -82,6 +83,7 @@ class AssignmentView(BaseView):
         self.panel_heading.pack(anchor="w", padx=22, pady=(12, 0))
         self.panel_message = ui.body_label(self.panel, muted=True, wraplength=680)
         self.panel_message.pack(anchor="w", padx=22, pady=(0, 6))
+        ui.wrap_to(self.panel_message, self.panel, 48)
         self.pencil = ui.loader(self.panel, "Opening the dropbox", small=True)
 
         self.dropbox_list = ui.scrollable(self.panel)
@@ -170,14 +172,14 @@ class AssignmentView(BaseView):
         if self.is_teacher:
             def work() -> tuple:
                 url, key = config.SUPABASE_URL, config.SUPABASE_ANON_KEY
-                rows = fetch_submissions(url, key, token, assignment.id)
-                students = fetch_students(url, key, token)
-                enrolled = fetch_enrolled_student_ids(url, key, token, assignment.course_id)
-                folders = None
                 # Stand-in course, no folders
-                if course is not None and not course.folders:
-                    folders = fetch_folders(url, key, token, assignment.course_id)
-                return rows, students, enrolled, folders
+                bare = course is not None and not course.folders
+                return tuple(at_once(
+                    lambda: fetch_submissions(url, key, token, assignment.id),
+                    lambda: fetch_students(url, key, token),
+                    lambda: fetch_enrolled_student_ids(url, key, token, assignment.course_id),
+                    lambda: (fetch_folders(url, key, token, assignment.course_id) if bare
+                             else None)))
 
             self.app.run_in_background(
                 work, lambda result, error: self._on_dropbox_loaded(load_id, result, error)
@@ -402,7 +404,7 @@ class AssignmentView(BaseView):
                 self._fill_folder_menu()
                 return
             assignment.folder_id = folder_id
-            where = label if folder else "Materials"
+            where = label if folder else "Classwork"
             self.app.set_status(f"Moved {assignment.title} to {where}")
 
         self.app.run_in_background(

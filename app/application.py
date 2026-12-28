@@ -1,6 +1,7 @@
 import ctypes
 import sys
 import threading
+import time
 import tkinter as tk
 import traceback
 from collections.abc import Callable
@@ -8,6 +9,8 @@ from tkinter import messagebox
 from typing import Any
 
 import customtkinter as ctk
+from customtkinter.windows.widgets.appearance_mode import AppearanceModeTracker
+from customtkinter.windows.widgets.scaling import ScalingTracker
 
 from app import __version__, config, saved_session, settings
 from app.menu import MenuBar
@@ -35,21 +38,71 @@ from app.views import (
 from app.views.base_view import BaseView
 from app.widgets import StatusBar, ui
 from app.notes import NotesStore
-from app.widgets.coach import Coach
+from app.widgets.coach import WINDOW_ONLY, Coach
 from app.widgets.toast import ReminderClock
-from app.widgets.curtain import changing, redraw_area, track_clicks
-from app.widgets.sketch import Animator, LogoMark, scaling
+from app.widgets.sketch import (
+    Animator, LogoMark, background_of, resolve_color, scaling, sketch,
+)
+from app.widgets.still import Morph, idle_ms
 
 LOGO_HEIGHT = 54
-TASK_POLL_MS = 50
+TASK_POLL_MS = 15
+CLICK_FRESH = 0.9  # Seconds a click explains a page
+WARM_AFTER_MS = 1500  # Pause before building pages
+
+VIEWS = (
+    HomeView,
+    SignUpView,
+    VerifyEmailView,
+    DashboardView,
+    TeacherDashboardView,
+    CreateCourseView,
+    CourseView,
+    AddStudentView,
+    CreateAssignmentView,
+    AssignmentView,
+    CalendarView,
+    StudyView,
+    StudyPlanView,
+    CreateStudyPlanView,
+    CreateStudySetView,
+    StudySetView,
+    StudyAssignView,
+    StudyAnalyticsView,
+)
+# Likely next pages, likeliest first
+WARM = ("CourseView", "StudySetView", "StudyPlanView", "AssignmentView", "CreateStudySetView",
+        "CreateStudyPlanView")
+
+
+# Pages built on first use
+class Pages(dict):
+    def __init__(self, app: "Application", classes: tuple[type[BaseView], ...]) -> None:
+        super().__init__()
+        self.app = app
+        self.classes = {cls.__name__: cls for cls in classes}
+
+    def __missing__(self, name: str) -> BaseView:
+        view = self[name] = self.classes[name](self.app.container, self.app)
+        return view
+
+    def known(self, name: str) -> bool:
+        return name in self.classes
 
 
 class Application(ctk.CTk):
     def __init__(self) -> None:
+        # Always dark, so rarely check the system theme
+        AppearanceModeTracker.update_loop_interval = 60_000
+        ScalingTracker.update_loop_interval = 500
         ctk.set_appearance_mode("dark")
         ctk.set_default_color_theme("blue")
         ctk.ThemeManager.theme["CTkFont"]["family"] = config.FONT_SANS
         super().__init__(fg_color=config.COLOR_BG)
+        # Every child fires the window's own bindings, this tag stays quiet
+        self.unbind("<Configure>")
+        self.bindtags((WINDOW_ONLY, *self.bindtags()))
+        self.bind_class(WINDOW_ONLY, "<Configure>", self._update_dimensions_event)
         self.title(config.APP_NAME)
         self._set_icon()
         self.geometry(self._start_size())
@@ -57,13 +110,11 @@ class Application(ctk.CTk):
         self.protocol("WM_DELETE_WINDOW", self.on_close)
 
         self.current_view: str | None = None
-        self._trail: list[str] = []  # Recent views for direction
         self.animator = Animator.of(self)
         self.animator.visible = self._on_screen
-        track_clicks(self)
 
         self.menu_bar = MenuBar(self)
-        self.configure(menu=self.menu_bar)
+        self.menu_bar.pack(side="top", fill="x")
 
         self.header = ctk.CTkFrame(self, fg_color="transparent")
         self.header.pack(side="top", fill="x", padx=config.PADDING * 2, pady=(12, 0))
@@ -74,15 +125,14 @@ class Application(ctk.CTk):
         self.logout_btn.pack(side="right")
         # Profile chip, avatar and name
         self.profile_chip = ctk.CTkFrame(self.account_bar, fg_color=config.COLOR_BLUE_DEEP,
-                                         corner_radius=21, height=42)
+                                         corner_radius=21, height=42, border_width=0,
+                                         border_color=config.COLOR_BORDER)
+        sketch(self.profile_chip, width=1.2)
         self.profile_chip.pack(side="right", padx=(0, 12))
-        self.avatar = ctk.CTkLabel(self.profile_chip, text="", width=30, height=30,
-                                   corner_radius=15, fg_color=config.COLOR_ACCENT,
-                                   text_color=config.COLOR_ON_ACCENT,
-                                   font=(config.FONT_SANS_BOLD, 15, "bold"))
-        self.avatar.pack(side="left", padx=(6, 8), pady=6)
+        self.avatar = ui.Avatar(self.profile_chip)
+        self.avatar.pack(side="left", padx=(12, 8), pady=7)
         self.account_label = ui.body_label(self.profile_chip, muted=True)
-        self.account_label.pack(side="left", padx=(0, 16))
+        self.account_label.pack(side="left", padx=(0, 18))
 
         self.container = ctk.CTkFrame(self, fg_color="transparent")
         self.container.pack(fill="both", expand=True)
@@ -98,28 +148,13 @@ class Application(ctk.CTk):
         # Last dashboard shown
         self.home_dashboard = "DashboardView"
         self.notes_store = NotesStore()
+        self._jobs: list[tuple[threading.Thread, Callable[[], None]]] = []
+        self._polling = False
+        self._clicked: tuple | None = None  # Spot and time
+        self._opened: dict[str, tuple] = {}  # Page, origin and spot
+        self.bind_all("<ButtonPress-1>", self._note_click, add="+")
 
-        self.views: dict[str, BaseView] = {}
-        self._register_views(
-            HomeView,
-            SignUpView,
-            VerifyEmailView,
-            DashboardView,
-            TeacherDashboardView,
-            CreateCourseView,
-            CourseView,
-            AddStudentView,
-            CreateAssignmentView,
-            AssignmentView,
-            CalendarView,
-            StudyView,
-            StudyPlanView,
-            CreateStudyPlanView,
-            CreateStudySetView,
-            StudySetView,
-            StudyAssignView,
-            StudyAnalyticsView,
-        )
+        self.views = Pages(self, VIEWS)
 
         self.coach = Coach(self)
         self.reminders = ReminderClock(self, self.notes_store, self.open_notes)
@@ -153,10 +188,27 @@ class Application(ctk.CTk):
         except (AttributeError, tk.TclError):
             pass
 
-    def _register_views(self, *view_classes: type[BaseView]) -> None:
-        for view_cls in view_classes:
-            view = view_cls(self.container, self)
-            self.views[view_cls.__name__] = view
+    # Get likely pages ready while nobody is typing or clicking
+    def _warm_pages(self) -> None:
+        likely = (self.home_dashboard, *WARM)
+        waiting = [n for n in likely if n not in self.views or not self.views[n].winfo_manager()]
+        if not waiting or not self.session:
+            return
+        if idle_ms() >= WARM_AFTER_MS and not self.animator.busy:
+            name = waiting[0]
+            # Build and layout in separate pauses
+            if name not in self.views:
+                self.views[name]
+            else:
+                self._lay_behind(self.views[name])
+        self.after(WARM_AFTER_MS // 3, self._warm_pages)
+
+    def _lay_behind(self, view: BaseView) -> None:
+        pad = round(config.PADDING * scaling(self))
+        tk.Place.place_configure(view, x=pad, y=pad,
+                                 width=self.container.winfo_width() - 2 * pad,
+                                 height=self.container.winfo_height() - 2 * pad)
+        view.lower(self.backdrop)
 
     # Resize open page, freeze hidden
     def _lay_out(self, view: BaseView) -> None:
@@ -171,11 +223,55 @@ class Application(ctk.CTk):
             tk.Place.place_configure(view, x=pad, y=pad, relwidth=1, relheight=1,
                                      width=-2 * pad, height=-2 * pad)
 
+    # Place, face and page colour of an element
+    def _spot(self, widget) -> tuple:
+        box = (widget.winfo_rootx() - self.winfo_rootx(),
+               widget.winfo_rooty() - self.winfo_rooty(),
+               widget.winfo_width(), widget.winfo_height())
+        page = background_of(widget.master)
+        face = widget.cget("fg_color")
+        face = page if face == "transparent" else resolve_color(widget, face)
+        return box, face, page
+
+    # Remember the card or button under a click
+    def _note_click(self, event) -> None:
+        self._clicked = None
+        widget = event.widget
+        while isinstance(widget, tk.Misc) and widget is not self.container:
+            if hasattr(widget, "_sketch") and isinstance(widget, ctk.CTkBaseClass):
+                # Whole panels aren't buttons
+                if widget.winfo_height() < self.container.winfo_height() / 2:
+                    self._clicked = (self._spot(widget), time.monotonic())
+                return
+            widget = widget.master
+
+    # Clicked card grows, Back shrinks it again
+    def _morph_for(self, name: str) -> Callable[[], Morph | None] | None:
+        size = (self.winfo_width(), self.winfo_height())
+        left = self.current_view
+        clicked, self._clicked = self._clicked, None
+        origin, spot, old_size = self._opened.get(left or "", (None, None, None))
+        if not left or left == name:
+            return None
+        if origin == name:
+            del self._opened[left]
+            if old_size != size:
+                return None
+            start = self._spot(self.views[left].morph_target())
+            return lambda: self._morph(start, spot)
+        if clicked is None or time.monotonic() - clicked[1] > CLICK_FRESH:
+            return None
+        start = clicked[0]
+        self._opened[name] = (left, start, size)
+        return lambda: self._morph(start, self._spot(self.views[name].morph_target()))
+
+    def _morph(self, start: tuple, end: tuple) -> Morph:
+        return Morph(start[0], end[0], start[1], end[1], start[2], end[2],
+                     config.RADIUS_CARD * scaling(self))
+
     def show_view(self, name: str) -> None:
         view = self.views[name]
-        same = self.current_view == name
-        back = len(self._trail) > 1 and self._trail[-2] == name
-        self._trail = self._trail[:-1] if back else (self._trail + [name])[-12:]
+        morph = self._morph_for(name)
 
         def change() -> None:
             self.current_view = name
@@ -185,13 +281,7 @@ class Application(ctk.CTk):
             view.tkraise()
             self.refresh_chrome()
 
-        if same:
-            change()
-            self.animator.play_entrance(view)
-            return
-        # Redraw all when logo toggles
-        moves = bool(self.header.winfo_manager()) != view.show_header()
-        redraw_area(self if moves else self.container, change, entrance=view, back=back, grow=True)
+        self.animator.swap(change, morph)
 
     # Show header and account bar
     def refresh_chrome(self) -> None:
@@ -200,12 +290,11 @@ class Application(ctk.CTk):
         if wants_header and not self.header.winfo_manager():
             self.header.pack(side="top", fill="x", padx=config.PADDING * 2, pady=(12, 0),
                              before=self.container)
-            self.logo.draw_on()
         elif not wants_header and self.header.winfo_manager():
             self.header.pack_forget()
         if self.session and self.current_user:
             self.account_label.configure(text=f"Signed in as {self.current_user}")
-            self.avatar.configure(text=self.current_user[:1].upper())
+            self.avatar.show(self.current_user)
             if not self.account_bar.winfo_manager():
                 self.account_bar.pack(side="right", anchor="n", pady=(8, 0))
         elif self.account_bar.winfo_manager():
@@ -243,6 +332,7 @@ class Application(ctk.CTk):
     def enter_home(self, dashboard: str) -> None:
         self.home_dashboard = dashboard
         self.views["StudyView"].open_for(dashboard, dashboard == "TeacherDashboardView")
+        self.after(WARM_AFTER_MS * 2, self._warm_pages)
 
     def open_notes(self) -> None:
         if not self.session:
@@ -254,7 +344,8 @@ class Application(ctk.CTk):
                        tab="Notes")
 
     def log_out(self) -> None:
-        self.views["StudyView"].notes_board.save_now()
+        if "StudyView" in self.views:
+            self.views["StudyView"].notes_board.save_now()
         self.reminders.dismiss_all()
         self.notes_store.use("")
         self.current_user = None
@@ -277,18 +368,7 @@ class Application(ctk.CTk):
             except Exception as exc:
                 outcome["error"] = exc
 
-        worker = threading.Thread(target=target, daemon=True)
-        worker.start()
-
-        # Warning, Tk isn't thread-safe, poll
-        def poll() -> None:
-            if worker.is_alive():
-                self.after(TASK_POLL_MS, poll)
-                return
-            # a rebuild in the middle of a page change would make it stutter
-            if changing(self):
-                self.after(TASK_POLL_MS, poll)
-                return
+        def finish() -> None:
             error = outcome.get("error")
             # Unknown errors still end loading
             if error is not None and not isinstance(error, SupabaseError):
@@ -296,7 +376,31 @@ class Application(ctk.CTk):
                 error = SupabaseError("Something went wrong. Try again.")
             on_done(outcome.get("result"), error)
 
-        self.after(TASK_POLL_MS, poll)
+        worker = threading.Thread(target=target, daemon=True)
+        worker.start()
+        self._jobs.append((worker, finish))
+        if not self._polling:
+            self._polling = True
+            self.after(TASK_POLL_MS, self._poll_jobs)
+
+    # Warning, Tk isn't thread-safe, poll
+    def _poll_jobs(self) -> None:
+        ready = [job for job in self._jobs if not job[0].is_alive()]
+        # New page first, then its data
+        if ready and not self.animator.swapping:
+            self._jobs = [job for job in self._jobs if job not in ready]
+            self.animator.swap(lambda: self._finish_jobs([finish for _worker, finish in ready]))
+        self._polling = bool(self._jobs)
+        if self._polling:
+            self.after(TASK_POLL_MS, self._poll_jobs)
+
+    # One redraw for replies that land together
+    def _finish_jobs(self, finishes: list[Callable[[], None]]) -> None:
+        for finish in finishes:
+            try:
+                finish()
+            except Exception as exc:
+                self.report_callback_exception(type(exc), exc, exc.__traceback__)
 
     def show_about(self) -> None:
         messagebox.showinfo(
@@ -304,10 +408,15 @@ class Application(ctk.CTk):
         )
 
     def on_close(self) -> None:
+        if "StudyView" in self.views:
+            self.views["StudyView"].notes_board.save_now()
+        self.withdraw()
         self.destroy()
 
     def destroy(self) -> None:
         # Cancel queued callbacks
         for after_id in self.tk.eval("after info").split():
             self.tk.call("after", "cancel", after_id)
+        # One Tk call beats thousands
+        self.tk.call("destroy", *self.tk.splitlist(self.tk.call("winfo", "children", ".")))
         super().destroy()

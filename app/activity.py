@@ -2,7 +2,7 @@
 
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from app.assignments import Assignment, Submission, format_due, format_grade
 from app.posts import Post
@@ -79,19 +79,36 @@ def build_updates(
     return updates[:UPDATE_LIMIT]
 
 
+# Course posts and new work
+def course_stream(assignments: list[Assignment], posts: Iterable[Post]) -> list[Update]:
+    items = [Update(post.created_at, post.body, post=post) for post in posts]
+    items += [Update(a.created_at or a.due_at, a.title, a) for a in assignments]
+    return sorted(items, key=lambda u: u.when, reverse=True)[:UPDATE_LIMIT]
+
+
 # Split assigned and overdue
 def calendar_lists(
     assignments: list[Assignment],
     submissions: list[Submission],
     is_teacher: bool,
     now: datetime | None = None,
+    limit: int | None = CALENDAR_LIMIT,
 ) -> tuple[list[Assignment], list[Assignment]]:
     now = now or datetime.now().astimezone()
     handed_in = {s.assignment_id for s in submissions}
     open_work = [a for a in assignments if is_teacher or a.id not in handed_in]
     assigned = sorted((a for a in open_work if a.due_at >= now), key=lambda a: a.due_at)
     overdue = sorted((a for a in open_work if a.due_at < now), key=lambda a: a.due_at, reverse=True)
-    return assigned[:CALENDAR_LIMIT], overdue[:CALENDAR_LIMIT]
+    return assigned[:limit], overdue[:limit]
+
+
+# Changes when a due time passes
+def time_mark(times: Iterable[datetime | None], now: datetime | None = None) -> tuple:
+    now = now or datetime.now().astimezone()
+    ahead = [t - now for t in times if t is not None]
+    # Hour for greetings, week for the due soon count
+    return (f"{now:%Y-%m-%d %H}", sum(t <= timedelta(0) for t in ahead),
+            sum(t <= timedelta(days=7) for t in ahead))
 
 
 def is_open(assignment: Assignment, handed_in: set[str], is_teacher: bool, now: datetime) -> str:

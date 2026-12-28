@@ -31,7 +31,7 @@ class CalendarView(BaseView):
         self.back_btn = ui.secondary_button(
             header, "Back", lambda: self.app.show_view(self.back_view), width=90
         )
-        self.back_btn.pack(side="right")
+        self.back_btn.pack(side="right", anchor="n")
 
         body = ctk.CTkFrame(self, fg_color="transparent")
         body.pack(fill="both", expand=True)
@@ -51,6 +51,7 @@ class CalendarView(BaseView):
 
         summary = self.summary_panel = ui.panel(left)
         summary.pack(fill="both", expand=True, pady=(config.PADDING, 0))
+        ui.on_cramped(left, 420, self._squeeze)
         self.summary_heading = ctk.CTkLabel(
             summary, text="", font=config.FONT_CARD_TITLE, text_color=config.COLOR_TEXT
         )
@@ -89,6 +90,13 @@ class CalendarView(BaseView):
 
         self.assignment_buttons: dict[str, ctk.CTkButton] = {}
         self.icon = ui.assignment_icon((22, 22))
+
+    # No room under the month
+    def _squeeze(self, tight: bool) -> None:
+        if tight:
+            self.summary_panel.pack_forget()
+        else:
+            self.summary_panel.pack(fill="both", expand=True, pady=(config.PADDING, 0))
 
     def open_for(self, back_view: str, is_teacher: bool, course: Course | None = None) -> None:
         self.back_view = back_view

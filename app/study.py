@@ -446,6 +446,15 @@ def plan_form_problem(
     return ""
 
 
+# Upcoming due dates, soonest first
+def suggested_dates(work: list, start: date, today: date | None = None,
+                    limit: int = 3) -> list[tuple[date, str]]:
+    start = max(start, today or date.today())
+    last = start + timedelta(days=MAX_PLAN_DAYS)
+    days = {(w.due_at.astimezone().date(), w.title) for w in work}
+    return sorted(d for d in days if start < d[0] <= last)[:limit]
+
+
 def engine_request(plan: StudyPlan) -> dict:
     days = level_days(plan.start_date, plan.due_date, plan.days_per_week, plan.pace)
     return {

@@ -19,7 +19,7 @@ from app.widgets import ui
 from app.widgets.calendar import MonthCalendar
 
 INSTRUCTIONS_HEIGHT = 110
-NO_FOLDER = "Materials (no folder)"
+NO_FOLDER = "No folder"
 
 
 class CreateAssignmentView(BaseView):

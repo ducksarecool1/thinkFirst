@@ -340,12 +340,19 @@ class TestTheKeyStaysOnTheServer(unittest.TestCase):
             self.assertNotIn("openrouter.ai", text.lower(), path)
 
     def test_the_function_reads_the_key_from_secrets_and_never_sends_it_back(self) -> None:
-        source = (ROOT / "supabase/functions/study-generate/index.ts").read_text(encoding="utf-8")
-        self.assertNotIn("sk-or-", source)
-        code = [line for line in source.splitlines() if not line.strip().startswith("//")]
-        # Key read once
-        reads = [line for line in code if "OPENROUTER_API_KEY" in line]
-        self.assertTrue(any('const key = env("OPENROUTER_API_KEY")' in line for line in reads))
+        functions = ROOT / "supabase/functions"
+        shared = (functions / "study-engine/openrouter.ts").read_text(encoding="utf-8")
+        source = (functions / "study-generate/index.ts").read_text(encoding="utf-8")
+        engine = (functions / "study-engine/index.ts").read_text(encoding="utf-8")
+        for text in (shared, source, engine):
+            self.assertNotIn("sk-or-", text)
+        # Only the shared caller reads it
+        code = [line for line in shared.splitlines() if not line.strip().startswith("//")]
+        reads = [line for line in code if 'Deno.env.get("OPENROUTER_API_KEY")' in line]
+        self.assertEqual(len(reads), 1)
+        for text in (source, engine):
+            self.assertNotIn('get("OPENROUTER_API_KEY")', text)
+            self.assertNotIn('env("OPENROUTER_API_KEY")', text)
         # Used only in Authorization
         uses = [line.strip() for line in code if "${key}" in line]
         self.assertEqual(uses, ["Authorization: `Bearer ${key}`,"])
@@ -353,6 +360,12 @@ class TestTheKeyStaysOnTheServer(unittest.TestCase):
         self.assertIn("The study engine couldn't make that right now", source)
         self.assertNotIn("error: String(error)", source)
         self.assertNotIn("error.message", source.replace("error: error.message, status", ""))
+
+    def test_requests_cap_the_reply_and_the_reasoning(self) -> None:
+        shared = (ROOT / "supabase/functions/study-engine/openrouter.ts").read_text(encoding="utf-8")
+        self.assertIn("max_tokens: MAX_TOKENS", shared)
+        self.assertIn('reasoning: { effort: "low", exclude: true }', shared)
+
 
 if __name__ == "__main__":
     unittest.main()

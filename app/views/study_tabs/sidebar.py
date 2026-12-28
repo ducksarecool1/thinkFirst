@@ -12,7 +12,7 @@ SECTIONS = (
     ("Main", (("Sets", "Home", "home"), ("Plans", "Plans", "calendar"),
               ("Focus", "Focus", "timer"))),
     ("Library", (("All", "All sets", "cards"), ("Mine", "Made by you", "person"),
-                 ("From classes", "From classes", config.CLASSROOM_FILE),
+                 ("From classes", "From classes", "board"),
                  ("To review", "To review", "review"),
                  ("Assigned", "Assigned", "clipboard"))),
     ("Tools", (("Notes", "Notes", "note"),)),
@@ -33,12 +33,24 @@ class StudySidebar(ctk.CTkFrame):
                                             width=SIDEBAR_WIDTH - 16)
         self.back_btn.pack(anchor="w", padx=(4, 0), pady=(0, 10))
 
+        self.headings: list[ctk.CTkLabel] = []
         for heading, items in SECTIONS:
-            ctk.CTkLabel(self, text=heading, font=(config.FONT_SANS_BOLD, 13, "bold"),
-                         text_color=config.COLOR_TEXT_MUTED, anchor="w", height=1).pack(
-                anchor="w", padx=14, pady=(10, 4))
+            label = ctk.CTkLabel(self, text=heading, font=(config.FONT_SANS_BOLD, 13, "bold"),
+                                 text_color=config.COLOR_TEXT_MUTED, anchor="w", height=1)
+            label.pack(anchor="w", padx=14, pady=(10, 4))
+            self.headings.append(label)
             for key, label, icon in items:
                 self._row(key, label, icon)
+        ui.on_cramped(self, 560, self._squeeze)
+
+    # Every row fits short windows
+    def _squeeze(self, tight: bool) -> None:
+        self.back_btn.pack_configure(pady=(0, 2 if tight else 10))
+        for label in self.headings:
+            label.pack_configure(pady=(3, 0) if tight else (10, 4))
+        for row, _mark, _text in self.rows.values():
+            row.configure(height=31 if tight else 38)
+            row.pack_configure(pady=0 if tight else 1)
 
     def _row(self, key: str, label: str, icon: str) -> None:
         # Fixed width for CTk canvas
@@ -52,9 +64,9 @@ class StudySidebar(ctk.CTkFrame):
                                            else background_of(r.master)))
         mark = ui.icon_mark(row, icon, size=18, color=config.COLOR_TEXT_MUTED)
         mark.pack(side="left", padx=(10, 8))
-        text = ctk.CTkLabel(row, text=label, font=config.FONT_BODY, anchor="w",
+        text = ctk.CTkLabel(row, text=label, font=config.FONT_BODY, anchor="w", height=1,
                             text_color=config.COLOR_TEXT_MUTED)
-        text.pack(side="left", fill="x", expand=True, padx=(0, 12))
+        text.pack(side="left", fill="x", expand=True, padx=(0, 16))
         for widget in (row, mark, text):
             widget.bind("<Button-1>", lambda _e, k=key: self.on_pick(k), add="+")
         self.rows[key] = (row, mark, text)

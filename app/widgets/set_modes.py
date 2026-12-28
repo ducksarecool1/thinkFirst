@@ -159,6 +159,7 @@ class SetFlashcards(ctk.CTkFrame):
         self.host = host
         self.run: FlashcardRun | None = None
         self.editing = False
+        self.tight = False
 
         top = ctk.CTkFrame(self, fg_color="transparent")
         top.pack(fill="x")
@@ -194,18 +195,16 @@ class SetFlashcards(ctk.CTkFrame):
         for number, rating in enumerate(RATINGS, start=1):
             maker = ui.primary_button if rating == "good" else ui.secondary_button
             button = maker(self.rating_row, "", lambda r=rating: self.rate(r), width=92,
-                           height=44)
+                           height=54)
             button.pack(side="left", padx=3)
             self.rating_buttons[rating] = button
 
         self.bar = progress_bar(self, 8)
-        self.bar.pack(fill="x", pady=(14, 2))
         self.status_label = ui.body_label(self, muted=True, font=config.FONT_SMALL)
-        self.status_label.pack(anchor="w")
         self.keys_label = ui.split_label(
             self, "Space flips  |  ← → move  |  1-4 rate  |  S stars",
             font=config.FONT_SMALL)
-        self.keys_label.pack(anchor="w")
+        self._pack_footer()
 
         self.done_panel = ctk.CTkFrame(self, fg_color="transparent")
         self.done_title = ui.heading_label(self.done_panel, "")
@@ -218,6 +217,22 @@ class SetFlashcards(ctk.CTkFrame):
         ui.secondary_button(done_buttons, "Learn these", lambda: host.open_mode("learn"),
                             width=120).pack(side="left", padx=8)
         self.restart()
+        ui.on_cramped(self, 290, self._squeeze)
+
+    def _pack_footer(self) -> None:
+        self.bar.pack(fill="x", pady=(14, 2))
+        self.status_label.pack(anchor="w")
+        self.keys_label.pack(anchor="w")
+
+    # Buttons outrank the footer
+    def _squeeze(self, tight: bool) -> None:
+        self.tight = tight
+        if tight:
+            for widget in (self.bar, self.status_label, self.keys_label):
+                widget.pack_forget()
+        else:
+            self._pack_footer()
+        self._show()
 
     def restart(self) -> None:
         self._log_session()
@@ -285,21 +300,25 @@ class SetFlashcards(ctk.CTkFrame):
         return True
 
     def _build_editor(self) -> None:
-        self.term_box = RichText(self.editor, 70)
-        self.definition_box = RichText(self.editor, 90)
+        fields = ctk.CTkFrame(self.editor, fg_color="transparent")
+        self.term_box = RichText(fields, 100)
+        self.definition_box = RichText(fields, 100)
+        # Packed first, never cut off
+        edit_buttons = ctk.CTkFrame(self.editor, fg_color="transparent")
+        edit_buttons.pack(fill="x", side="bottom", pady=(8, 0))
         FormatBar(self.editor, [self.term_box, self.definition_box], headings=False).pack(
             fill="x")
-        ui.body_label(self.editor, "Term", muted=True, font=config.FONT_SMALL).pack(anchor="w")
-        self.term_box.pack(fill="x")
-        ui.body_label(self.editor, "Definition", muted=True,
-                      font=config.FONT_SMALL).pack(anchor="w", pady=(6, 0))
-        self.definition_box.pack(fill="x")
-        edit_buttons = ctk.CTkFrame(self.editor, fg_color="transparent")
-        edit_buttons.pack(fill="x", pady=(8, 0))
+        fields.pack(fill="x")
+        for column, (label, box) in enumerate((("Term", self.term_box),
+                                               ("Definition", self.definition_box))):
+            fields.columnconfigure(column, weight=1, uniform="side")
+            ui.body_label(fields, label, muted=True, font=config.FONT_SMALL).grid(
+                row=0, column=column, sticky="w")
+            box.grid(row=1, column=column, sticky="ew", padx=(0, 0 if column else 12))
         self.save_edit_btn = ui.primary_button(edit_buttons, "Save card", self._save_edit,
                                                width=110)
         self.save_edit_btn.pack(side="right")
-        ui.secondary_button(edit_buttons, "Cancel", self._close_editor, width=90).pack(
+        ui.secondary_button(edit_buttons, "Cancel", self._cancel_edit, width=90).pack(
             side="right", padx=8)
         self.edit_error = ui.error_label(edit_buttons, font=config.FONT_SMALL)
         self.edit_error.pack(side="left")
@@ -316,6 +335,7 @@ class SetFlashcards(ctk.CTkFrame):
             box.insert("1.0", text)
         self.edit_error.configure(text="")
         self.card.pack_forget()
+        self.controls.pack_forget()
         self.editor.pack(fill="x", pady=(10, 8), after=self.count_label.master)
         self.term_box.focus_set()
 
@@ -324,6 +344,10 @@ class SetFlashcards(ctk.CTkFrame):
         self.editor.pack_forget()
         if not self.card.winfo_manager():
             self.card.pack(fill="both", expand=True, pady=(10, 8), after=self.count_label.master)
+
+    def _cancel_edit(self) -> None:
+        self._close_editor()
+        self._show()
 
     def _save_edit(self) -> None:
         if self.run is None or self.run.current is None:
@@ -372,7 +396,11 @@ class SetFlashcards(ctk.CTkFrame):
             return
         if not self.editing:
             self.card.pack(fill="both", expand=True, pady=(10, 8), after=self.count_label.master)
-        self.controls.pack(fill="x", after=self.card if not self.editing else self.editor)
+            # Packed first, card shrinks instead
+            if self.tight:
+                self.controls.pack(fill="x", side="bottom", before=self.card)
+            else:
+                self.controls.pack(fill="x", side="top", after=self.card)
         item = run.current
         assert item is not None
         p = self.progress.get(item.id) or ItemProgress(item.id, item.set_id)
@@ -430,7 +458,7 @@ class SetLearn(ctk.CTkFrame):
         self.counts_label.pack(side="right")
         self.bar = MasteryBar(self)
         self.bar.pack(fill="x", pady=(6, 4))
-        legend = ctk.CTkFrame(self, fg_color="transparent")
+        legend = self.legend = ctk.CTkFrame(self, fg_color="transparent")
         legend.pack(anchor="w")
         for text, color in (("● Mastered", config.COLOR_ACCENT),
                             ("● Familiar", mix(config.COLOR_ACCENT, config.COLOR_BG, 0.55)),
@@ -442,8 +470,9 @@ class SetLearn(ctk.CTkFrame):
                                 border_width=0, border_color=config.COLOR_BORDER)
         sketch(self.box, width=1.4)
         self.box.pack(fill="both", expand=True, pady=(10, 0))
+        ui.on_cramped(self, 300, self._squeeze)
         self.inner = ui.scrollable(self.box)
-        self.inner.pack(fill="both", expand=True, padx=6, pady=6)
+        self.inner.pack(fill="both", expand=True, padx=12, pady=10)
         self.kind_label = ui.SplitLabel(self.inner, text="", font=config.FONT_SMALL,
                                        text_color=config.COLOR_TEXT_MUTED)
         self.kind_label.pack(anchor="w", padx=22, pady=(14, 0))
@@ -465,6 +494,13 @@ class SetLearn(ctk.CTkFrame):
         self.typed_var = tk.StringVar()
         self.typed_entry: ctk.CTkEntry | None = None
         self.advance()
+
+    # Room for the question first
+    def _squeeze(self, tight: bool) -> None:
+        if tight:
+            self.legend.pack_forget()
+        else:
+            self.legend.pack(anchor="w", after=self.bar)
 
     def leave(self) -> None:
         if self._answered:
@@ -764,7 +800,7 @@ class SetTest(ctk.CTkFrame):
         self.pending = 0
         self._saved: list | None = None
 
-        self.setup = ctk.CTkFrame(self, fg_color="transparent")
+        self.setup = ui.scrollable(self)
         self.taking = ctk.CTkFrame(self, fg_color="transparent")
         self.results_view = ctk.CTkFrame(self, fg_color="transparent")
         self._build_setup()

@@ -1,23 +1,41 @@
 import random
+from datetime import datetime
 
 import customtkinter as ctk
 from PIL import Image
 
-from app import config
-from app.assignments import Assignment, format_due
+from app import activity, config
+from app.assignments import Assignment, Submission, format_due, format_number
 from app.courses import MAX_FOLDER_NAME_LENGTH, Course, Folder
-from app.services import SupabaseError, create_folder, fetch_assignments, fetch_folders
+from app.posts import Post, post_problem
+from app.services import (
+    SupabaseError, create_folder, create_post, delete_post, fetch_all_submissions,
+    fetch_assignments, fetch_enrolled_student_ids, fetch_folders, fetch_posts, fetch_students,
+    fetch_study_plans,
+)
+from app.services.at_once import at_once
+from app.study import StudyPlan
 from app.views.assignment_view import assignment_error_text
 from app.views.base_view import BaseView
+from app.views.study_common import MISSING_TABLE, engine_ready
+from app.views.study_plan_view import study_error_text
 from app.widgets import ui
-from app.widgets.sketch import sketch
+from app.widgets.composer import Composer
+from app.widgets.sketch import TabBar, card_face, sketch
 
-IMAGE_SIZE = (180, 180)
+UPCOMING, CLASSWORK, PEOPLE = "Upcoming", "Classwork", "People"
 FOLDER_ICON_SIZE = (32, 32)
 FOLDER_INDENT = 24
-ASSIGNMENT_ICON_SIZE = (24, 24)
-UPCOMING_COUNT = 5
-LOADING_MATERIALS = "Loading materials..."  # Pencil stand-in text
+ASSIGNMENT_ICON_SIZE = (28, 32)
+BANNER_ART = (104, 105)
+BANNER_ART_SLIM = (40, 40)
+SIDE_WIDTH = 280
+UPCOMING_COUNT = 3
+PLAN_COUNT = 3
+STREAM_PAGE = 8
+LOADING_PLANS = "Loading your plans"
+LOADING_MATERIALS = "Loading classwork..."  # Pencil stand-in text
+LOADING_STREAM = "Loading posts..."
 FOLDER_COLORS = {
     "blue": (59, 130, 246),
     "red": (239, 68, 68),
@@ -37,163 +55,325 @@ def _tint_folder(image: Image.Image, rgb: tuple[int, int, int]) -> Image.Image:
     return Image.merge("RGBA", (*channels, alpha))
 
 
+class SlimTabBar(TabBar):
+    BIG = 30
+
+
+# Clickable assignment card
+class WorkRow(ctk.CTkFrame):
+
+    def __init__(self, master, assignment: Assignment, icon, status: str, color: str,
+                 command) -> None:
+        super().__init__(master, fg_color=config.COLOR_BLUE_DEEP, corner_radius=16,
+                         border_width=0, border_color=config.COLOR_BORDER, cursor="hand2")
+        self.command = command
+        card_face(self)
+        sketch(self, width=1.3, hover=True, hover_color=config.COLOR_ACCENT)
+        mark = ctk.CTkLabel(self, text="", image=icon)
+        mark.pack(side="left", padx=(16, 12), pady=(10, 14))
+        self.status_label = ui.SplitLabel(self, text=status, font=config.FONT_BODY,
+                                          text_color=color)
+        self.status_label.pack(side="right", padx=(10, 20), pady=(0, 4))
+        texts = ctk.CTkFrame(self, fg_color="transparent")
+        texts.pack(side="left", fill="x", expand=True, pady=(8, 12))
+        title = ui.body_label(texts, ui.clip(assignment.title, 60), anchor="w", height=22)
+        title.pack(anchor="w")
+        due = ctk.CTkLabel(texts, text=f"Due {format_due(assignment.due_at)}", height=16,
+                           font=config.FONT_SMALL, text_color=config.COLOR_TEXT_MUTED)
+        due.pack(anchor="w")
+        for widget in (self, mark, self.status_label, texts, title, due):
+            widget.bind("<Button-1>", lambda _e: self.invoke(), add="+")
+
+    def invoke(self) -> None:
+        self.command()
+
+
 class CourseView(BaseView):
     def build(self) -> None:
         self.back_view = "DashboardView"
-        self.columnconfigure(1, weight=1)
+        self.columnconfigure(0, weight=1)
         self.rowconfigure(2, weight=1)
 
-        self.image_label = ctk.CTkLabel(
-            self,
-            text="",
-            width=IMAGE_SIZE[0],
-            height=IMAGE_SIZE[1],
-            fg_color=config.COLOR_SURFACE,
-            corner_radius=config.RADIUS_CARD,
-        )
-        sketch(self.image_label, width=1.3, color=config.COLOR_BORDER)
-        self.image_label.grid(row=0, column=0, padx=(0, config.PADDING), sticky="n")
+        self.can_edit = False
+        self.current_tab = UPCOMING
+        self.selected_folder: Folder | None = None
+        self.assignments: list[Assignment] = []
+        self.submissions: list[Submission] = []
+        self.posts: list[Post] = []
+        self.names: dict[str, str] = {}
+        self.roster: list[str] = []
+        self.folders_message = ""
+        self.assignments_message = ""
+        self.stream_message = ""
+        self.plans_message = ""
+        self._activity_ready = False
+        self._waiting: set[str] = set()  # Loads still out
+        self._shown_look: str | None = None
+        self._stream_room = STREAM_PAGE
+        self._short = False
+        self._load_id = 0
+        self._activity_id = 0
 
-        right = ctk.CTkFrame(self, fg_color="transparent")
-        right.grid(row=0, column=1, sticky="nw")
+        self._build_bar()
+        self._build_banner()
+        self.pages = ctk.CTkFrame(self, fg_color="transparent")
+        self.pages.grid(row=2, column=0, sticky="nsew")
+        self.tab_frames = {name: ctk.CTkFrame(self.pages, fg_color="transparent")
+                           for name in (UPCOMING, CLASSWORK, PEOPLE)}
+        self._build_stream(self.tab_frames[UPCOMING])
+        self._build_classwork(self.tab_frames[CLASSWORK])
+        self._build_people(self.tab_frames[PEOPLE])
+        self.tab_frames[UPCOMING].pack(fill="both", expand=True)
+        ui.on_cramped(self, 560, self._squeeze)
 
-        self.title_label = ui.title_label(right)
-        self.title_label.pack(anchor="w")
-
-        self.desc_label = ui.body_label(right, wraplength=420, muted=True)
-        self.desc_label.pack(anchor="w", pady=(8, 0))
-        self.stats_label = ui.SplitLabel(
-            right, text="", font=config.FONT_BODY, text_color=config.COLOR_ACCENT_SOFT
-        )
-        self.stats_label.pack(anchor="w", pady=(4, 0))
-
-        self.add_students_btn = ui.secondary_button(
-            self, "Add students", lambda: self.app.show_view("AddStudentView")
-        )
-        self.add_students_btn.grid(row=0, column=2, sticky="ne", padx=(config.PADDING, 0))
-        self.add_students_btn.grid_remove()
-
+    def _build_bar(self) -> None:
+        bar = ctk.CTkFrame(self, fg_color="transparent")
+        bar.grid(row=0, column=0, sticky="ew", pady=(0, 10))
         self.back_btn = ui.secondary_button(
-            self, "Back", lambda: self.app.show_view(self.back_view)
-        )
-        self.back_btn.grid(row=1, column=0, pady=config.PADDING, sticky="w")
+            bar, "Back", lambda: self.app.show_view(self.back_view), width=90)
+        self.back_btn.pack(side="left")
         self.back_btn.bind("<Return>", lambda _e: self.app.show_view(self.back_view))
+        self.tab_shell = ctk.CTkFrame(bar, fg_color="transparent")
+        self.tab_shell.pack(side="left", padx=(24, 0))
+        self.tab_bar: SlimTabBar | None = None
+        self._set_tabs((UPCOMING, CLASSWORK))
+        self.calendar_btn = ui.secondary_button(bar, "Calendar", self._on_calendar, width=110)
+        self.calendar_btn.pack(side="right")
+        self.grades_btn = ui.secondary_button(bar, "Grades", self._on_grades, width=100)
+        self.grades_btn.pack(side="right", padx=(0, 10))
 
-        self.calendar_btn = ui.secondary_button(self, "Calendar", self._on_calendar)
-        self.calendar_btn.grid(row=1, column=1, pady=config.PADDING, sticky="w")
+    def _set_tabs(self, names: tuple[str, ...]) -> None:
+        if self.tab_bar is not None:
+            if tuple(self.tab_bar.tabs) == names:
+                return
+            self.tab_bar.destroy()
+        self.tab_bar = SlimTabBar(self.tab_shell, names, self._on_tab)
+        self.tab_bar.pack()
 
-        self.left_contrast_box = ui.panel(self, width=IMAGE_SIZE[0], height=0)
-        self.left_contrast_box.grid(row=2, column=0, padx=(0, config.PADDING), sticky="nsew")
-        self.left_contrast_box.pack_propagate(False)
+    def _build_banner(self) -> None:
+        self.banner = ui.panel(self, strokes=2, fg_color=ui.course_tint(""))
+        self.banner.grid(row=1, column=0, sticky="ew", pady=(0, config.PADDING))
+        self.image_label = ctk.CTkLabel(self.banner, text="", height=1)
+        self.image_label.pack(side="right", padx=(12, 28), pady=(8, 12))
+        self.banner_text = ctk.CTkFrame(self.banner, fg_color="transparent")
+        self.banner_text.pack(side="left", fill="x", expand=True, padx=(26, 0), pady=(12, 16))
+        self.title_label = ctk.CTkLabel(self.banner_text, text="", height=1, anchor="w",
+                                        text_color=config.COLOR_TEXT)
+        self.title_label.pack(anchor="w")
+        self.desc_label = ui.body_label(self.banner_text, wraplength=420)
+        ui.wrap_to(self.desc_label, self.banner_text, 0)
+        self.stats_label = ui.SplitLabel(
+            self.banner_text, text="", font=config.FONT_BODY,
+            text_color=config.COLOR_ACCENT_SOFT)
+        self.stats_label.pack(anchor="w")
 
-        upcoming_heading = ui.heading_label(self.left_contrast_box, text="Due soon")
-        upcoming_heading.pack(anchor="w", padx=16, pady=(12, 4))
+    def _build_stream(self, page) -> None:
+        page.columnconfigure(1, weight=1)
+        page.rowconfigure(0, weight=1)
+        side = ctk.CTkFrame(page, fg_color="transparent", width=SIDE_WIDTH)
+        side.grid(row=0, column=0, sticky="ns", padx=(0, config.PADDING))
+        side.pack_propagate(False)
+
+        self.left_contrast_box = ui.panel(side)
+        self.left_contrast_box.pack(fill="x")
+        head = ctk.CTkFrame(self.left_contrast_box, fg_color="transparent")
+        head.pack(fill="x", padx=(18, 10), pady=(10, 2))
+        ctk.CTkLabel(head, text="Due soon", font=config.FONT_CARD_TITLE,
+                     text_color=config.COLOR_TEXT).pack(side="left")
+        self.view_all_btn = ui.link_button(head, "View all", lambda: self.show_tab(CLASSWORK))
+        self.view_all_btn.pack(side="right")
         self.upcoming_list = ctk.CTkFrame(self.left_contrast_box, fg_color="transparent")
-        self.upcoming_list.pack(anchor="w", fill="x", padx=16, pady=(0, 12))
+        self.upcoming_list.pack(anchor="w", fill="x", padx=18, pady=(0, 14))
+        self._build_plans(side)
 
-        self.contrast_box = ui.panel(self)
-        self.contrast_box.grid(row=2, column=1, columnspan=2, sticky="nsew")
+        self.stream_panel = ctk.CTkFrame(page, fg_color="transparent")
+        self.stream_panel.grid(row=0, column=1, sticky="nsew")
+        self.composer = Composer(self.stream_panel, "Announce something to your class",
+                                 self._post)
+        self.stream_list = ui.scrollable(self.stream_panel)
+        self.stream_empty = ui.EmptyState(self.stream_panel, config.CLASSROOM_FILE)
+        self.stream_pencil = ui.loader(self.stream_panel, "Loading posts")
+        self.stream_note = ui.body_label(self.stream_panel, muted=True, wraplength=480)
+        self.stream_cards: list[ctk.CTkFrame] = []
 
-        self.materials_label = ui.title_label(self.contrast_box, "Materials", font=config.FONT_HEADING)
-        self.materials_label.pack(anchor="w", padx=20, pady=(14, 8))
+    def _build_plans(self, side) -> None:
+        self.plans_panel = ui.panel(side)
+        self.plans_panel.pack(fill="x", pady=(config.PADDING, 0))
+        head = ctk.CTkFrame(self.plans_panel, fg_color="transparent")
+        head.pack(fill="x", padx=(18, 10), pady=(10, 2))
+        self.plans_heading = ctk.CTkLabel(head, text="Your plans", font=config.FONT_CARD_TITLE,
+                                          text_color=config.COLOR_TEXT)
+        self.plans_heading.pack(side="left")
+        self.new_plan_btn = ui.link_button(head, "New plan", self._on_new_plan)
+        self.new_plan_btn.pack(side="right")
+        self.plan_list = ctk.CTkFrame(self.plans_panel, fg_color="transparent")
+        self.plan_list.pack(fill="x", padx=14, pady=(0, 14))
+        self.plan_rows: dict[str, ctk.CTkFrame] = {}
 
-        self.getfolderf = "250px-Icons8_flat_folder.svg.png"
-        self._folder_base_image = Image.open(config.ASSETS_DIR / self.getfolderf)
+    def _build_classwork(self, page) -> None:
+        self.contrast_box = ui.panel(page)
+        self.contrast_box.pack(fill="both", expand=True)
+        self.folder_controls = ctk.CTkFrame(self.contrast_box, fg_color="transparent")
+        self.new_assignment_btn = ui.primary_button(
+            self.folder_controls, "New assignment", self._on_new_assignment, width=150)
+        self.new_assignment_btn.pack(side="left")
+        self.folder_target_label = ui.body_label(self.folder_controls, muted=True)
+        self.folder_target_label.pack(side="left", padx=(16, 0))
+        self.add_folder_btn = ui.secondary_button(
+            self.folder_controls, "Add folder", self._on_add_folder, width=110)
+        self.add_folder_btn.pack(side="right")
+        self.folder_name_var = ctk.StringVar()
+        self.folder_entry = ui.entry(self.folder_controls, self.folder_name_var, width=170)
+        self.folder_entry.pack(side="right", padx=(10, 8))
+        self.folder_entry.bind("<Return>", lambda _e: self._on_add_folder())
+        ui.body_label(self.folder_controls, "New folder", muted=True).pack(side="right")
+
+        self.folder_list = ui.scrollable(self.contrast_box)
+        self.folder_list.pack(fill="both", expand=True, padx=(20, 10), pady=(14, 14))
+        self._folder_base_image = Image.open(config.ASSETS_DIR / "250px-Icons8_flat_folder.svg.png")
         self.folder_color = random.choice(list(FOLDER_COLORS))
         self.foldericon = self._make_folder_icon(self.folder_color)
-
-        self.can_edit = False
-        self.selected_folder: Folder | None = None
-        self._load_id = 0
-        self.folders_message = ""
-
-        self.folder_list = ctk.CTkFrame(self.contrast_box, fg_color="transparent")
-        self.folder_list.pack(anchor="w", fill="x", padx=20)
-
-        self.folder_controls = ctk.CTkFrame(self.contrast_box, fg_color="transparent")
-        self.folder_controls.pack(anchor="w", padx=20, pady=(8, 18))
-        self.folder_name_var = ctk.StringVar()
-        ui.body_label(self.folder_controls, "New folder", muted=True).pack(side="left", padx=(0, 10))
-        self.folder_entry = ui.entry(self.folder_controls, self.folder_name_var)
-        self.folder_entry.pack(side="left")
-        self.folder_entry.bind("<Return>", lambda _e: self._on_add_folder())
-        self.add_folder_btn = ui.secondary_button(
-            self.folder_controls, "Add folder", self._on_add_folder, width=100
-        )
-        self.add_folder_btn.pack(side="left", padx=(8, 0))
-        self.new_assignment_btn = ui.primary_button(
-            self.folder_controls, "New assignment", self._on_new_assignment, width=130
-        )
-        self.new_assignment_btn.pack(side="left", padx=(8, 0))
-        self.folder_target_label = ui.body_label(self.folder_controls, muted=True)
-        self.folder_target_label.pack(side="left", padx=(12, 0))
-
         self.assignment_icon = ui.assignment_icon(ASSIGNMENT_ICON_SIZE)
-        self.assignments: list[Assignment] = []
-        self.assignments_message = ""
+        self.late_icon = ui.assignment_icon(ASSIGNMENT_ICON_SIZE, overdue=True)
+        self.folder_buttons: dict[str, ctk.CTkButton] = {}
+        self.assignment_buttons: dict[str, WorkRow] = {}
+
+    def _build_people(self, page) -> None:
+        self.people_panel = ui.panel(page)
+        self.people_panel.pack(fill="both", expand=True)
+        bar = ctk.CTkFrame(self.people_panel, fg_color="transparent")
+        bar.pack(fill="x", padx=20, pady=(16, 10))
+        self.people_heading = ui.split_label(bar, "Students", muted=False,
+                                             font=config.FONT_CARD_TITLE)
+        self.people_heading.pack(side="left")
+        self.add_students_btn = ui.primary_button(
+            bar, "Add students", lambda: self.app.show_view("AddStudentView"), width=130)
+        self.people_note = ui.body_label(self.people_panel, muted=True)
+        self.people_list = ui.scrollable(self.people_panel)
+        self.people_list.pack(fill="both", expand=True, padx=(20, 10), pady=(0, 14))
+
+    # Tab tours start on Upcoming
+    def morph_target(self):
+        return self.banner
+
+    def coach_key(self) -> str:
+        return f"CourseView:{self.current_tab}"
+
+    # Short windows keep the title
+    def _squeeze(self, short: bool) -> None:
+        self._short = short
+        self._shape_banner()
+        self._refresh_upcoming()
+        self._refresh_plans()
+
+    def _shape_banner(self) -> None:
+        course = getattr(self, "course", None)
+        if course is None:
+            return
+        slim = self._short or self.current_tab != UPCOMING
+        size = BANNER_ART_SLIM if slim else BANNER_ART
+        path = course.image_path or config.ASSETS_DIR / config.CLASSROOM_FILE
+        self.image_label.configure(image=ctk.CTkImage(light_image=Image.open(path), size=size))
+        self.title_label.configure(font=(config.FONT_HANDWRITTEN, 28 if slim else 44))
+        self.banner_text.pack_configure(pady=(8, 12) if slim else (12, 16))
+        self.desc_label.pack_forget()
+        self.stats_label.pack_forget()
+        if not slim:
+            if course.description:
+                self.desc_label.pack(anchor="w", pady=(4, 0))
+            self.stats_label.pack(anchor="w", pady=(2, 0))
 
     def on_show(self) -> None:
         if hasattr(self, "course"):
-            self._refresh_folders()
+            self._refresh_plans()
+            self._load_activity()
+
+    def show_tab(self, name: str) -> None:
+        self.tab_bar.select(self.tab_bar.tabs.index(name))
+
+    def _on_tab(self, index: int) -> None:
+        name = self.tab_bar.tabs[index]
+        self.current_tab = name
+        self.app.animator.swap(self._swap_page)
+        self.app.set_status(f"{name}: {self.course.title}")
+
+    def _swap_page(self) -> None:
+        for frame in self.tab_frames.values():
+            frame.pack_forget()
+        self._shape_banner()
+        self.tab_frames[self.current_tab].pack(fill="both", expand=True)
 
     def _make_folder_icon(self, color: str) -> ctk.CTkImage:
         tinted = _tint_folder(self._folder_base_image, FOLDER_COLORS[color])
         return ctk.CTkImage(light_image=tinted, size=FOLDER_ICON_SIZE)
 
     def set_course(self, course: Course, back_view: str = "DashboardView") -> None:
+        old = getattr(self, "course", None)
+        same = old is not None and bool(course.id) and old.id == course.id
+        # Reopened course keeps its page while it refreshes
+        keep = (same and self._activity_ready and self.selected_folder is None
+                and self.back_view == back_view and not self._waiting
+                and not (self.folders_message or self.assignments_message or self.stream_message))
+        if keep:
+            course.folders = old.folders
         self.course = course
         self.back_view = back_view
-        self.title_label.configure(text=course.title)
-        self.desc_label.configure(text=course.description)
-        # Hide empty description
-        self.desc_label.pack_forget()
-        if course.description:
-            self.desc_label.pack(anchor="w", pady=(8, 0), before=self.stats_label)
-        if back_view == "TeacherDashboardView" and course.id:
-            self.add_students_btn.grid()
-        else:
-            self.add_students_btn.grid_remove()
-
-        self.folder_color = random.choice(list(FOLDER_COLORS))
-        self.foldericon = self._make_folder_icon(self.folder_color)
         # Teacher if from teacher dashboard
         self.can_edit = back_view == "TeacherDashboardView"
+        self.title_label.configure(text=course.title)
+        self.desc_label.configure(text=course.description)
+        self.banner.configure(fg_color=ui.course_tint(course.title))
+
+        self._set_tabs((UPCOMING, CLASSWORK, PEOPLE) if self.can_edit else (UPCOMING, CLASSWORK))
+        if not same or self.current_tab not in self.tab_bar.tabs:
+            self.current_tab = UPCOMING
+        self.tab_bar.select(self.tab_bar.tabs.index(self.current_tab), notify=False)
+        self._swap_page()
+        if self.can_edit and course.id:
+            self.add_students_btn.pack(side="right")
+        else:
+            self.add_students_btn.pack_forget()
+
+        if not keep:
+            self.folder_color = random.choice(list(FOLDER_COLORS))
+            self.foldericon = self._make_folder_icon(self.folder_color)
         self.selected_folder = None
         self.folder_name_var.set("")
         ui.set_enabled(self.add_folder_btn, True)
         ui.set_enabled(self.new_assignment_btn, bool(course.id))
+        self.folder_controls.pack_forget()
+        if not keep:
+            self.composer.pack_forget()
         if self.can_edit:
-            self.folder_controls.pack(anchor="w", padx=20, pady=(8, 18))
-        else:
-            self.folder_controls.pack_forget()
-        self._load_folders()
+            self.folder_controls.pack(fill="x", padx=20, pady=(16, 0),
+                                      before=self.folder_list._parent_frame)
+            self.composer.avatar.show(self.app.current_user or "")
+            self.composer.cancel()
+        if not same:
+            self.submissions, self.posts, self.names, self.roster = [], [], {}, []
+            self._activity_ready = False
+            self._stream_room = STREAM_PAGE
+        self._load_folders(keep)
+        self._load_plans(keep)
 
-        if course.image_path:
-            picture = Image.open(course.image_path)
-            initial = ""
-        else:
-            picture = Image.new("RGB", IMAGE_SIZE, config.COLOR_SURFACE)
-            # Initial as cover
-            initial = course.title.strip()[:1].upper()
-        self.image_label.configure(
-            image=ctk.CTkImage(light_image=picture, size=IMAGE_SIZE), text=initial,
-            compound="center", font=(config.FONT_HANDWRITTEN, 110),
-            text_color=config.COLOR_ACCENT,
-        )
-
-    def _load_folders(self) -> None:
+    def _load_folders(self, keep: bool = False) -> None:
         self._load_id += 1
         load_id = self._load_id
         self.folders_message = ""
-        self.assignments = []
         self.assignments_message = ""
+        self._waiting = set()
+        if not keep:
+            self.assignments = []
         if not self.course.id or not self.app.session:
             self._refresh_folders()
             return
 
-        self.course.folders = []
-        self.folders_message = LOADING_MATERIALS
-        self._refresh_folders()
+        if not keep:
+            self.course.folders = []
+            self.folders_message = LOADING_MATERIALS
+            self.stream_message = "" if self._activity_ready else LOADING_STREAM
+            self._refresh_folders()
+        self._waiting = {"folders", "assignments", "activity"}
         token = self.app.session["access_token"]
         course_id = self.course.id
         self.app.run_in_background(
@@ -207,6 +387,157 @@ class CourseView(BaseView):
             lambda rows, error: self._on_assignments_loaded(load_id, rows, error),
         )
 
+    # Posts, hand-ins and students
+    def _load_activity(self) -> None:
+        self._activity_id += 1
+        load_id = self._activity_id
+        self.composer.lock("")
+        if not self.course.id or not engine_ready(self.app):
+            self.stream_message = ""
+            self._loaded("activity")
+            return
+        token = self.app.session["access_token"]
+        course_id, is_teacher = self.course.id, self.can_edit
+
+        def work() -> tuple:
+            url, key = config.SUPABASE_URL, config.SUPABASE_ANON_KEY
+
+            # Posts table may be missing
+            def posts() -> list[dict] | None:
+                try:
+                    return fetch_posts(url, key, token, course_id)
+                except SupabaseError as exc:
+                    if exc.code not in MISSING_TABLE:
+                        raise
+                    return None
+
+            return tuple(at_once(
+                lambda: fetch_all_submissions(url, key, token),
+                lambda: fetch_students(url, key, token) if is_teacher else [],
+                lambda: (fetch_enrolled_student_ids(url, key, token, course_id) if is_teacher
+                         else set()),
+                posts))
+
+        self.app.run_in_background(
+            work, lambda result, error: self._on_activity_loaded(load_id, result, error))
+
+    def _on_activity_loaded(self, load_id: int, result, error: SupabaseError | None) -> None:
+        if load_id != self._activity_id:
+            return
+        if error is not None or result is None:
+            self.stream_message = assignment_error_text(error, "see this course's posts")
+        else:
+            submissions, students, enrolled, posts = result
+            self.submissions = [Submission.from_row(row) for row in submissions]
+            self.names = {s["id"]: s["username"] for s in students}
+            self.roster = sorted(enrolled)
+            self.posts = [Post.from_row(row) for row in posts or []]
+            self.stream_message = ""
+            self._activity_ready = True
+            if posts is None and self.can_edit:
+                self.composer.lock("Posting isn't set up yet. Run supabase/create_posts_table.sql "
+                                   "in Supabase.")
+        self._loaded("activity")
+
+    # Draw once, after every load
+    def _loaded(self, name: str) -> None:
+        self._waiting.discard(name)
+        if not self._waiting and self._look() != self._shown_look:
+            self._refresh_folders()
+
+    # Everything the tabs show
+    def _look(self) -> str:
+        return repr((
+            activity.time_mark(a.due_at for a in self.assignments), self.course, self.can_edit,
+            self.assignments, self.submissions, self.names, self.roster, self.posts, self._activity_ready,
+            self.folders_message, self.assignments_message, self.stream_message,
+            self.selected_folder and self.selected_folder.name,
+        ))
+
+    def _load_plans(self, keep: bool = False) -> None:
+        self.plans_message = ""
+        if not self.course.id or not engine_ready(self.app):
+            self.plans_panel.pack_forget()
+            return
+        self.plans_panel.pack(fill="x", pady=(config.PADDING, 0))
+        if not keep:
+            self.plans_message = LOADING_PLANS
+            self._refresh_plans()
+        load_id = self._load_id
+        token = self.app.session["access_token"]
+
+        def done(rows: list[dict] | None, error: SupabaseError | None) -> None:
+            if load_id != self._load_id:
+                return
+            if error is not None or rows is None:
+                self.plans_message = study_error_text(error, "load your study plans")
+            else:
+                self.plans_message = ""
+                self.app.views["StudyView"].adopt_plans(rows)
+            self._refresh_plans()
+
+        self.app.run_in_background(
+            lambda: fetch_study_plans(config.SUPABASE_URL, config.SUPABASE_ANON_KEY, token), done)
+
+    # Ahead first, then latest past
+    def course_plans(self) -> list[StudyPlan]:
+        plans = [p for p in self.app.views["StudyView"].plans if p.course_id == self.course.id]
+        return sorted(plans, key=lambda p: (p.days_left() < 0, abs(p.days_left())))
+
+    def _refresh_plans(self) -> None:
+        for child in self.plan_list.winfo_children():
+            child.destroy()
+        self.plan_rows = {}
+        if not self.plans_panel.winfo_manager() or not hasattr(self, "course"):
+            return
+        if self.plans_message == LOADING_PLANS:
+            self.plans_heading.configure(text="Your plans")
+            ui.loader(self.plan_list, LOADING_PLANS, small=True).show(anchor="w")
+            return
+        plans = self.course_plans()
+        count = f"  |  {len(plans)}" if plans else ""
+        self.plans_heading.configure(text=f"Your plans{count}")
+        if self.plans_message or not plans:
+            ui.body_label(
+                self.plan_list, self.plans_message or "No plans for this course yet.", muted=True,
+                wraplength=SIDE_WIDTH - 40,
+            ).pack(anchor="w", padx=4)
+        room = 1 if self._short else PLAN_COUNT
+        for index, plan in enumerate(plans[:room]):
+            self.plan_rows[plan.id or str(index)] = self._plan_row(plan)
+        if len(plans) > room:
+            more = ui.link_button(self.plan_list, "See all plans", self._on_all_plans)
+            more.configure(height=24)
+            more.pack(anchor="w")
+
+    def _plan_row(self, plan: StudyPlan) -> ctk.CTkFrame:
+        row = ctk.CTkFrame(self.plan_list, fg_color=config.COLOR_BLUE_MID, corner_radius=12,
+                           border_width=0, border_color=config.COLOR_BORDER, cursor="hand2")
+        sketch(row, width=1.2, hover=True, hover_color=config.COLOR_ACCENT)
+        row.pack(fill="x", pady=(0, 5))
+        title = ctk.CTkLabel(row, text=ui.clip(plan.title, 24), font=config.FONT_BODY, anchor="w",
+                             text_color=config.COLOR_TEXT, height=20)
+        title.pack(anchor="w", padx=12, pady=(5, 0))
+        meta = ui.SplitLabel(
+            row, text=f"{plan.due_text()}{ui.SEPARATOR}{plan.percent_done()}% done",
+            font=config.FONT_SMALL, text_color=config.COLOR_ACCENT_SOFT, height=16)
+        meta.pack(anchor="w", padx=12, pady=(0, 6))
+        for widget in (row, title, meta):
+            widget.bind("<Button-1>", lambda _e: self._open_plan(plan), add="+")
+        return row
+
+    def _open_plan(self, plan: StudyPlan) -> None:
+        self.app.views["StudyPlanView"].open_for(plan, back_view="CourseView")
+
+    def _on_new_plan(self) -> None:
+        courses = self.app.views[self.app.home_dashboard].courses
+        if not any(c.id == self.course.id for c in courses):
+            courses = [self.course]
+        self.app.views["CreateStudyPlanView"].open_for(courses, "CourseView", self.course)
+
+    def _on_all_plans(self) -> None:
+        self.app.views["StudyView"].open_for("CourseView", self.can_edit, tab="Plans")
+
     def _on_assignments_loaded(
         self, load_id: int, rows: list[dict] | None, error: SupabaseError | None
     ) -> None:
@@ -218,7 +549,7 @@ class CourseView(BaseView):
         else:
             self.assignments = [Assignment.from_row(row) for row in rows]
             self.assignments_message = ""
-        self._refresh_folders()
+        self._loaded("assignments")
 
     def _on_folders_loaded(
         self, load_id: int, rows: list[dict] | None, error: SupabaseError | None
@@ -227,116 +558,303 @@ class CourseView(BaseView):
             return
         if error is not None or rows is None:
             self.folders_message = folder_error_text(error)
-            self.app.set_status("Couldn't load materials")
+            self.app.set_status("Couldn't load folders")
         else:
             self.folders_message = ""
             self.course.load_folders(rows)
-        self._refresh_folders()
+        self._loaded("folders")
 
     def _refresh_folders(self) -> None:
         for child in self.folder_list.winfo_children():
             child.destroy()
-        self.folder_buttons: dict[str, ctk.CTkButton] = {}
-        self.assignment_buttons: dict[str, ctk.CTkButton] = {}
+        self.folder_buttons = {}
+        self.assignment_buttons = {}
+        self._count_hand_ins()
 
         if self.folders_message == LOADING_MATERIALS:
-            ui.loader(self.folder_list, "Loading materials", small=True).show(anchor="w")
+            ui.loader(self.folder_list, "Loading classwork", small=True).show(anchor="w")
         elif self.folders_message:
             ui.body_label(self.folder_list, text=self.folders_message, muted=True).pack(anchor="w")
-        elif not self.course.folders and not self.assignments:
-            empty_text = (
-                "No folders or assignments yet. Add them below."
-                if self.can_edit else "No materials yet."
-            )
-            ui.body_label(self.folder_list, text=empty_text, muted=True).pack(anchor="w")
+        elif not self.course.folders and not self.assignments and not self.assignments_message:
+            empty = ui.EmptyState(self.folder_list, config.ASSIGNMENT_ICON_FILE)
+            empty.set_text("No classwork yet. Make an assignment, or add a folder to sort work into."
+                           if self.can_edit else
+                           "No classwork yet. Assignments show up here when your teacher adds them.")
+            empty.pack(pady=(40, 0))
         if self.assignments_message:
             ui.body_label(
                 self.folder_list, text=self.assignments_message, muted=True, wraplength=420
             ).pack(anchor="w")
-        self._add_folder_rows(self.course.folders, depth=0, path="")
         known = {f.id for _, f in self.course.folder_paths() if f.id}
-        # Unknown folders under Materials
+        # Unfiled work comes first
         loose = [a for a in self.assignments if a.folder_id not in known]
         self._add_assignment_rows(loose, depth=0, path="")
+        self._add_folder_rows(self.course.folders, depth=0, path="")
         self._refresh_upcoming()
         self._refresh_stats()
+        self._refresh_stream()
+        self._refresh_people()
 
-        if self.selected_folder is None:
-            self.folder_target_label.configure(text="Adds to Materials")
+        if self.selected_folder is not None:
+            target = f"Adds inside {self.selected_folder.name}"
         else:
-            self.folder_target_label.configure(text=f"Adds inside {self.selected_folder.name}")
+            target = "Click a folder to add inside it" if self.course.folders else ""
+        self.folder_target_label.configure(text=target)
+        self._shown_look = self._look()
 
     def _add_folder_rows(self, folders: list[Folder], depth: int, path: str) -> None:
         for folder in folders:
             folder_path = f"{path}/{folder.name}"
             selected = folder is self.selected_folder
+            inside = [a for a in self.assignments if folder.id and a.folder_id == folder.id]
+            indent = depth * FOLDER_INDENT
             button = ctk.CTkButton(
                 self.folder_list,
-                text=folder.name,
-                image=self.foldericon,
-                compound="left",
-                anchor="w",
-                font=config.FONT_BODY,
+                text=f"{folder.name}  |  {len(inside)}" if inside else folder.name,
+                image=self.foldericon, compound="left", anchor="w", font=config.FONT_CARD_TITLE,
                 text_color=config.COLOR_ACCENT if selected else config.COLOR_TEXT,
                 fg_color=config.COLOR_SURFACE if selected else "transparent",
                 hover_color=config.COLOR_SURFACE,
                 command=lambda f=folder: self._on_folder_click(f),
             )
-            button.pack(anchor="w", padx=(depth * FOLDER_INDENT, 0), pady=2)
+            button.pack(anchor="w", padx=(indent, 0), pady=(10, 2))
+            ui.hairline(self.folder_list).pack(fill="x", padx=(indent, 14), pady=(0, 8))
             self.folder_buttons[folder_path] = button
+            self._add_assignment_rows(inside, depth, folder_path)
             self._add_folder_rows(folder.subfolders, depth + 1, folder_path)
-            if folder.id:
-                inside = [a for a in self.assignments if a.folder_id == folder.id]
-                self._add_assignment_rows(inside, depth + 1, folder_path)
 
     def _add_assignment_rows(self, assignments: list[Assignment], depth: int, path: str) -> None:
         for assignment in assignments:
-            button = ctk.CTkButton(
-                self.folder_list,
-                text=f"{assignment.title}  \u2013  due {format_due(assignment.due_at)}",
-                image=self.assignment_icon,
-                compound="left",
-                anchor="w",
-                font=config.FONT_BODY,
-                text_color=config.COLOR_TEXT,
-                fg_color="transparent",
-                hover_color=config.COLOR_SURFACE,
-                command=lambda a=assignment: self._open_assignment(a),
-            )
-            button.pack(anchor="w", padx=(depth * FOLDER_INDENT, 0), pady=2)
-            self.assignment_buttons[f"{path}/{assignment.title}"] = button
+            text, color = self._work_status(assignment)
+            late = color == config.COLOR_ERROR
+            row = WorkRow(self.folder_list, assignment,
+                          self.late_icon if late else self.assignment_icon, text, color,
+                          lambda a=assignment: self._open_assignment(a))
+            row.pack(fill="x", padx=(depth * FOLDER_INDENT, 14), pady=(0, 8))
+            self.assignment_buttons[f"{path}/{assignment.title}"] = row
+
+    def _count_hand_ins(self) -> None:
+        self._hand_ins = activity.by_assignment(self.submissions)
+
+    # Status text and colour
+    def _work_status(self, assignment: Assignment) -> tuple[str, str]:
+        if not self._activity_ready:
+            return "", config.COLOR_TEXT_MUTED
+        work = self._hand_ins.get(assignment.id, [])
+        if self.can_edit:
+            waiting = sum(1 for s in work if s.grade is None)
+            text = f"{len(work)} of {max(len(self.roster), len(work))} handed in"
+            if waiting:
+                return f"{text}{ui.SEPARATOR}{waiting} to score", config.COLOR_ACCENT_SOFT
+            return text, config.COLOR_TEXT_MUTED
+        mark = activity.mark_for(assignment, "", work[0] if work else None,
+                                 datetime.now().astimezone())
+        if mark.state == activity.GRADED:
+            return (f"{format_number(mark.grade)}/{format_number(assignment.points)}",
+                    config.COLOR_ACCENT)
+        if mark.state == activity.TURNED_IN:
+            return "Handed in late" if mark.late else "Handed in", config.COLOR_ACCENT_SOFT
+        if mark.state == activity.MISSING:
+            return "Missing", config.COLOR_ERROR
+        return "Assigned", config.COLOR_TEXT_MUTED
+
+    # Still open for this person
+    def upcoming(self) -> list[Assignment]:
+        done = set() if self.can_edit else set(self._hand_ins)
+        return [a for a in self.assignments if not a.is_past_due() and a.id not in done]
 
     def _refresh_upcoming(self) -> None:
         for child in self.upcoming_list.winfo_children():
             child.destroy()
-        upcoming = [a for a in self.assignments if not a.is_past_due()][:UPCOMING_COUNT]
+        if not hasattr(self, "course"):
+            return
+        upcoming = self.upcoming()[:1 if self._short else UPCOMING_COUNT]
         if not upcoming:
-            ui.body_label(self.upcoming_list, text="Nothing due.", muted=True).pack(anchor="w")
-        for assignment in upcoming:
-            ctk.CTkLabel(
-                self.upcoming_list,
-                text=f"{assignment.title}\n{format_due(assignment.due_at)}",
-                font=config.FONT_SMALL,
-                text_color=config.COLOR_TEXT,
-                justify="left",
-                anchor="w",
-                wraplength=IMAGE_SIZE[0] - 30,
-            ).pack(anchor="w", pady=(0, 6))
+            ui.body_label(self.upcoming_list, text="No work due soon.", muted=True).pack(anchor="w")
+        for index, assignment in enumerate(upcoming):
+            title = ui.body_label(self.upcoming_list, ui.clip(assignment.title, 27), anchor="w",
+                                  cursor="hand2", height=22)
+            title.pack(anchor="w", pady=(8 if index else 0, 0))
+            when = ctk.CTkLabel(self.upcoming_list, text=format_due(assignment.due_at),
+                                font=config.FONT_SMALL, text_color=config.COLOR_ACCENT_SOFT,
+                                height=16, cursor="hand2")
+            when.pack(anchor="w")
+            for label in (title, when):
+                label.bind("<Button-1>", lambda _e, a=assignment: self._open_assignment(a))
 
     def _refresh_stats(self) -> None:
         if self.folders_message or self.assignments_message:
             self.stats_label.configure(text="")  # Clear while loading
             return
         assignments = len(self.assignments)
-        folders = len(self.course.folder_paths())
-        parts = [
-            f"{assignments} assignment{'' if assignments == 1 else 's'}",
-            f"{folders} folder{'' if folders == 1 else 's'}",
-        ]
-        upcoming = [a for a in self.assignments if not a.is_past_due()]
+        parts = [f"{assignments} assignment{'' if assignments == 1 else 's'}"]
+        if self.can_edit and self._activity_ready:
+            students = len(self.roster)
+            parts.append(f"{students} student{'' if students == 1 else 's'}")
+        upcoming = self.upcoming()
         if upcoming:
-            parts.append(f"next due {format_due(min(upcoming, key=lambda a: a.due_at).due_at)}")
+            due = min(a.due_at for a in upcoming).astimezone()
+            parts.append(f"next due {due:%a %b} {due.day}")
         self.stats_label.configure(text=ui.SEPARATOR.join(parts))
+
+    def _refresh_stream(self) -> None:
+        for child in self.stream_list.winfo_children():
+            child.destroy()
+        self.stream_cards = []
+        self._shown_look = None
+        self.composer.pack_forget()
+        self.stream_note.pack_forget()
+        loading = self.stream_message == LOADING_STREAM
+        items = [] if loading else activity.course_stream(self.assignments, self.posts)
+        if self.can_edit and self.course.id:
+            self.composer.pack(fill="x", padx=(4, 24), pady=(0, 12))
+        if self.stream_message and not loading:
+            self.stream_note.configure(text=self.stream_message)
+            self.stream_note.pack(anchor="w", pady=(0, 8))
+        empty = ""
+        if not items and not self.stream_message:
+            empty = ("Nothing posted yet. Announcements and new assignments show up here."
+                     if self.can_edit else
+                     "Nothing posted yet. Your teacher's announcements show up here.")
+        ui.show_body(self.stream_list._parent_frame, self.stream_empty, empty,
+                     pencil=self.stream_pencil, loading=loading)
+        for item in items[:self._stream_room]:
+            self.stream_cards.append(self._stream_card(item))
+        if len(items) > self._stream_room:
+            ui.link_button(self.stream_list, "Show older posts", self._show_older).pack(anchor="w")
+
+    def _show_older(self) -> None:
+        self._stream_room += STREAM_PAGE
+        self._refresh_stream()
+
+    def _stream_card(self, item: activity.Update) -> ctk.CTkFrame:
+        post, assignment = item.post, item.assignment
+        card = ctk.CTkFrame(self.stream_list, fg_color=config.COLOR_BLUE_DEEP, corner_radius=18,
+                            border_width=0, border_color=config.COLOR_BORDER)
+        card_face(card)
+        sketch(card, width=1.4, hover=assignment is not None, hover_color=config.COLOR_ACCENT)
+        card.pack(fill="x", padx=(0, 14), pady=(0, 10))
+        head = ctk.CTkFrame(card, fg_color="transparent")
+        head.pack(fill="x", padx=18, pady=(12, 0 if post else 16))
+        if assignment is not None:
+            mark = ctk.CTkLabel(head, text="", image=self.assignment_icon, width=36)
+            kicker = f"New assignment{ui.SEPARATOR}due {format_due(assignment.due_at)}"
+        else:
+            name = (self.app.current_user or "") if self.can_edit else "Teacher"
+            mark = ui.Avatar(head, name, size=36)
+            kicker = format_due(item.when)
+        mark.pack(side="left", padx=(0, 12))
+        texts = ctk.CTkFrame(head, fg_color="transparent")
+        texts.pack(side="left", fill="x", expand=True)
+        who = item.text if assignment else "You" if self.can_edit else "Your teacher"
+        title = ctk.CTkLabel(texts, text=ui.clip(who, 52), height=20, anchor="w",
+                             font=(config.FONT_SANS_BOLD, 16, "bold"), text_color=config.COLOR_TEXT)
+        title.pack(anchor="w")
+        when = ui.SplitLabel(texts, text=kicker, font=config.FONT_SMALL, height=16)
+        when.pack(anchor="w")
+        if post is not None:
+            body = ui.body_label(card, post.body, wraplength=480, anchor="w")
+            body.pack(anchor="w", padx=20, pady=(8, 18))
+            ui.wrap_to(body, card, 44)
+            if self.can_edit:
+                delete = ui.link_button(head, "Delete", lambda: None, font=config.FONT_SMALL)
+                ui.ask_twice(delete, lambda b=delete, p=post: self._delete_post(b, p))
+                delete.pack(side="right", anchor="n")
+        else:
+            for widget in (card, head, mark, texts, title, when):
+                widget.configure(cursor="hand2")
+                widget.bind("<Button-1>", lambda _e: self._open_assignment(assignment), add="+")
+        return card
+
+    def _post(self) -> None:
+        body = self.composer.text()
+        problem = post_problem(body, self.course.id)
+        if problem:
+            self.composer.refuse(problem)
+            return
+        if not engine_ready(self.app):
+            return
+        self.composer.say("")
+        ui.set_enabled(self.composer.post_btn, False)
+        self.app.set_status("Posting...")
+        token, course = self.app.session["access_token"], self.course
+
+        def done(row: dict | None, error: SupabaseError | None) -> None:
+            ui.set_enabled(self.composer.post_btn, True)
+            if error is not None or row is None:
+                self.composer.say(assignment_error_text(error, "post to this course"))
+                self.app.set_status("Couldn't post")
+                return
+            self.app.set_status(f"Posted to {course.title}")
+            if course is not self.course:
+                return
+            self.posts.insert(0, Post.from_row(row))
+            self.composer.cancel()
+            self._refresh_stream()
+
+        self.app.run_in_background(
+            lambda: create_post(config.SUPABASE_URL, config.SUPABASE_ANON_KEY, token, course.id,
+                                body), done)
+
+    def _delete_post(self, button, post: Post) -> None:
+        if not engine_ready(self.app):
+            return
+        ui.set_enabled(button, False)
+        token = self.app.session["access_token"]
+
+        def done(_result, error: SupabaseError | None) -> None:
+            if error is not None:
+                self.app.set_status(assignment_error_text(error, "delete this post"))
+            else:
+                self.posts = [p for p in self.posts if p.id != post.id]
+                self.app.set_status("Post deleted")
+            self._refresh_stream()
+
+        self.app.run_in_background(
+            lambda: delete_post(config.SUPABASE_URL, config.SUPABASE_ANON_KEY, token, post.id),
+            done)
+
+    def _refresh_people(self) -> None:
+        for child in self.people_list.winfo_children():
+            child.destroy()
+        self.people_note.pack_forget()
+        if not self.can_edit:
+            return
+        students = len(self.roster)
+        self.people_heading.configure(text=f"Students | {students}" if students else "Students")
+        if not students:
+            note = self.stream_message or (
+                "No students yet. Add them and the course appears on their dashboards.")
+            self.people_note.configure(text=note)
+            self.people_note.pack(anchor="w", padx=20, before=self.people_list._parent_frame)
+            return
+        ids = {a.id for a in self.assignments}
+        book = activity.teacher_books(
+            [(self.course.id, self.course.title)],
+            [a for a in self.assignments if a.course_id == self.course.id],
+            [s for s in self.submissions if s.assignment_id in ids],
+            {self.course.id: self.roster}, self.names)[0]
+        for column in range(2):
+            self.people_list.columnconfigure(column, weight=1, uniform="student")
+        enrolled = set(self.roster)
+        people = [p for p in zip(book.students, book.marks, book.totals) if p[0][0] in enrolled]
+        for index, ((_id, name), marks, total) in enumerate(people):
+            missing = sum(1 for m in marks if m.state == activity.MISSING)
+            self._person(index, name, total.text() or "No scores yet", missing)
+
+    def _person(self, index: int, name: str, grade: str, missing: int) -> None:
+        row = ctk.CTkFrame(self.people_list, fg_color=config.COLOR_BLUE_DEEP, corner_radius=16,
+                           border_width=0, border_color=config.COLOR_BORDER)
+        card_face(row)
+        sketch(row, width=1.2)
+        row.grid(row=index // 2, column=index % 2, sticky="ew", padx=(0, 12), pady=(0, 10))
+        ui.Avatar(row, name, size=32).pack(side="left", padx=(16, 12), pady=(12, 16))
+        ui.body_label(row, name, anchor="w").pack(side="left", pady=(0, 4))
+        ctk.CTkLabel(row, text=grade, font=config.FONT_SMALL, text_color=config.COLOR_TEXT_MUTED
+                     ).pack(side="right", padx=(10, 18), pady=(0, 4))
+        if missing:
+            ctk.CTkLabel(row, text=f"{missing} missing", font=config.FONT_SMALL,
+                         text_color=config.COLOR_ERROR).pack(side="right", pady=(0, 4))
 
     def _open_assignment(self, assignment: Assignment) -> None:
         self.app.views["AssignmentView"].open_for(
@@ -352,6 +870,9 @@ class CourseView(BaseView):
         self.app.views["CalendarView"].open_for(
             back_view="CourseView", is_teacher=self.can_edit, course=self.course
         )
+
+    def _on_grades(self) -> None:
+        self.app.views[self.back_view].open_grades(self.course)
 
     def _on_folder_click(self, folder: Folder) -> None:
         if not self.can_edit:
@@ -412,7 +933,7 @@ class CourseView(BaseView):
 
 def folder_error_text(error: SupabaseError | None) -> str:
     if error is None:
-        return "Couldn't load the materials."
+        return "Couldn't load the folders."
     if error.status == 401:
         return "Your session has expired. Log out and sign in again."
     if error.code in ("PGRST205", "42P01"):

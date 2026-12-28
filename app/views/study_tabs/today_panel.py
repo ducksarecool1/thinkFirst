@@ -45,7 +45,7 @@ class TodayPanel:
                                            justify="left", wraplength=SIDE_WIDTH - 40)
         self.next_due_label.pack(anchor="w", padx=18)
         self.side_list = ui.scrollable(self.side)
-        self.side_list.pack(fill="both", expand=True, padx=(6, 4), pady=(6, 10))
+        self.side_list.pack(fill="both", expand=True, padx=8, pady=(6, 14))
         self.side_fill = ui.fill_under(self.side_list, "timer", "Ready to start?",
                                        [("Start a timer", lambda: self.show_tab("Focus"))],
                                        size=64, wrap=SIDE_WIDTH - 50)
@@ -195,7 +195,7 @@ class TodayPanel:
                              height=22)
         title.pack(anchor="w")
         due = assignment.due_at.astimezone()
-        when = f"{'Was due' if late else 'Due'} {due:%a %b} {due.day}, {format_time(due)}"
+        when = f"{'Was due' if late else 'Due'} {due:%b} {due.day}, {format_time(due)}"
         detail = ui.SEPARATOR.join(p for p in (assignment.course_title, when) if p)
         line = ui.SplitLabel(texts, text=detail, font=config.FONT_SMALL, anchor="w",
                             text_color=config.COLOR_TEXT_MUTED, height=16)

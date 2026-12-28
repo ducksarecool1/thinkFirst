@@ -19,14 +19,12 @@ from app.views.study_common import (
 )
 from app.widgets import ui
 from app.widgets.card_maker import CardMaker
-from app.widgets.curtain import redraw_area
 from app.widgets.rich_text import FormatBar, RichText
 from app.widgets.sketch import SketchIcon, mix
 from app.widgets.stage_loader import StageLoader
 
 SOURCES = {"notes": "Write notes", "file": "Open a file", "topic": "Just a topic",
            "cards": "Make cards"}
-SOURCE_ORDER = list(SOURCES)
 COUNTS = ["10", "15", "20", "30", "40"]
 LANGUAGES = ["Same as my notes", "English", "Spanish", "French", "German", "Italian",
              "Portuguese", "Chinese", "Japanese", "Korean", "Hindi", "Arabic"]
@@ -223,9 +221,7 @@ class CreateStudySetView(BaseView):
         self.app.show_view(self.back_view)
 
     def _pick_source(self) -> None:
-        kind = next(k for k, v in SOURCES.items() if v == self.source_var.get())
-        back = SOURCE_ORDER.index(kind) < SOURCE_ORDER.index(self.source_kind)
-        redraw_area(self.body, self._sync_source, back=back)
+        self.app.animator.swap(self._sync_source)
 
     def _sync_source(self) -> None:
         kind = next(k for k, v in SOURCES.items() if v == self.source_var.get())

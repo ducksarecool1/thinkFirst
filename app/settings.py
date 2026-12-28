@@ -9,7 +9,6 @@ from app import config
 class Settings:
     animations: bool = True
     squiggles: bool = True
-    page_wipe: bool = True
     walkthrough: bool = False
 
 

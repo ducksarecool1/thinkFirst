@@ -1,5 +1,6 @@
 // Warning, OpenRouter key stays server-side, needs OPENROUTER_API_KEY, OPENROUTER_MODEL optional
 
+import { chat, KeyProblem } from "../study-engine/openrouter.ts";
 import { ENGINE } from "../study-engine/skills/engine.ts";
 import { FLASHCARDS } from "../study-engine/skills/flashcards.ts";
 import { GROUNDING } from "../study-engine/skills/grounding.ts";
@@ -7,10 +8,6 @@ import { NOTATION } from "../study-engine/skills/notation.ts";
 import { PRACTICE_TEST } from "../study-engine/skills/practice_test.ts";
 import { PROSE } from "../study-engine/skills/prose.ts";
 import { VISUALS } from "../study-engine/skills/visuals.ts";
-
-// Model choice, OPENROUTER_MODEL overrides
-const DEFAULT_MODEL = "openrouter/free";
-const OPENROUTER = "https://openrouter.ai/api/v1";
 
 // Warning, 150 s wall limit
 const DEADLINE_MS = 140_000;
@@ -379,41 +376,15 @@ function readJson(content: string): Json {
 
 // OpenRouter calls
 
-function model(): string {
-  return env("OPENROUTER_MODEL") || DEFAULT_MODEL;
-}
-
-async function openrouter(
+function openrouter(
   kind: string,
   messages: Json[],
   useSchema: boolean,
   stream: boolean,
+  tries: number,
   signal: AbortSignal,
 ): Promise<Response> {
-  const key = env("OPENROUTER_API_KEY");
-  if (!key) throw new Error("OPENROUTER_API_KEY is not set");
-  return await fetch(`${OPENROUTER}/chat/completions`, {
-    method: "POST",
-    signal,
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${key}`,
-      "X-Title": "ThinkFirst",
-    },
-    body: JSON.stringify({
-      model: model(),
-      messages,
-      stream,
-      ...(useSchema
-        ? {
-          response_format: {
-            type: "json_schema",
-            json_schema: { name: kind, strict: true, schema: SCHEMAS[kind] },
-          },
-        }
-        : {}),
-    }),
-  });
+  return chat({ name: kind, messages, schema: SCHEMAS[kind], useSchema, stream, tries, signal });
 }
 
 // Read OpenRouter SSE stream
@@ -459,14 +430,15 @@ async function attempt(
   kind: string,
   messages: Json[],
   stream: boolean,
+  tries: number,
   signal: AbortSignal,
   progress: (soFar: string) => void,
 ): Promise<{ json: Json; model: string }> {
-  let response = await openrouter(kind, messages, true, stream, signal);
+  let response = await openrouter(kind, messages, true, stream, tries, signal);
   // On 400, retry without schema
   if (response.status === 400 || response.status === 404) {
     console.error("study-generate schema refused", kind, response.status, await response.text());
-    response = await openrouter(kind, messages, false, stream, signal);
+    response = await openrouter(kind, messages, false, stream, tries, signal);
   }
   if (!response.ok) throw new Error(`${kind} ${response.status}: ${await response.text()}`);
   if (stream) {
@@ -515,13 +487,13 @@ async function generate(
     const limit = Math.min(heavy ? TRY_MS : SMALL_TRY_MS, left);
     try {
       const { json, model: used } = await attempt(
-        kind, messages, heavy, AbortSignal.timeout(limit), progress,
+        kind, messages, heavy, tries, AbortSignal.timeout(limit), progress,
       );
       emit({ stage: "checking" });
       return { result: check(json), model: used };
     } catch (error) {
       console.error(`study-generate ${kind} try ${tries}`, error);
-      if (tries >= 2 || DEADLINE_MS - (Date.now() - started) < 15_000) throw error;
+      if (error instanceof KeyProblem || tries >= 2 || DEADLINE_MS - (Date.now() - started) < 15_000) throw error;
       emit({ stage: "retrying" });
       writing = false;
       lastDone = -1;
@@ -584,6 +556,9 @@ async function handle(body: Json, auth: string, emit: Emit): Promise<Json> {
 // Warning, fixed messages, never the key
 function userMessage(error: unknown): { error: string; status: number } {
   if (error instanceof Refusal) return { error: error.message, status: error.status };
+  if (error instanceof KeyProblem) {
+    return { error: error.userMessage, status: error.status === 429 ? 429 : 503 };
+  }
   return {
     error: "The study engine couldn't make that right now. Try again in a minute.",
     status: 502,

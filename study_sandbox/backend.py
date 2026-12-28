@@ -264,8 +264,10 @@ def save_grade(url, key, access_token, assignment_id, student_id, grade):
 
 
 # Course posts
-def fetch_posts(url, key, access_token):
+def fetch_posts(url, key, access_token, course_id=""):
     ids = visible_course_ids(uid(access_token))
+    if course_id:
+        ids = ids & {n(course_id)}
     rows = [{**r, "courses": {"title": course_title(r["course_id"])}}
             for r in DB["posts"] if r["course_id"] in ids]
     return sorted(rows, key=lambda r: r["created_at"], reverse=True)

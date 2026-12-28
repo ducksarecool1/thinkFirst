@@ -8,3 +8,4 @@ venv/
 AGENTS.md
 CLAUDE.md
 .env
+docs/SCRIPTS.md

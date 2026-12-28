@@ -10,6 +10,7 @@ from app.assignments import DEFAULT_DUE_TIME, local_due_at, parse_due_time
 from app.services import (
     SupabaseError, create_study_assignment, fetch_enrollments, fetch_students,
 )
+from app.services.at_once import at_once
 from app.study_sets import StudyAssignment, StudySet, assignment_form_problem
 from app.views.base_view import BaseView
 from app.views.study_common import study_set_error_text
@@ -164,7 +165,8 @@ class StudyAssignView(BaseView):
 
         def work() -> tuple:
             url, key = config.SUPABASE_URL, config.SUPABASE_ANON_KEY
-            return fetch_enrollments(url, key, token), fetch_students(url, key, token)
+            return tuple(at_once(lambda: fetch_enrollments(url, key, token),
+                                 lambda: fetch_students(url, key, token)))
 
         def done(result, error: SupabaseError | None) -> None:
             if load_id != self._load_id or error is not None or result is None:

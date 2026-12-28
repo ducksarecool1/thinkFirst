@@ -12,6 +12,7 @@ from app.widgets.sketch import (
 )
 
 # Warning, transparent key, never drawn
+WINDOW_ONLY = "ThinkFirstWindow"  # Bind tag of the window alone
 KEY = "#010203"
 SHADE = "#000000"
 SHADE_ALPHA = 0.6
@@ -101,7 +102,7 @@ TOURS: dict[str, list[tuple[Target, str, str]]] = {
          "Build and assign study sets in Study. Updates shows what students handed in. Set up "
          "your classes in Courses, and score their work in Grades."),
         (view_attr("composer"), "Share an update",
-         "Pick a course, write your note and click Post. Everyone in the course sees it in "
+         "Click here, pick a course and write your note. Everyone in the course sees it in "
          "Updates."),
         *CALENDAR_STEPS,
         (app_attr("logout_btn"), "Log out",
@@ -345,18 +346,31 @@ TOURS: dict[str, list[tuple[Target, str, str]]] = {
         (view_attr("delete_btn"), "Delete assignment",
          "Deletes the assignment and keeps the set. Click twice to confirm."),
     ],
-    "CourseView": [
-        (view_attr("title_label"), "The course",
-         "The line under the title counts the assignments and folders in this course and shows "
-         "the next due date."),
-        (view_attr("contrast_box"), "Materials",
-         "Open an assignment here to hand in work. If you're the teacher, open it to see what "
-         "students handed in."),
-        (view_attr("folder_controls"), "Adding material",
-         "Click a folder to select it, then add your material. It goes inside that folder."),
-        (view_attr("left_contrast_box"), "Due soon", "The next few assignments in this course."),
+    "CourseView:Upcoming": [
+        (view_attr("tab_bar"), "Around the course",
+         "Upcoming has announcements and new work. Classwork has every assignment, sorted into "
+         "folders."),
+        (view_attr("composer"), "Announce something",
+         "Click here to write to the whole class. Students see it in this tab and in their "
+         "Updates."),
+        (view_attr("left_contrast_box"), "Due soon",
+         "The next few deadlines in this course. View all opens Classwork."),
+        (view_attr("plans_panel"), "Your plans",
+         "Open a plan you made for this course, or start a new one."),
+        (view_attr("grades_btn"), "Grades", "Opens the scores for this course."),
         (view_attr("calendar_btn"), "Calendar",
          "Opens a calendar with the due dates for this course."),
+    ],
+    "CourseView:Classwork": [
+        (view_attr("folder_list"), "Classwork",
+         "Open an assignment to hand in work. If you're the teacher, open it to see and score "
+         "what students handed in."),
+        (view_attr("folder_controls"), "Adding work",
+         "Click a folder first and the new assignment or folder goes inside it."),
+    ],
+    "CourseView:People": [
+        (view_attr("people_panel"), "Your students",
+         "Everyone in the course, with their grade so far and any missing work."),
         (view_attr("add_students_btn"), "Add students",
          "Add students here, and the course appears on their dashboards."),
     ],
@@ -389,12 +403,12 @@ TOURS: dict[str, list[tuple[Target, str, str]]] = {
     ],
     "CreateAssignmentView": [
         (view_attr("title_entry"), "Title",
-         "Students see this name under Materials and on their calendar."),
+         "Students see this name in Classwork and on their calendar."),
         (view_attr("instructions_box"), "Instructions",
          "Tell students what to do. They see this on the assignment page."),
         (view_attr("calendar"), "Due date", "Click the day it's due."),
         (view_attr("time_entry"), "Due time", "In 24-hour time, like 17:30."),
-        (view_attr("folder_menu"), "Folder", "Pick the Materials folder to put it in."),
+        (view_attr("folder_menu"), "Folder", "Pick the Classwork folder to put it in."),
         (view_attr("submit_btn"), "Create assignment",
          "Students in the course see it as soon as you click this."),
     ],
@@ -438,11 +452,9 @@ class Coach:
         self.shade = Shade(app)
         self.bubble = Bubble(app, self)
         # Window-only configure events
-        app.bind("<Configure>", lambda e: self._follow_window() if e.widget is app else None,
-                 add="+")
-        app.bind("<Unmap>", lambda e: self._hide_windows() if e.widget is app else None, add="+")
-        app.bind("<Map>", lambda e: self._present(animate=False) if e.widget is app else None,
-                 add="+")
+        for event, run in (("<Configure>", self._follow_window), ("<Unmap>", self._hide_windows),
+                           ("<Map>", lambda: self._present(animate=False))):
+            app.bind_class(WINDOW_ONLY, event, lambda _e, run=run: run(), add="+")
         app.bind("<Escape>", lambda _e: self.skip() if self.active else None, add="+")
 
     # Read by tests and buttons
@@ -612,7 +624,8 @@ class Shade:
         if first or not animate or not any(start):
             self.hole = hole
             self._redraw()
-            self.drawable.draw_on()
+            if first:
+                self.drawable.draw_on()
             return
 
         def step(t: float) -> None:
@@ -718,7 +731,7 @@ class Bubble:
             self.window.deiconify()
             keep_above(self.window, self.shade_window)
         self.window.lift()
-        if first or index == 0:
+        if first:
             self.card._sketch.draw_on()
 
     def hide(self) -> None:

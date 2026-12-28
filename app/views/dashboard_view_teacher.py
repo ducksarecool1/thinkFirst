@@ -7,8 +7,11 @@ class TeacherDashboardView(CourseListView):
     is_teacher = True
     empty_text = "No courses yet. Select New course to make your first one."
     no_updates_text = "No hand-ins yet. They show up here as students submit work."
-    courses_heading = "Your courses"
     empty_picture = config.CLASSROOM_FILE
+
+    def stat_cards(self) -> tuple:
+        return (("courses", "courses", "board"), ("upcoming", "due soon", "calendar"),
+                ("to_score", "to score", "clipboard"), ("updates", "new updates", "note"))
 
     def build_course_actions(self, bar) -> None:
         self.new_course_btn = ui.primary_button(

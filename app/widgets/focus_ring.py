@@ -46,9 +46,6 @@ class FocusRing(tk.Canvas):
             return self.itemcget(self._time, "text")
         return super().cget(key)
 
-    def draw_on(self, delay_ms: float = 0) -> None:
-        self.drawable.draw_on(delay_ms)
-
     def _redraw(self) -> None:
         drawable = self.drawable
         amplitude = drawable.amplitude(0.8 * self.scale)

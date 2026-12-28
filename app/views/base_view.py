@@ -18,6 +18,10 @@ class BaseView(ctk.CTkFrame):
     def show_header(self) -> bool:
         return True
 
+    # Element a clicked card grows into
+    def morph_target(self):
+        return self
+
     # Tour key for view
     def coach_key(self) -> str:
         return type(self).__name__

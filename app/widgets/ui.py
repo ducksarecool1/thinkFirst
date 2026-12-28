@@ -2,11 +2,11 @@ import tkinter as tk
 from collections.abc import Callable, Sequence
 
 import customtkinter as ctk
+from customtkinter.windows.widgets.core_widget_classes import DropdownMenu
 from PIL import Image, ImageDraw
 
 from app import config
 from app.courses import Course
-from app.widgets.curtain import redraw_area
 from app.widgets.sketch import (
     PencilLoader, SketchHeading, Squiggle, background_of, card_face, count_up, mix,
     install_sketch_scrollbars, press_face, scaling, sketch, SketchIcon, sketch_chevron,
@@ -16,7 +16,7 @@ from app.widgets.sketch import (
 install_sketch_scrollbars()
 
 COURSE_GRID_COLUMNS = 3
-COURSE_CARD_SIZE = (240, 150)
+COURSE_CARD_SIZE = (235, 156)
 # Warning, Entry covers sketched inset
 FIELD_INSET = 8
 
@@ -49,7 +49,8 @@ SEPARATOR_COLOR = config.COLOR_TEXT
 class SplitLabel(ctk.CTkFrame):
 
     def __init__(self, master, text: str = "", **label_options) -> None:
-        super().__init__(master, fg_color="transparent")
+        # Empty frames ask for 200 px otherwise
+        super().__init__(master, fg_color="transparent", width=1, height=1)
         label_options.pop("wraplength", None)
         label_options.pop("justify", None)
         self.anchor = label_options.pop("anchor", "w")
@@ -184,8 +185,47 @@ def link_button(master, text: str, command, **kwargs) -> ctk.CTkButton:
         master, text=text, command=command, fg_color="transparent",
         hover_color=config.COLOR_HOVER, text_color=config.COLOR_ACCENT_SOFT,
         text_color_disabled=config.COLOR_TEXT_MUTED, height=30, width=10,
-        corner_radius=config.RADIUS_BUTTON, **kwargs,
+        corner_radius=6, **kwargs,
     )
+
+
+# Second click runs it
+def ask_twice(button, run: Callable[[], None], ms: int = 4000) -> None:
+    text, armed = button.cget("text"), False
+
+    def disarm() -> None:
+        nonlocal armed
+        armed = False
+        if button.winfo_exists():
+            button.configure(text=text, text_color=config.COLOR_ACCENT_SOFT)
+
+    def click() -> None:
+        nonlocal armed
+        if armed:
+            run()
+            return
+        armed = True
+        button.configure(text="Click again to delete", text_color=config.COLOR_ERROR)
+        button.after(ms, disarm)
+
+    button.configure(command=click)
+
+
+# Round initial badge
+class Avatar(ctk.CTkFrame):
+
+    def __init__(self, master, name: str = "", size: int = 28,
+                 color: str = config.COLOR_ACCENT) -> None:
+        super().__init__(master, width=size, height=size, corner_radius=size // 2,
+                         fg_color=color)
+        self.label = ctk.CTkLabel(self, text="", height=1, width=1,
+                                  text_color=config.COLOR_ON_ACCENT,
+                                  font=(config.FONT_SANS_BOLD, round(size * 0.5), "bold"))
+        self.label.place(relx=0.5, rely=0.5, anchor="center")
+        self.show(name)
+
+    def show(self, name: str) -> None:
+        self.label.configure(text=name[:1].upper())
 
 
 def entry(master, variable, show: str = "", **kwargs) -> ctk.CTkEntry:
@@ -357,8 +397,37 @@ class ChoiceTile(ctk.CTkFrame):
             self._sketch.kick(0.7)
 
 
+# Choice tile that opens a menu
+class MenuTile(ChoiceTile):
+    HINT_LENGTH = 22
+
+    def __init__(self, master, icon: str, title: str, variable, values: list[str]) -> None:
+        super().__init__(master, icon, title, " ", command=self._open_menu)
+        self.variable = variable
+        arrow = SketchIcon(self, "down", size=14, color=config.COLOR_TEXT_MUTED, width=1.8)
+        arrow.pack(side="right", padx=(0, 12), before=self.icon)
+        arrow.bind("<Button-1>", lambda _e: self.invoke(), add="+")
+        self.menu = DropdownMenu(
+            self, values=values, command=variable.set, font=config.FONT_BODY,
+            fg_color=config.COLOR_SURFACE_ALT, hover_color=config.COLOR_HOVER,
+            text_color=config.COLOR_TEXT,
+        )
+        variable.trace_add("write", lambda *_: self._show_value())
+        self._show_value()
+
+    def set_values(self, values: list[str]) -> None:
+        self.menu.configure(values=values)
+
+    def _show_value(self) -> None:
+        self.hint_label.configure(text=clip(self.variable.get(), self.HINT_LENGTH))
+
+    def _open_menu(self) -> None:
+        self.menu.open(self.winfo_rootx(), self.winfo_rooty() + self.winfo_height())
+
+
 def stat_chip(master, note: str, fg_color: str = config.COLOR_BLUE_MID):
-    chip = ctk.CTkFrame(master, fg_color=fg_color, corner_radius=16, border_width=0)
+    chip = ctk.CTkFrame(master, fg_color=fg_color, corner_radius=16, border_width=0,
+                        border_color=config.COLOR_BORDER)
     card_face(chip)
     sketch(chip, width=1.2)
     value = ctk.CTkLabel(chip, text="–", font=config.FONT_STAT,
@@ -371,7 +440,9 @@ def stat_chip(master, note: str, fg_color: str = config.COLOR_BLUE_MID):
 
 
 def stat_tile(master, icon: str, note: str, fg_color: str = config.COLOR_BLUE_MID,
-              icon_color: str = config.COLOR_ACCENT, hover: bool = False):
+              icon_color: str = config.COLOR_ACCENT, hover: bool = False,
+              command: Callable[[], None] | None = None):
+    hover = hover or command is not None
     tile = ctk.CTkFrame(master, fg_color=fg_color, corner_radius=16, border_width=0,
                         border_color=config.COLOR_BORDER)
     card_face(tile)
@@ -386,6 +457,10 @@ def stat_tile(master, icon: str, note: str, fg_color: str = config.COLOR_BLUE_MI
                          text_color=config.COLOR_TEXT_MUTED, wraplength=130, height=18)
     label.grid(row=1, column=1, sticky="nw", padx=(0, 10), pady=(0, 12))
     wrap_to(label, tile, 62)
+    if command is not None:
+        tile.configure(cursor="hand2")
+        for widget in (tile, tile.icon, value, label):
+            widget.bind("<Button-1>", lambda _e: command(), add="+")
     return tile, value, label
 
 
@@ -397,6 +472,20 @@ def wrap_to(label, host, pad: float) -> None:
             label.configure(wraplength=width)
 
     tk.Misc.bind(host, "<Configure>", fit, add="+")
+
+
+# Call change when size crosses least
+def on_cramped(frame, least: float, change: Callable[[bool], None], side: str = "height") -> None:
+    cramped = False
+
+    def fit(event) -> None:
+        nonlocal cramped
+        size = getattr(event, side)
+        if size > 1 and (size / scaling(frame) < least) != cramped:
+            cramped = not cramped
+            change(cramped)
+
+    tk.Misc.bind(frame, "<Configure>", fit, add="+")
 
 
 # Fewer columns when narrow
@@ -615,9 +704,9 @@ def show_body(
             pencil.show(expand=True, pady=(0, 48))
             return
         if pencil.winfo_manager():
-            # Finish word, draw page in
-            pencil.after_lap(lambda: redraw_area(content.master, lambda: (
-                pencil.hide(), show_body(content, empty, text, label, label_pad))))
+            # Finish the word first
+            pencil.after_lap(lambda: (
+                pencil.hide(), show_body(content, empty, text, label, label_pad)))
             return
     if text:
         empty.set_text(text)
@@ -663,26 +752,34 @@ def set_enabled(widget, enabled: bool) -> None:
 
 
 def fill_course_grid(frame, courses: list[Course], on_open: Callable[[Course], None],
-                     meta: Callable[[Course], str] | None = None) -> None:
+                     meta: Callable[[Course], str] | None = None,
+                     due: Callable[[Course], str] | None = None) -> None:
     for child in frame.winfo_children():
         child.destroy()
 
-    for index, course in enumerate(courses):
-        row, col = divmod(index, COURSE_GRID_COLUMNS)
-        card = course_card(frame, course.title, lambda c=course: on_open(c),
-                           meta(course) if meta else course.description, course.image_path)
-        card.grid(
-            row=row, column=col, padx=(0, config.PADDING), pady=(0, config.PADDING), sticky="nw"
-        )
+    for course in courses:
+        course_card(frame, course.title, lambda c=course: on_open(c),
+                    meta(course) if meta else "", course.image_path, course.description,
+                    due(course) if due else "")
+    if not hasattr(frame, "_fit_cards"):
+        frame._fit_cards = flow(frame, COURSE_CARD_SIZE[0] + 5,
+                                range(COURSE_GRID_COLUMNS, 0, -1), gap=config.PADDING)
+    frame._fit_cards()
 
 
 THUMB_COLORS = (config.COLOR_LEARN, config.COLOR_FLASHCARDS, config.COLOR_TEST)
 
 
+# Same title, same tint
+def course_tint(title: str) -> str:
+    return mix(THUMB_COLORS[sum(map(ord, title)) % len(THUMB_COLORS)], config.COLOR_BG, 0.62)
+
+
+# Title band over next deadline
 class CourseCard(ctk.CTkFrame):
 
-    def __init__(self, master, title: str, command=None, meta: str = "",
-                 image_path: str = "") -> None:
+    def __init__(self, master, title: str, command=None, meta: str = "", image_path: str = "",
+                 description: str = "", due: str = "") -> None:
         width, height = COURSE_CARD_SIZE
         super().__init__(master, fg_color=config.COLOR_BLUE_MID, corner_radius=config.RADIUS_CARD,
                          border_width=0, border_color=config.COLOR_BORDER, width=width,
@@ -691,42 +788,56 @@ class CourseCard(ctk.CTkFrame):
         self.command = command
         card_face(self)
         sketch(self, width=1.4, hover=True, hover_color=config.COLOR_ACCENT)
-        self.band = ctk.CTkFrame(self, corner_radius=14, height=64, border_width=0)
+        self.band = ctk.CTkFrame(self, corner_radius=14, height=76, border_width=0)
         self.band.pack(fill="x", padx=12, pady=(12, 0))
         self.band.pack_propagate(False)
         # Course picture, else classroom icon
         if image_path:
-            picture = _cover(_load(image_path), (width - 24, 64))
-            art = ctk.CTkImage(light_image=picture, dark_image=picture, size=(width - 24, 64))
-            self.mark = ctk.CTkLabel(self.band, text="", image=art, corner_radius=14)
-            self.mark.pack(fill="both", expand=True)
+            art = _cover(_load(image_path), (56, 56))
+            self.mark = ctk.CTkLabel(self.band, text="", image=ctk.CTkImage(
+                light_image=art, dark_image=art, size=art.size))
         else:
             self.mark = ImageIcon(self.band, config.CLASSROOM_FILE, 52)
-            self.mark.pack(side="left", padx=12)
-        self.title_label = ctk.CTkLabel(self, text="", font=(config.FONT_SANS_BOLD, 17, "bold"),
-                                        text_color=config.COLOR_TEXT, anchor="w", justify="left")
-        self.title_label.pack(fill="x", padx=16, pady=(10, 0))
-        self.meta_label = ctk.CTkLabel(self, text=meta, font=config.FONT_SMALL, anchor="w",
-                                       text_color=config.COLOR_TEXT_MUTED, height=18)
-        self.meta_label.pack(fill="x", padx=16)
+        self.mark.pack(side="right", padx=(6, 12))
+        words = ctk.CTkFrame(self.band, fg_color="transparent")
+        words.pack(side="left", fill="x", expand=True, padx=(14, 0))
+        self.title_label = ctk.CTkLabel(words, text="", font=(config.FONT_SANS_BOLD, 18, "bold"),
+                                        text_color=config.COLOR_TEXT, anchor="w", height=24,
+                                        width=1)
+        self.title_label.pack(fill="x")
+        self.description_label = ctk.CTkLabel(words, text="", font=config.FONT_SMALL, anchor="w",
+                                              text_color=config.COLOR_TEXT, height=18, width=1,
+                                              justify="left", wraplength=130)
+        wrap_to(self.description_label, words, 2)
+        self.due_label = ctk.CTkLabel(self, text=_clip(due, 30), font=config.FONT_BODY, anchor="w",
+                                      text_color=config.COLOR_TEXT, height=22, width=1)
+        self.due_label.pack(fill="x", padx=18, pady=(8, 0))
+        self.meta_label = SplitLabel(self, text=meta, font=config.FONT_SMALL, height=18)
+        self.meta_label.pack(anchor="w", padx=18)
         self.text = ""
-        self.configure(text=title)
-        for part in (self, self.band, self.mark, self.title_label, self.meta_label):
+        self.configure(text=title, description=description)
+        for part in (self, self.band, self.mark, words, self.title_label, self.description_label,
+                     self.due_label, self.meta_label):
             part.bind("<Button-1>", lambda _e: self.invoke(), add="+")
 
     def configure(self, require_redraw=False, **kwargs):
         text = kwargs.pop("text", None)
         color = kwargs.pop("text_color", None)
+        description = kwargs.pop("description", None)
         if kwargs or require_redraw:
             super().configure(require_redraw=require_redraw, **kwargs)
         if color is not None:
             self.title_label.configure(text_color=color)
         if text is not None:
             self.text = text
-            self.title_label.configure(text=_clip(text, 24))
-            # Same title, same band tint
-            face = THUMB_COLORS[_thumb_pick(text)]
-            self.band.configure(fg_color=mix(face, config.COLOR_BG, 0.62))
+            self.title_label.configure(text=_clip(text, 20))
+            self.band.configure(fg_color=course_tint(text))
+        if description is not None:
+            line = " ".join(description.split())
+            self.description_label.configure(text=_clip(line, 46))
+            self.description_label.pack_forget()
+            if line:
+                self.description_label.pack(fill="x")
 
     config = configure
 
@@ -751,18 +862,13 @@ def _cover(picture: Image.Image, box: tuple[int, int]) -> Image.Image:
     return resized.crop((left, top, left + box[0], top + box[1]))
 
 
-# Same title, same thumbnail
-def _thumb_pick(title: str) -> int:
-    return sum(map(ord, title)) % len(THUMB_COLORS)
-
-
 def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
 
 
-def course_card(master, title: str, command=None, meta: str = "",
-                image_path: str = "") -> CourseCard:
-    return CourseCard(master, title, command, _clip(meta, 34), image_path)
+def course_card(master, title: str, command=None, meta: str = "", image_path: str = "",
+                description: str = "", due: str = "") -> CourseCard:
+    return CourseCard(master, title, command, meta, image_path, description, due)
 
 
 def _load(path) -> Image.Image:
