@@ -1,3 +1,4 @@
+from copy import deepcopy
 from datetime import date, timedelta
 
 import customtkinter as ctk
@@ -8,7 +9,7 @@ from app.services import (
     SupabaseError, create_study_plan, delete_study_plan, generate_study_materials, save_study_materials,
     save_study_progress,
 )
-from app.study import MODES, PRACTICES, StudyPlan, questions_request
+from app.study import MODES, PRACTICES, LevelStudy, StudyPlan, questions_request
 from app.views.base_view import BaseView
 from app.widgets import ui
 from app.widgets.level_path import CURRENT, DONE, GOAL, LOCKED, Level, LevelPath
@@ -57,6 +58,7 @@ class _Modes(dict):
 class StudyPlanView(BaseView):
     def build(self) -> None:
         self.plan: StudyPlan | None = None
+        self.scope: StudyPlan | LevelStudy | None = None  # What the study modes show
         self.back_view = "StudyView"
         self.mode_widgets: dict[str, ctk.CTkFrame] = {}
         self.mode_names: list[str] = []
@@ -219,14 +221,12 @@ class StudyPlanView(BaseView):
         self.summary_label.configure(text=plan.summary)
         self._fill_roadmap()
 
-        for widget in self.mode_widgets.values():
-            widget.destroy()
+        self._clear_modes(plan)
         if self.tab_bar is not None:
             self.tab_bar.destroy()
         self.mode_names = [m for m in MODES if m in plan.open_modes]
         if plan.readings:
             self.mode_names.append(READING)
-        self.mode_widgets = _Modes(self._make_mode)
         labels = [MODE_TITLES[m] for m in self.mode_names]
         self.tab_bar = TabBar(self.tab_shell, labels, self._on_tab)
         self.tab_bar.pack(padx=(22, 16), pady=(12, 9))
@@ -243,14 +243,33 @@ class StudyPlanView(BaseView):
             self.jump_to_current(slide=False)
             self.level_path.drop_in(self._next_level())
 
+    def _clear_modes(self, scope: StudyPlan | LevelStudy) -> None:
+        for widget in self.mode_widgets.values():
+            widget.destroy()
+        self.scope = scope
+        self.mode_widgets = _Modes(self._make_mode)
+
+    # Whole plan, or one level's own questions
+    def _set_scope(self, level: int | None) -> None:
+        if level is not None and isinstance(self.scope, LevelStudy) and self.scope.index == level:
+            return
+        scope = self.plan.study_level(level) if level is not None else None
+        if (scope or self.plan) is not self.scope:
+            self._clear_modes(scope or self.plan)
+
+    def _studied(self) -> None:
+        if isinstance(self.scope, LevelStudy):
+            self.scope.share_learned()
+        self._queue_save()
+
     def _make_mode(self, name: str) -> ctk.CTkFrame:
         if name not in self.mode_names:
             raise KeyError(name)
-        area, plan, save = self.mode_area, self.plan, self._queue_save
+        area, plan, save = self.mode_area, self.scope, self._studied
+        if name == READING:
+            return ReadingPanel(area, self.plan, save)
         if name == "flashcards":
             return FlashcardDeck(area, plan, save)
-        if name == READING:
-            return ReadingPanel(area, plan, save)
         if name == "test":
             return PracticeTest(area, plan, save, on_new=self._new_questions)
         return LearnPanel(area, plan, save)
@@ -290,8 +309,11 @@ class StudyPlanView(BaseView):
             self.free_buttons[name] = row
 
     def _study(self, name: str) -> None:
-        self.current_level = None
-        self.app.animator.swap(lambda: self.show_mode(name))
+        def show() -> None:
+            self.current_level = None
+            self._set_scope(None)
+            self.show_mode(name)
+        self.app.animator.swap(show)
 
     def _on_tab(self, index: int) -> None:
         self.app.animator.swap(lambda: self.show_mode(self.mode_names[index]))
@@ -355,6 +377,7 @@ class StudyPlanView(BaseView):
         if plan is None:
             return
         self.current_level = index
+        self._set_scope(index if index < len(plan.sessions) else None)
         if index >= len(plan.sessions):
             # Goal level, final practice test
             mode = "test" if "test" in self.mode_names else self.mode_names[0]
@@ -428,16 +451,12 @@ class StudyPlanView(BaseView):
         done = plan.done_sessions
         self.session_vars = {i: ctk.BooleanVar(value=i in done) for i in range(len(plan.sessions))}
         upcoming = self._next_level()
-        levels, self._sections, weeks = [], [], {}
-        for index, session in enumerate(plan.sessions):
-            weeks.setdefault((session.day - plan.sessions[0].day).days // 7, []).append(index)
+        levels, self._sections = [], []
         firsts = {}
-        for number, (week, members) in enumerate(weeks.items(), start=1):
-            first = plan.sessions[0].day + timedelta(days=7 * week)
-            last = min(first + timedelta(days=6), plan.due_date)
+        for title, first, last, members in self._path_sections():
             finished = sum(1 for i in members if i in done)
-            sign = (f"Week {number}", f"{first:%b} {first.day} to {last:%b} {last.day}  |  "
-                                      f"{finished} of {len(members)} levels done")
+            sign = (title, f"{first:%b} {first.day} to {last:%b} {last.day}  |  "
+                           f"{finished} of {len(members)} levels done")
             self._sections.append(sign)
             firsts[members[0]] = sign
         for index, session in enumerate(plan.sessions):
@@ -450,13 +469,31 @@ class StudyPlanView(BaseView):
         finish = ("Finish line", f"{'Test' if plan.kind == 'test' else 'Due'}  |  "
                                  f"{plan.due_date:%a %b} {plan.due_date.day}")
         levels.append(Level("100% mastery", "Mastery check", "test", GOAL,
-                            finish if len(weeks) > 1 else None))
-        if len(weeks) > 1:
+                            finish if len(self._sections) > 1 else None))
+        if len(self._sections) > 1:
             self._sections.append(finish)
         self._shown_section = None
         self.level_path.set_levels(levels)
         self._on_scroll()
         self._show_roadmap_progress()
+
+    # One per topic, or per week in older plans
+    def _path_sections(self) -> list[tuple[str, date, date, list[int]]]:
+        plan, groups = self.plan, {}
+        start = plan.sessions[0].day if plan.sessions else plan.start_date
+        for index, session in enumerate(plan.sessions):
+            key = session.section or (session.day - start).days // 7
+            groups.setdefault(key, []).append(index)
+        found = []
+        for number, (key, members) in enumerate(groups.items(), start=1):
+            if isinstance(key, str):
+                first, last = plan.sessions[members[0]].day, plan.sessions[members[-1]].day
+                found.append((f"Section {number}: {plain(key)}", first, last, members))
+            else:
+                first = start + timedelta(days=7 * key)
+                found.append((f"Week {number}", first,
+                              min(first + timedelta(days=6), plan.due_date), members))
+        return found
 
     def _show_roadmap_progress(self) -> None:
         plan = self.plan
@@ -508,7 +545,7 @@ class StudyPlanView(BaseView):
             return
         plan.saving = True
         token, plan_id = session["access_token"], plan.id
-        materials, progress = dict(plan.materials), dict(plan.progress)
+        materials, progress = dict(plan.materials), deepcopy(plan.progress)
         row = {**plan.to_row(materials), "progress": progress}
         url, key = config.SUPABASE_URL, config.SUPABASE_ANON_KEY
 
@@ -559,7 +596,7 @@ class StudyPlanView(BaseView):
         if plan is None or not plan.id or not session or session.get("offline"):
             return
         token = session["access_token"]
-        plan_id, progress = plan.id, dict(plan.progress)
+        plan_id, progress = plan.id, deepcopy(plan.progress)
 
         def done(_result, error: SupabaseError | None) -> None:
             if error is not None:
@@ -579,7 +616,7 @@ class StudyPlanView(BaseView):
         self.app.show_view(self.back_view)
 
     def _new_questions(self, missed: list) -> None:
-        plan = self.plan
+        plan, scope = self.plan, self.scope
         session = self.app.session
         test = self.mode_widgets.get("test")
         if plan is None or test is None:
@@ -588,19 +625,19 @@ class StudyPlanView(BaseView):
             test.new_questions_ready("Log in with a real account to get new questions.")
             return
         token = session["access_token"]
-        request = questions_request(plan, missed)
+        request = questions_request(scope, missed)
 
         def done(result, error: SupabaseError | None) -> None:
-            if self.plan is not plan or not test.winfo_exists():
+            if self.scope is not scope or not test.winfo_exists():
                 return
             if error is not None:
                 test.new_questions_ready(study_error_text(error, "write new questions"))
                 return
-            if not plan.replace_questions((result or {}).get("practice_test") or []):
+            if not scope.replace_questions((result or {}).get("practice_test") or []):
                 test.new_questions_ready("The engine didn't send usable questions. Try again.")
                 return
             # Drop best from old test
-            plan.progress.pop("best", None)
+            scope.progress.pop("best", None)
             self._queue_save()
             test.new_questions_ready()
             if plan.id:

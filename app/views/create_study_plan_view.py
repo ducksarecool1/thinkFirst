@@ -11,7 +11,7 @@ from app.services import (
     fetch_study_assignments, fetch_study_submissions, generate_study_materials,
 )
 from app.study import (
-    KINDS, MODES, PACES, StudyPlan, engine_request, level_days, plan_form_problem,
+    KINDS, MODES, PACES, StudyPlan, engine_request, level_days, plan_form_problem, plan_title,
     suggested_dates, usable_materials,
 )
 from app.study_sets import StudyAssignment
@@ -82,8 +82,8 @@ class CreateStudyPlanView(BaseView):
         form.grid(row=1, column=0, sticky="nsew", padx=(0, config.PADDING))
 
         basics = self._card(form, "clipboard", "The basics")
-        ctk.CTkLabel(basics, text="Name", font=config.FONT_SMALL, anchor="w",
-                     text_color=config.COLOR_TEXT_MUTED, height=16).pack(anchor="w")
+        ctk.CTkLabel(basics, text="Name, or leave it blank to name it after the topic",
+                     font=config.FONT_SMALL, anchor="w", text_color=config.COLOR_TEXT_MUTED, height=16).pack(anchor="w")
         self.title_var = tk.StringVar()
         self.title_entry = ui.entry(basics, self.title_var)
         self.title_entry.pack(fill="x", pady=(0, 10))
@@ -407,6 +407,7 @@ class CreateStudyPlanView(BaseView):
             self._fail(SupabaseError("The study engine came back empty. Try again."))
             return
         self.timeline.saving()
+        plan.title = plan.title or plan_title(materials["title"], plan.topic)
         plan.apply_materials(materials)
         row = plan.to_row(materials)
         self.app.run_in_background(

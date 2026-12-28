@@ -288,40 +288,89 @@ READING = {
 }
 
 
-KINDS = ("concept", "vocabulary", "diagram", "compare", "recall", "problems", "mistakes")
+SKILLS = {"learn": ("Understanding {}", "concept"), "flashcards": ("Recalling {} terms", "recall"),
+          "test": ("{} check", "test")}
 
 
-def _level_names(bank: list, count: int) -> list[tuple[str, str]]:
-    terms = [t for t, _d, _p in bank]
-    names = [(terms[i % len(terms)] + (" in depth" if i >= len(terms) else ""),
-              KINDS[i % len(KINDS)]) for i in range(count)]
-    if count > 2:
-        names[-2] = (f"{terms[0]} against the clock", "timed")
-        names[-1] = (f"{terms[0]} to {terms[-1]} review", "review")
-    return names
+# Bank topics shared out over the sections
+def _sections(bank: list, count: int) -> list[tuple[str, list]]:
+    topics: dict[str, list] = {}
+    for row in bank:
+        topics.setdefault(row[2], []).append(row)
+    groups = list(topics.items())
+    while len(groups) > count:
+        (name, rows), (extra, more) = groups[-2], groups[-1]
+        groups[-2:] = [(f"{name} and {extra.lower()}", rows + more)]
+    return groups + [(f"{groups[i % len(groups)][0]} in depth", groups[i % len(groups)][1])
+                     for i in range(count - len(groups))]
 
 
-def _show_writing(on_event, topic: str, names: list, bank: list) -> None:
+def _items(rows: list, bank: list, turn: int) -> list[dict]:
+    items = []
+    for term, meaning, _topic in rows:
+        terms = [t for t, _d, _p in bank if t != term][turn:turn + 3]
+        meanings = [d for _t, d, _p in bank if d != meaning][turn:turn + 3]
+        items += [
+            {"front": f"Which term fits this: {meaning}?", "back": term, "distractors": terms},
+            {"front": f"What does \"{term}\" tell you?", "back": meaning, "distractors": meanings},
+            {"front": f"A classmate mixed up {term} and {terms[0]}. What is {term}?",
+             "back": meaning, "distractors": meanings}]
+    start = turn * 2 % len(items)
+    return (items[start:] + items[:start])[:7]
+
+
+def _plan(request: dict, topic: str, bank: list) -> dict:
+    modes = request.get("session_modes") or []
+    sizes = request.get("sections") or [len(modes)]
+    sessions, cards, questions = [], [], []
+    for (name, rows), size in zip(_sections(bank, len(sizes)), sizes):
+        for turn in range(size):
+            level, mode = len(sessions), modes[len(sessions)]
+            title, practice = SKILLS[mode]
+            title = title.format(name if title.startswith("{") else name.lower())
+            if turn > 1 and mode != "test":
+                title, practice = f"Comparing {name.lower()} ideas", "compare"
+            sessions.append({
+                "title": title, "focus": f"Get {name.lower()} right without notes.", "mode": mode,
+                "practice": practice, "section": name,
+                "tasks": ["Answer every question once", "Redo the ones you missed"]})
+            for item in _items(rows, bank, turn):
+                if mode != "test":
+                    cards.append({**item, "level": level})
+                    continue
+                choices = [item["back"], *item["distractors"]]
+                random.Random(level).shuffle(choices)
+                questions.append({"question": item["front"], "choices": choices, "level": level,
+                                  "answer": choices.index(item["back"]),
+                                  "explanation": f"The answer is {item['back']}."})
+    return {"title": f"{topic.split(',')[0].strip().capitalize()} essentials",
+            "summary": f"Work through {topic} one topic at a time, checking each before the next.",
+            "sessions": sessions, "flashcards": cards, "practice_test": questions}
+
+
+def _show_writing(on_event, topic: str, plan: dict) -> None:
     def say(**event) -> None:
         on_event(event)
         time.sleep(STAGE_DELAY / 2)
 
     say(step="materials", state="started")
     say(step="materials", state="finished", courses=1, assignments=2)
-    for step in ("levels", "cards", "questions"):
-        say(step=step, state="started")
-    say(thought=f"The student wants {topic}, so the basics come first and the mixed review last.")
-    for i, (name, _practice) in enumerate(names, start=1):
-        say(step="levels", done=i, total=len(names))
-        say(step="levels", wrote=name)
+    say(step="levels", state="started")
+    say(thought=f"The student wants {topic}, so each part of it gets its own section.")
+    say(step="levels", named=plan["title"])
+    sessions, shown = plan["sessions"], []
+    for i, session in enumerate(sessions, start=1):
+        if session["section"] not in shown:
+            shown.append(session["section"])
+            say(step="levels", section=session["section"])
+        say(step="levels", done=i, total=len(sessions))
+        say(step="levels", wrote=session["title"])
     say(step="levels", state="finished")
-    say(step="tasks", state="started")
-    for i, (term, _d, _p) in enumerate(bank, start=1):
-        say(step="cards", done=i, total=len(bank))
-        say(step="cards", wrote=term)
-        say(step="questions", done=min(i, 6), total=6)
-    for step in ("cards", "questions", "tasks"):
-        say(step=step, state="finished")
+    say(step="questions", state="started")
+    for i, name in enumerate(shown, start=1):
+        say(step="questions", done=7 * len(sessions) * i // len(shown), total=7 * len(sessions))
+        say(step="questions", section=name)
+    say(step="questions", state="finished")
 
 
 # Old plan engine
@@ -342,19 +391,11 @@ def generate_study_materials(url, key, access_token, request, on_event=None):
     # #fail triggers error screen
     if "#fail" in topic.lower():
         raise SupabaseError("The study engine couldn't make materials right now. Try again.", 502)
-    names = _level_names(bank, len(request.get("session_dates") or []))
+    plan = _plan(request, topic, bank)
     if on_event is not None:
-        _show_writing(on_event, topic, names, bank)
+        _show_writing(on_event, topic, plan)
     return {
-        "summary": f"Work through {topic} a little each day, then test yourself.",
-        "sessions": [{"title": name, "focus": f"Get {name} right without notes.",
-                      "practice": practice, "tasks": [f"Write what you know about {name}",
-                                                      "Check it and fix the gaps"]}
-                     for name, practice in names],
-        "flashcards": [{"front": t, "back": d} for t, d, _p in bank],
-        "practice_test": [
-            {"question": f"What is {t}?", "choices": [d] + [o for _x, o, _y in bank if o != d][:3],
-             "answer": 0, "explanation": d} for t, d, _p in bank[:6]],
+        **plan,
         "readings": [READING] if any(w in topic.lower() for w in ("story", "poe", "reading",
                                                                   "novel", "english")) else [],
     }

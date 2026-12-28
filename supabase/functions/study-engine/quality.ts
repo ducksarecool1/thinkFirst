@@ -1,6 +1,7 @@
 // Real questions, not study advice
 
 type Row = Record<string, any>;
+export type Item = { question: string; answer: string; wrong: string[]; explanation: string };
 
 const ADVICE_ASK = [
   /^(?:explain|describe|define|summari[sz]e|say|put)\b.*\bin your own words\b/i,
@@ -15,8 +16,6 @@ const ADVICE_ANSWER = [
   /\banswers? (?:will|may|can|might|should) (?:vary|differ|include)\b/i,
   /^(?:any|your own) (?:\w+ )?(?:answer|example|response)\b/i,
 ];
-// Asks for something, not only a name
-const ASKS = /\?|_{2,}|^(?:find|solve|simplify|factor|evaluate|calculate|predict|name|give|complete|identify|translate|convert|state|why|how|what|which|when|where|who)\b/i;
 
 export function isAdvice(ask: unknown, answer: unknown): boolean {
   const question = String(ask ?? "").trim();
@@ -25,32 +24,27 @@ export function isAdvice(ask: unknown, answer: unknown): boolean {
     question.toLowerCase() === reply.toLowerCase();
 }
 
-export const realCard = (card: Row): boolean => !isAdvice(card?.front, card?.back);
-
 export const realQuestion = (q: Row): boolean =>
   !isAdvice(q?.question, Array.isArray(q?.choices) ? q.choices[Number(q?.answer)] : "");
 
-const rows = (raw: unknown): Row[] => Array.isArray(raw) ? raw : [];
+// Keeps signs, x + 2 is not x - 2
+export const plainAsk = (text: string): string => text.toLowerCase().replace(/\s+/g, " ").trim();
 
-// Why this deck needs another try
-export function cardProblem(raw: unknown): string {
-  const cards = rows(raw);
-  if (cards.length < 5) return `only ${cards.length} flashcards`;
-  const advice = cards.filter((c) => !realCard(c)).length;
-  if (advice > cards.length / 5) {
-    return `${advice} cards give study advice instead of asking about the topic`;
+// Clean item, or null
+export function usableItem(raw: Row): Item | null {
+  const question = String(raw?.question ?? "").trim();
+  const answer = String(raw?.answer ?? "").trim();
+  if (!question || !answer || isAdvice(question, answer)) return null;
+  // A bare term asks nothing
+  if (!/[?=_:]/.test(question) && question.split(/\s+/).length < 4) return null;
+  const seen = new Set([plainAsk(answer)]);
+  const wrong: string[] = [];
+  for (const option of Array.isArray(raw.wrong) ? raw.wrong : []) {
+    const text = String(option ?? "").trim();
+    if (!text || seen.has(plainAsk(text))) continue;
+    seen.add(plainAsk(text));
+    wrong.push(text);
   }
-  const asking = cards.filter((c) => ASKS.test(String(c?.front ?? "").trim())).length;
-  return asking < cards.length / 3
-    ? "most cards only name a term, so ask questions that make the student work something out"
-    : "";
-}
-
-export function questionProblem(raw: unknown): string {
-  const questions = rows(raw);
-  if (questions.length < 3) return `only ${questions.length} questions`;
-  const advice = questions.filter((q) => !realQuestion(q)).length;
-  return advice > questions.length / 5
-    ? `${advice} questions are about studying instead of the topic`
-    : "";
+  if (wrong.length < 2) return null;
+  return { question, answer, wrong: wrong.slice(0, 3), explanation: String(raw.explanation ?? "").trim() };
 }

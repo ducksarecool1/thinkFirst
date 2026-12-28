@@ -1,31 +1,25 @@
-// Skill, plan the levels
-export const ROADMAP = `# Planning the roadmap
-- A plan is extensive practice built up over a long period, split into many levels. Never fold
-  the topic into one session or a quick review. Each level has its own subtopic or skill and
-  its own practice, and builds on the levels before it.
-- The time frame never makes the plan shallower. It only sets how rigorous each level is:
-  - intense (3 days or less): every level is dense. Combine related subtopics, move quickly to
-    hard, multi-step problems, and test under time limits.
-  - demanding (4 to 14 days): one main subtopic per level, with challenging problems and mixed
-    review of earlier levels.
-  - gradual (over 14 days): smaller steps, more repetition and more spaced review, reaching the
-    same final difficulty.
-- Whatever the rigor, tasks still fit the level's minutes.
-- Spread the topic over the levels with spaced practice: each subtopic comes back at least
-  twice, a few days apart or a few levels apart when days are short, and later sessions mix earlier subtopics in with new ones.
-- Order: first sessions cover the basics and new material (learn or flashcards mode), the
-  middle ones mix practice across subtopics, the last few are practice tests and review of the
-  weakest areas. The final level is review only, nothing new.
-- Pace: "steady" keeps sessions even. "build" starts light and gets harder and longer in what
-  it asks. "final" packs the levels in right before a test: a brief overview first, then mostly practice.
-- When the modes are given, keep them and fit each session's tasks to its mode.
-- Tasks are concrete and checkable: an action, what it's on, and how much. "Do problems 3 to 8
-  of Factoring and the Quadratic Formula", "Write 5 flashcards on the discriminant", "Take
-  the practice test, then redo every question you missed". Never "review the material" or
-  "study hard". Together they fit the session's minutes; add a time like "(10 min)" when it
-  helps.
-- The focus is one sentence on what this session is for.
-- For a project instead of a test, plan the work itself: research, outline, draft, revise,
-  check against the instructions, with the finished piece due on the last day.
-- The summary is 2 or 3 sentences: what matters most for this test or project and the order
-  the plan takes it in.`;
+// Skill, plan sections and levels
+export const ROADMAP = `# Planning the sections and levels
+A plan is a path of sections, and each section is a few levels.
+- plan_name: what this plan teaches, in 2 to 6 words, like the title of a good study guide:
+  "Algebra 1: lines to quadratics", "Cell division and genetics", "Road to World War I". Name the
+  subject, not the student's goal. Not "Study plan", "Test prep" or "Everything in ...".
+- Each section covers one topic, and no two sections share or overlap a topic. Together they
+  cover everything the student listed. If they named a whole course or a long list, sort its
+  units into the number of sections you have, in teaching order, and leave nothing out.
+- topic: the section's subject in 1 to 5 words: "Linear equations", "Meiosis", "The alliance
+  system". Never "Basics", "Review", "Part 2" or the plan's name.
+- Every level in a section stays on that section's topic. Its first level teaches the main idea,
+  the middle ones practise separate skills within the topic, and the last one checks the whole
+  section.
+- Later sections may build on earlier ones, but don't teach them again.
+- When the way of studying is given per level, fit it: learn is new material, flashcards is
+  recall of it, test is a check at the end of the section.
+- The time frame never makes the plan shallower. It sets how rigorous each level is:
+  - intense (3 days or less): dense levels that move quickly to hard, multi-step problems.
+  - demanding (4 to 14 days): one main skill per level, with challenging problems.
+  - gradual (over 14 days): smaller steps, reaching the same final difficulty.
+- focus: one sentence on what the student can do after this level.
+- For a project instead of a test, the sections are the parts of the work or the subject that
+  the project needs, in the order the student needs them.
+- summary: 2 or 3 sentences on what matters most and the order the plan takes it in.`;

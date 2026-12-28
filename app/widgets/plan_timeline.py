@@ -19,14 +19,11 @@ PENDING, ACTIVE, DONE, FAILED = "pending", "active", "done", "failed"
 # Step, label, share of the work
 STEPS = (
     ("materials", "Reading your course materials", 5),
-    ("levels", "Naming your levels", 25),
-    ("cards", "Writing flashcards", 25),
-    ("questions", "Writing practice questions", 25),
-    ("tasks", "Planning each level's tasks", 15),
+    ("levels", "Planning sections and levels", 30),
+    ("questions", "Writing questions for each level", 60),
     ("saving", "Saving your plan", 5),
 )
-ICONS = {"materials": "book", "levels": "nodes", "cards": "cards", "questions": "question",
-         "tasks": "clipboard", "saving": "star"}
+ICONS = {"materials": "book", "levels": "nodes", "questions": "question", "saving": "star"}
 FACES = {PENDING: config.COLOR_BLUE_LIGHT, ACTIVE: config.COLOR_ACCENT,
          DONE: config.COLOR_TROPHY, FAILED: config.COLOR_ERROR}
 MARK_R = 17
@@ -87,10 +84,11 @@ class PlanTimeline(ctk.CTkFrame):
         self.counts: dict[str, float] = {}
         self.began: dict[str, float] = {}
         self.feed: list[tuple[str, str]] = []  # Kind and text
+        self.named = False  # Student picked the name
         self.shown = 0.0
         self._started = 0.0
         self._after: str | None = None
-        self._level = 0
+        self._level = self._sections = 0
         self._ticks = 0
         self.columnconfigure(0, weight=2, uniform="half")
         self.columnconfigure(1, weight=3, uniform="half")
@@ -155,10 +153,11 @@ class PlanTimeline(ctk.CTkFrame):
             line.configure(wraplength=room)
 
     def start(self, title: str) -> None:
-        self.title.configure(text=f"Writing {title}")
+        self.title.configure(text=f"Writing {title or 'your plan'}")
+        self.named = bool(title)
         self.state = {key: PENDING for key in self.state}
         self.counts, self.began, self.feed = {}, {}, []
-        self.shown, self._level = 0.0, 0
+        self.shown, self._level, self._sections = 0.0, 0, 0
         self._started = time.monotonic()
         self.problem.pack_forget()
         self.retry_btn.pack_forget()
@@ -180,15 +179,18 @@ class PlanTimeline(ctk.CTkFrame):
         step = event.get("step")
         if step not in self.state:
             return
-        if event.get("wrote"):
-            self._wrote(step, str(event["wrote"]))
+        if event.get("named") and not self.named:
+            self.title.configure(text=f"Writing {ui.clip(str(event['named']), 48)}")
+        if event.get("section"):
+            self._section(step, str(event["section"]))
+        if event.get("wrote") and step == "levels":
+            self._level += 1
+            self._say("level", f"Level {self._level}: {event['wrote']}")
         if event.get("total"):
             done, total = int(event.get("done") or 0), int(event["total"])
             self._begin(step)
             self.counts[step] = min(1.0, done / total)
-            if step != "cards" or not self.rows[step][2].cget("text"):
-                self._detail(step, f"{done} of about {total}" if step in ("cards", "questions")
-                             else f"{done} of {total}")
+            self._detail(step, f"{done} of {'about ' if step == 'questions' else ''}{total}")
         if event.get("state") == "started":
             self._begin(step)
         elif event.get("state") == "finished":
@@ -197,12 +199,12 @@ class PlanTimeline(ctk.CTkFrame):
             self._finish_step(step)
         self._show_progress()
 
-    def _wrote(self, step: str, text: str) -> None:
+    def _section(self, step: str, topic: str) -> None:
         if step == "levels":
-            self._level += 1
-            self._say("level", f"Level {self._level}: {text}")
-        elif step == "cards":
-            self._detail(step, f"Latest: {ui.clip(text, 34)}")
+            self._sections += 1
+            self._say("section", f"Section {self._sections}: {topic}")
+        else:
+            self._say("section", f"{topic}: questions ready")
 
     def _found(self, event: dict) -> None:
         work, courses = int(event.get("assignments") or 0), int(event.get("courses") or 0)
@@ -275,11 +277,13 @@ class PlanTimeline(ctk.CTkFrame):
         newest_first = self.feed[::-1]
         for index, (kind, text) in enumerate(newest_first):
             fresh = index == 0
-            color = (config.COLOR_ACCENT_SOFT if kind == "level" else
+            color = (config.COLOR_ACCENT if kind == "section" else
+                     config.COLOR_ACCENT_SOFT if kind == "level" else
                      config.COLOR_TEXT if fresh else config.COLOR_TEXT_MUTED)
             line = self.lines[index]
             line.configure(text=text, text_color=color,
-                           font=config.FONT_BODY if kind == "level" else (config.FONT_SANS_ITALIC, 15))
+                           font=(config.FONT_SANS_ITALIC, 15) if kind == "thought"
+                           else config.FONT_BODY)
             line.pack(side="bottom", anchor="w", fill="x", pady=(8, 0))
 
     # Real counts, or a slow guess

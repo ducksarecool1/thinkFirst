@@ -1,18 +1,24 @@
 // Warning, OpenRouter key stays server-side, needs OPENROUTER_API_KEY, OPENROUTER_MODEL optional
 
-import { nameProblem, PRACTICES } from "./levels.ts";
+import { nameProblem, PRACTICES, sectionSizes } from "./levels.ts";
 import { type Emit, finished, Tally, thoughts } from "./live.ts";
 import { chat, KeyProblem, readStream } from "./openrouter.ts";
-import { cardProblem, questionProblem, realCard, realQuestion } from "./quality.ts";
+import { type Item, plainAsk, realQuestion, usableItem } from "./quality.ts";
 import { BOOKS, fetchPassage, readsBooks, shelfText } from "./readings.ts";
 import { skillsFor } from "./skills/index.ts";
 
 // Warning, 150 s wall limit
 const DEADLINE_MS = 135_000;
+const OUTLINE_MS = 75_000; // Leaves time for questions
 const FIRST_WORD_MS = 35_000; // Busy models queue silently
 const STALL_MS = 20_000;
 const MATERIALS_LIMIT = 60_000; // Max material characters
 const MAX_SESSIONS = 40;
+const LEAST_QUESTIONS = 5; // Per level
+const TOP_UP_FROM = 3; // The app borrows the rest
+const ASKED_QUESTIONS = 7; // Spares for dropped ones
+const MOST_QUESTIONS = 8;
+const ROUNDS = 3;
 
 type Plan = {
   course_id: number | null;
@@ -25,6 +31,7 @@ type Plan = {
   modes: string[];
   session_dates: string[];
   session_modes: string[];
+  sections: number[]; // Levels in each
 };
 
 function reply(body: unknown, status = 200): Response {
@@ -96,32 +103,20 @@ async function courseMaterials(plan: { course_id: number | null }, auth: string)
   return parts.join("\n").slice(0, MATERIALS_LIMIT);
 }
 
-const LEVEL = {
-  type: "object",
-  additionalProperties: false,
-  required: ["title", "focus", "practice"],
-  properties: {
-    title: { type: "string" },
-    focus: { type: "string" },
-    practice: { type: "string", enum: PRACTICES },
-  },
-};
-const TASKS = {
-  type: "object",
-  additionalProperties: false,
-  required: ["tasks"],
-  properties: { tasks: { type: "array", items: { type: "string" } } },
-};
-const CARD = {
-  type: "object",
-  additionalProperties: false,
-  required: ["front", "back", "distractors"],
-  properties: {
-    front: { type: "string" },
-    back: { type: "string" },
-    distractors: { type: "array", items: { type: "string" } },
-  },
-};
+const STRINGS = { type: "array", items: { type: "string" } };
+const LEVEL = shape({
+  name: { type: "string" },
+  focus: { type: "string" },
+  practice: { type: "string", enum: PRACTICES },
+});
+const SECTION = shape({ topic: { type: "string" }, levels: { type: "array", items: LEVEL } });
+const ITEM = shape({
+  question: { type: "string" },
+  answer: { type: "string" },
+  wrong: STRINGS,
+  explanation: { type: "string" },
+});
+const LEVEL_ITEMS = shape({ tasks: STRINGS, questions: { type: "array", items: ITEM } });
 const QUESTION = {
   type: "object",
   additionalProperties: false,
@@ -143,109 +138,144 @@ function shape(properties: Record<string, unknown>) {
   };
 }
 
-// Write plan in parallel parts
 type Json = Record<string, any>;
 type Part = {
   name: string;
   schema: object;
   brief: string;
-  half?: number;
+  section?: number;
   think?: boolean;
-  check?: (json: Json) => string; // Problem, or nothing
+  check?: (json: Json) => Problem | null;
 };
-type Level = { title: string; focus: string; practice: string };
+type Problem = { text: string; usable: boolean };
+type Level = { name: string; focus: string; practice: string; mode: string };
+type Section = { topic: string; levels: Level[] };
+type Outline = { name: string; summary: string; sections: Section[] };
+type LevelWork = { tasks: string[]; items: Item[] };
 
-// Step, key counted, key shown
-const LIVE: Record<string, [string, string, string]> = {
-  levels: ["levels", "title", "title"],
-  tasks: ["tasks", "tasks", ""],
-  flashcards: ["cards", "back", "front"],
-  practice_test: ["questions", "explanation", ""],
-};
-const CARDS_PER_HALF = 12;
-const QUESTIONS_PER_HALF = 7;
-
-// Split topic for shorter replies
-const HALVES = [
-  "Cover the first half of the topic, the basics and earlier material.",
-  "Cover the second half of the topic, the later and harder material.",
-];
-
-function parts(plan: Plan): Part[] {
-  const dates = plan.session_dates.slice(0, MAX_SESSIONS);
-  const list: Part[] = [{
-    name: "levels",
-    think: true,
-    schema: shape({ summary: { type: "string" }, sessions: { type: "array", items: LEVEL } }),
-    brief: [
-      `- summary: two or three sentences on what to focus on and why, written to the student.`,
-      `- sessions: exactly ${dates.length} items, one per level above in that order. Each has a ` +
-      `title that names its exact skill or idea, a one-sentence focus, and its kind of practice. ` +
-      `Build from basics to harder material, and leave the last levels for review.`,
-      modeBrief(plan, dates.length),
-    ].join("\n"),
-    check: (json) => nameProblem(
-      (Array.isArray(json.sessions) ? json.sessions : []).map((s: any) => String(s?.title ?? "")),
-      dates.length, plan.topic, plan.title,
-    ),
-  }];
-  if (plan.modes.includes("flashcards") || plan.modes.includes("learn")) {
-    for (const [index, half] of HALVES.entries()) {
-      list.push({
-        name: "flashcards",
-        half: index,
-        schema: shape({ flashcards: { type: "array", items: CARD } }),
-        brief: `- flashcards: 10 to 15 cards. ${half} Front: a real question about the topic ` +
-          "that takes recall or reasoning to answer. Back: the one right answer, short enough to " +
-          "type from memory. Distractors: 3 believable wrong answers of the same kind as the back.",
-        check: (json) => cardProblem(json.flashcards),
-      });
-    }
-  }
-  if (plan.modes.includes("test")) {
-    for (const [index, half] of HALVES.entries()) {
-      list.push({
-        name: "practice_test",
-        half: index,
-        schema: shape({ practice_test: { type: "array", items: QUESTION } }),
-        brief: `- practice_test: 6 to 8 multiple choice questions like the real test. ${half} ` +
-          "Each has 4 choices, answer as the 0-based index of the right choice, and a " +
-          "one-sentence explanation of the reasoning.",
-        check: (json) => questionProblem(json.practice_test),
-      });
-    }
-  }
-  return list;
-}
-
-// Tasks for levels already named
-function tasksPart(plan: Plan, levels: Level[]): Part {
-  const modes = plan.session_modes;
+// Names first, questions after
+function outlinePart(plan: Plan): Part {
+  const from = (at: number) => plan.sections.slice(0, at).reduce((a, b) => a + b, 0);
   return {
-    name: "tasks",
-    schema: shape({ sessions: { type: "array", items: TASKS } }),
+    name: "outline",
+    think: true,
+    schema: shape({
+      plan_name: { type: "string" },
+      summary: { type: "string" },
+      sections: { type: "array", items: SECTION },
+    }),
     brief: [
-      `- sessions: exactly ${levels.length} items, one per level below in that order. Each has 2 to ` +
-      `4 concrete tasks on that level's own subject that fit in ${plan.minutes} minutes.`,
-      "",
-      "LEVELS",
-      ...levels.map((l, i) =>
-        `${i + 1}. ${l.title}${modes[i] ? ` (${modes[i]})` : ""}, ${l.practice}: ${l.focus}`),
+      "- plan_name and summary, written to the student.",
+      `- sections: exactly ${plan.sections.length}, each on a different topic, with exactly this ` +
+      "many levels, studied this way in order:",
+      ...plan.sections.map((size, i) =>
+        `  ${i + 1}. ${size} levels: ${levelModes(plan).slice(from(i), from(i) + size).join(", ")}`),
+      "- Each level has a name for the skill it practises, a one-sentence focus, and its kind of " +
+      "practice.",
     ].join("\n"),
+    check: (json) => outlineProblem(json, plan),
   };
 }
 
-// Fixed modes, spaced mix
-function modeBrief(plan: Plan, count: number): string {
-  const fixed = plan.session_modes.slice(0, count);
-  if (fixed.length !== count) {
-    return `  They study with ${plan.modes.join(", ")}: new material early, practice tests nearer ` +
-      `the date.`;
+function outlineProblem(json: Json, plan: Plan): Problem | null {
+  const sections: Json[] = Array.isArray(json.sections) ? json.sections : [];
+  if (sections.length < plan.sections.length) {
+    return { text: `only ${sections.length} of ${plan.sections.length} sections`, usable: false };
   }
-  return `  The way of studying is already set per level, in order: ${fixed.join(", ")}. Make each ` +
-    `level fit it (learn: new material and Learn mode, flashcards: recall ` +
-    `of earlier material, test: the practice test and fixing what was missed). Bring earlier ` +
-    `subtopics back in later sessions so they are spaced out.`;
+  for (const [i, size] of plan.sections.entries()) {
+    const found = Array.isArray(sections[i]?.levels) ? sections[i].levels.length : 0;
+    if (found < size) {
+      return { text: `section ${i + 1} has ${found} of ${size} levels`, usable: false };
+    }
+  }
+  const outline = readOutline(json, plan);
+  const text = nameProblem(
+    outline.sections.map((s) => s.topic),
+    outline.sections.flatMap((s) => s.levels.map((l) => l.name)),
+    [plan.topic, plan.title, outline.name],
+  );
+  return text ? { text, usable: true } : null;
+}
+
+const levelModes = (plan: Plan): string[] =>
+  plan.session_dates.map((_, i) => plan.session_modes[i] ?? plan.modes[i % plan.modes.length]);
+
+function readOutline(json: Json, plan: Plan): Outline {
+  const modes = levelModes(plan);
+  const tidy = (raw: unknown, size: number) => String(raw ?? "").replace(/\s+/g, " ").trim().slice(0, size);
+  let at = 0;
+  return {
+    name: tidy(json.plan_name, 80),
+    summary: String(json.summary ?? "").trim(),
+    sections: plan.sections.map((size, i) => ({
+      topic: tidy(json.sections[i].topic, 60) || `Section ${i + 1}`,
+      levels: json.sections[i].levels.slice(0, size).map((l: Json) => ({
+        name: tidy(l?.name, 80), focus: tidy(l?.focus, 300), practice: String(l?.practice ?? ""),
+        mode: modes[at++],
+      })),
+    })),
+  };
+}
+
+// Only the levels still short
+function sectionPart(plan: Plan, outline: Outline, at: number, work: LevelWork[], short: number[]): Part {
+  const section = outline.sections[at];
+  const others = outline.sections.filter((_, i) => i !== at).map((s) => s.topic);
+  const written = work.flatMap((w) => w.items.map((item) => `- ${item.question}`));
+  return {
+    name: "section",
+    section: at,
+    schema: shape({ levels: { type: "array", items: LEVEL_ITEMS } }),
+    brief: [
+      `The section "${section.topic}", one of ${outline.sections.length} in "${outline.name}".`,
+      others.length ? `Other sections cover ${others.join("; ")}. Leave those topics to them.` : "",
+      `- levels: exactly ${short.length}, one per level below in that order. Each has 2 or 3 tasks ` +
+      `that fit in ${plan.minutes} minutes and exactly ${ASKED_QUESTIONS} questions on that level's skill.`,
+      "",
+      "LEVELS",
+      ...short.map((index, i) => {
+        const l = section.levels[index];
+        return `${i + 1}. ${l.name} (${l.mode}, ${l.practice}): ${l.focus}`;
+      }),
+      written.length ? `\nQUESTIONS ALREADY WRITTEN (don't repeat)\n${written.join("\n")}` : "",
+    ].filter((line, i, all) => line || all[i - 1]).join("\n"),
+  };
+}
+
+// Ask again until each level has enough
+async function writeSection(
+  plan: Plan, materials: string, outline: Outline, at: number, deadline: number, live: Live,
+): Promise<LevelWork[]> {
+  const work: LevelWork[] = outline.sections[at].levels.map(() => ({ tasks: [], items: [] }));
+  const seen = new Set<string>();
+  for (let round = 1; round <= ROUNDS; round++) {
+    const short = work.flatMap((w, i) => w.items.length < LEAST_QUESTIONS ? [i] : []);
+    if (!short.length || (round > 1 && deadline - Date.now() < 15_000)) break;
+    const part = sectionPart(plan, outline, at, work, short);
+    let made: Json;
+    try {
+      made = await write(instructions(plan, materials, part), part, deadline, live);
+    } catch (error) {
+      if (round === 1) throw error;
+      console.error("study-engine section left short", error);
+      break;
+    }
+    const rows: Json[] = Array.isArray(made.levels) ? made.levels : [];
+    short.forEach((index, i) => {
+      const level = work[index];
+      if (!level.tasks.length) level.tasks = strings(rows[i]?.tasks, 4, 200);
+      for (const raw of Array.isArray(rows[i]?.questions) ? rows[i].questions : []) {
+        const item = usableItem(raw);
+        if (!item || seen.has(plainAsk(item.question)) || level.items.length >= MOST_QUESTIONS) continue;
+        seen.add(plainAsk(item.question));
+        level.items.push(item);
+      }
+    });
+  }
+  const least = Math.min(...work.map((w) => w.items.length));
+  if (least < TOP_UP_FROM) throw new Error(`a level in section ${at + 1} has ${least} questions`);
+  live.emit({ step: "questions", section: outline.sections[at].topic });
+  return work;
 }
 
 // Less time, harder levels
@@ -259,8 +289,8 @@ function rigor(plan: Plan): string {
 function instructions(plan: Plan, materials: string, part: Part): string {
   const dates = plan.session_dates.slice(0, MAX_SESSIONS);
   return [
-    `A student is preparing for a ${plan.kind === "test" ? "test" : "project"} called "${plan.title}", ` +
-      `due ${plan.due_date}. What it covers, in their words: ${plan.topic}`,
+    `A student is preparing for a ${plan.kind === "test" ? "test" : "project"}` +
+      `${plan.title ? ` called "${plan.title}"` : ""}, due ${plan.due_date}. What it covers, in their words: ${plan.topic}`,
     `The plan has ${dates.length} levels of ${plan.minutes} minutes each, on these dates: ` +
       `${dates.join(", ")}. A repeated date means several levels that day. ` +
       `Pace they chose: ${plan.pace}.`,
@@ -345,7 +375,7 @@ async function attempt(prompt: string, part: Part, tries: number, deadline: numb
     if (finish === "length") throw new Error(`${part.name} reply was cut off`);
     const json = readJson(content);
     const problem = part.check?.(json);
-    if (problem) throw new WeakReply(problem, json);
+    if (problem) throw new WeakReply(problem.text, problem.usable ? json : null);
     return { json, model: model || "?" };
   } finally {
     watch.stop();
@@ -354,7 +384,7 @@ async function attempt(prompt: string, part: Part, tries: number, deadline: numb
 
 // Readable, but worth another try
 class WeakReply extends Error {
-  constructor(message: string, public json: Json) {
+  constructor(message: string, public json: Json | null) {
     super(message);
   }
 }
@@ -370,7 +400,7 @@ async function write(prompt: string, part: Part, deadline: number, live?: Live):
       return json;
     } catch (error) {
       console.error(`study-engine ${part.name} try ${tries} after ${Date.now() - started}ms`, error);
-      if (error instanceof WeakReply) weak = error.json;
+      if (error instanceof WeakReply) weak = error.json ?? weak;
       const last = error instanceof KeyProblem || tries >= 3 || deadline - Date.now() < 15_000;
       if (last && weak) return weak; // The app fixes the odd weak name
       if (last) throw error;
@@ -392,17 +422,23 @@ class Live {
   }
 
   wrote(part: Part, soFar: string): void {
-    const [step, counted, shown] = LIVE[part.name] ?? [];
-    if (!step) return;
-    const half = part.half ?? 0;
-    this.tally.set(step, half, (soFar.match(new RegExp(`"${counted}"\\s*:`, "g")) ?? []).length);
-    if (!shown) return;
-    const key = `${step}${half}`;
-    const names = finished(soFar, shown);
-    for (const name of names.slice(this.shown.get(key) ?? 0)) {
-      this.emit({ step, wrote: name.slice(0, 120) });
+    if (part.name === "section") {
+      const count = (soFar.match(/"explanation"\s*:/g) ?? []).length;
+      this.tally.set("questions", part.section ?? 0, count);
+    } else if (part.name === "outline") {
+      this.show("named", finished(soFar, "plan_name"));
+      this.show("section", finished(soFar, "topic"));
+      const names = finished(soFar, "name");
+      this.tally.set("levels", 0, names.length);
+      this.show("wrote", names);
     }
-    this.shown.set(key, Math.max(names.length, this.shown.get(key) ?? 0));
+  }
+
+  // Only what's new since last time
+  private show(as: string, found: string[]): void {
+    const had = this.shown.get(as) ?? 0;
+    for (const text of found.slice(had)) this.emit({ step: "levels", [as]: text.slice(0, 120) });
+    this.shown.set(as, Math.max(found.length, had));
   }
 }
 
@@ -470,79 +506,70 @@ async function reading(
 }
 
 async function generate(plan: Plan, materials: string, emit: Emit): Promise<unknown> {
-  const deadline = Date.now() + DEADLINE_MS;
-  const list = parts(plan);
-  const halves = (name: string) => list.filter((part) => part.name === name).length;
+  const started = Date.now();
+  const deadline = started + DEADLINE_MS;
   const live = new Live(emit, {
     levels: plan.session_dates.length,
-    tasks: plan.session_dates.length,
-    cards: halves("flashcards") * CARDS_PER_HALF,
-    questions: halves("practice_test") * QUESTIONS_PER_HALF,
+    questions: plan.session_dates.length * ASKED_QUESTIONS,
   });
   const passages = reading(plan, materials, deadline).catch((error) => {
     console.error("study-engine reading skipped", error);
     return [] as unknown[];
   });
-  const left = new Map<string, number>();
-  const writePart = async (part: Part): Promise<Json> => {
-    const step = LIVE[part.name][0];
-    left.set(step, (left.get(step) ?? 0) + 1);
-    emit({ step, state: "started" });
-    try {
-      let json = await write(instructions(plan, materials, part), part, deadline, live);
-      if (part.name === "levels") json = await withTasks(json);
-      return json;
-    } finally {
-      left.set(step, left.get(step)! - 1);
-      if (!left.get(step)) emit({ step, state: "finished" });
-    }
-  };
-  // Names first, then their tasks
-  const withTasks = async (json: Json): Promise<Json> => {
-    const levels: Level[] = (Array.isArray(json.sessions) ? json.sessions : [])
-      .slice(0, plan.session_dates.length)
-      .map((s: any) => ({
-        title: String(s?.title ?? ""), focus: String(s?.focus ?? ""),
-        practice: String(s?.practice ?? ""),
-      }));
-    emit({ step: "levels", state: "finished" });
-    let tasks: Json[] = [];
-    if (deadline - Date.now() > 10_000) {
-      try {
-        const made = await writePart(tasksPart(plan, levels));
-        if (Array.isArray(made.sessions)) tasks = made.sessions;
-      } catch (error) {
-        console.error("study-engine tasks skipped", error); // Names still help
-      }
-    }
-    return { ...json, sessions: levels.map((l, i) => ({ ...l, tasks: tasks[i]?.tasks ?? [] })) };
-  };
-  const settled = await Promise.allSettled(list.map(writePart));
 
-  // Keep finished parts
-  const result: Record<string, unknown> = {
-    summary: "", sessions: [], flashcards: [], practice_test: [],
-  };
-  settled.forEach((outcome, index) => {
+  emit({ step: "levels", state: "started" });
+  const part = outlinePart(plan);
+  const outline = readOutline(
+    await write(instructions(plan, materials, part), part, started + OUTLINE_MS, live), plan);
+  emit({ step: "levels", state: "finished" });
+
+  emit({ step: "questions", state: "started" });
+  const settled = await Promise.allSettled(outline.sections.map((_, at) =>
+    writeSection(plan, materials, outline, at, deadline, live)));
+  emit({ step: "questions", state: "finished" });
+
+  const sessions: Json[] = [], flashcards: Json[] = [], practice_test: Json[] = [];
+  const missing: string[] = [];
+  settled.forEach((outcome, at) => {
+    const { topic, levels } = outline.sections[at];
     if (outcome.status === "rejected") {
-      console.error(`study-engine skipped ${list[index].name}`, outcome.reason);
+      console.error(`study-engine skipped section ${at + 1}`, outcome.reason);
+      missing.push(topic);
       return;
     }
-    // Join halves
-    for (const [name, value] of Object.entries(outcome.value)) {
-      const had = result[name];
-      result[name] = Array.isArray(had) && Array.isArray(value) ? [...had, ...value] : value;
-    }
+    levels.forEach(({ name, focus, practice, mode }, i) => {
+      const level = sessions.length;
+      const { tasks, items } = outcome.value[i];
+      sessions.push({ title: name, focus, practice, mode, tasks, section: topic });
+      for (const { question, answer, wrong, explanation } of items) {
+        if (mode === "test") {
+          const choices = shuffled([answer, ...wrong]);
+          practice_test.push({ question, choices, answer: choices.indexOf(answer), explanation, level });
+        } else {
+          flashcards.push({ front: question, back: answer, distractors: wrong, level });
+        }
+      }
+    });
   });
-  result.flashcards = (result.flashcards as Json[]).filter(realCard);
-  result.practice_test = (result.practice_test as Json[]).filter(realQuestion);
-  const written = (name: string) => Array.isArray(result[name]) && (result[name] as unknown[]).length > 0;
-  if (!written("flashcards") && !written("practice_test")) {
-    const failed = settled.find((o) => o.status === "rejected") as PromiseRejectedResult | undefined;
-    throw failed?.reason ?? new Error("no cards or questions written");
+  if (missing.length * 2 > settled.length || !sessions.length) {
+    throw (settled.find((o) => o.status === "rejected") as PromiseRejectedResult).reason;
   }
-  result.readings = await passages;
-  return result;
+  const left = missing.length
+    ? ` This plan is missing ${missing.join(" and ")}, which couldn't be written this time.`
+    : "";
+  return {
+    title: outline.name, summary: outline.summary + left, sessions, flashcards, practice_test,
+    readings: await passages,
+  };
+}
+
+function shuffled<T>(items: T[]): T[] {
+  const out = [...items];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
 }
 
 function readPlan(body: any): Plan | string {
@@ -551,6 +578,7 @@ function readPlan(body: any): Plan | string {
   if (!topic) return "Say what the test or project covers.";
   const dates = Array.isArray(body.session_dates) ? body.session_dates.map(String) : [];
   if (!dates.length) return "The plan has no study days.";
+  const count = Math.min(dates.length, MAX_SESSIONS);
   const known = (m: unknown) => ["flashcards", "test", "learn"].includes(String(m));
   const modes = (Array.isArray(body.modes) ? body.modes : []).filter(known);
   const sessionModes = (Array.isArray(body.session_modes) ? body.session_modes : [])
@@ -566,6 +594,7 @@ function readPlan(body: any): Plan | string {
     modes: modes.length ? modes : ["flashcards", "test", "learn"],
     session_dates: dates.slice(0, MAX_SESSIONS),
     session_modes: sessionModes.slice(0, MAX_SESSIONS),
+    sections: sectionSizes(count, body.sections),
   };
 }
 

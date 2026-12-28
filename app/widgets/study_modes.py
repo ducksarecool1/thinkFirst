@@ -6,7 +6,7 @@ import customtkinter as ctk
 
 from app import config
 from app.mathtext import plain
-from app.study import Learn, LearnQuestion, Reading, StudyPlan, grade_test
+from app.study import Learn, LearnQuestion, LevelStudy, Reading, StudyPlan, grade_test
 from app.widgets import ui
 from app.widgets.bounce import hop, shake
 from app.widgets.markdown import Markdown
@@ -26,7 +26,7 @@ def _progress_bar(master) -> SketchBar:
 
 
 class FlashcardDeck(ctk.CTkFrame):
-    def __init__(self, master, plan: StudyPlan, on_change: Callable[[], None]) -> None:
+    def __init__(self, master, plan: StudyPlan | LevelStudy, on_change: Callable[[], None]) -> None:
         super().__init__(master, fg_color="transparent")
         self.plan = plan
         self.on_change = on_change
@@ -162,7 +162,7 @@ class FlashcardDeck(ctk.CTkFrame):
 
 
 class PracticeTest(ctk.CTkFrame):
-    def __init__(self, master, plan: StudyPlan, on_change: Callable[[], None],
+    def __init__(self, master, plan: StudyPlan | LevelStudy, on_change: Callable[[], None],
                  on_new: Callable[[list], None] | None = None) -> None:
         super().__init__(master, fg_color="transparent")
         self.plan = plan
@@ -345,7 +345,7 @@ class ThinkingTrail(ctk.CTkFrame):
 
 class LearnPanel(ctk.CTkFrame):
 
-    def __init__(self, master, plan: StudyPlan, on_change: Callable[[], None],
+    def __init__(self, master, plan: StudyPlan | LevelStudy, on_change: Callable[[], None],
                  seed: int | None = None) -> None:
         super().__init__(master, fg_color="transparent")
         self.plan = plan

@@ -236,8 +236,9 @@ def fake_generate_study_materials(url, key, access_token, request, on_event=None
     if on_event is not None:
         on_event({"step": "materials", "state": "finished", "courses": 1, "assignments": 2})
         on_event({"thought": "Division comes before the stages, so start there."})
+        on_event({"step": "levels", "section": "Cell division"})
         on_event({"step": "levels", "wrote": "Mitosis step by step"})
-        on_event({"step": "cards", "done": 6, "total": 24})
+        on_event({"step": "questions", "done": 6, "total": 24})
     if request.get("action") == "questions":
         return {"practice_test": [
             {"question": f"A cell copies its DNA then splits once. Case {i + 1}: what is it?",
@@ -267,6 +268,31 @@ def fake_generate_study_materials(url, key, access_token, request, on_event=None
             {"question": "Broken", "choices": ["only one"], "answer": 0},
         ],
     }
+
+
+# Reply with topic sections and seven items a level
+def sectioned_reply(request, per_level: int = 7) -> dict:
+    reply = {"title": "Cells and heredity", "summary": "Division first.", "sessions": [],
+             "flashcards": [], "practice_test": []}
+    topics = ("Cell division", "Heredity", "DNA", "Evolution")
+    for number, size in enumerate(request["sections"]):
+        for step in range(size):
+            level = len(reply["sessions"])
+            mode = request["session_modes"][level]
+            reply["sessions"].append({
+                "title": f"{topics[number]} skill {'abcde'[step]}", "focus": "Do it unaided",
+                "practice": "problems", "mode": mode, "section": topics[number],
+                "tasks": ["Answer all 7"]})
+            for i in range(per_level):
+                ask, right = f"Case {level}.{i}: what happens?", f"Outcome {level}.{i}"
+                wrong = [f"Mix-up {n}" for n in "xyz"]
+                if mode == "test":
+                    reply["practice_test"].append({"question": ask, "choices": [*wrong, right],
+                                                   "answer": 3, "explanation": "", "level": level})
+                else:
+                    reply["flashcards"].append({"front": ask, "back": right,
+                                                "distractors": wrong, "level": level})
+    return reply
 
 
 def fake_create_study_plan(url, key, access_token, row):
@@ -1953,6 +1979,72 @@ class TestApplication(unittest.TestCase):
         self.assertEqual(self.app.current_view, "StudyView")
         self.assertEqual(len(study.plan_cards), 1)
 
+    def _make_sectioned_plan(self, study, title: str = "", per_level: int = 7):
+        def reply(_url, _key, _token, request, on_event=None):
+            ENGINE_REQUESTS.append(request)
+            return sectioned_reply(request, per_level)
+        with mock.patch("app.views.create_study_plan_view.generate_study_materials", reply):
+            self._make_plan(study, title=title)
+        return self.app.views["StudyPlanView"]
+
+    def test_plan_is_named_and_split_into_topic_sections(self) -> None:
+        _dashboard, study = self._open_study()
+        page = self._make_sectioned_plan(study)
+        request = ENGINE_REQUESTS[-1]
+        self.assertEqual((request["title"], request["sections"]), ("", [3, 3]))
+        self.assertEqual(request["session_modes"], ["learn", "flashcards", "test"] * 2)
+        self.assertEqual(page.plan.title, "Cells and heredity")
+        self.assertEqual(STUDY_ROWS[-1]["title"], "Cells and heredity")
+        self.assertEqual([name for name, _detail in page._sections],
+                         ["Section 1: Cell division", "Section 2: Heredity", "Finish line"])
+        self.assertEqual(page.section_title.cget("text"), "Section 1: Cell division")
+        self.assertEqual(len(page.level_path.gates), 2)
+        self.assertEqual(self._make_sectioned_plan(study, "Unit 3 test").plan.title, "Unit 3 test")
+
+    def test_each_level_has_its_own_questions(self) -> None:
+        _dashboard, study = self._open_study()
+        page = self._make_sectioned_plan(study)
+        plan = page.plan
+        for index, session in enumerate(plan.sessions):
+            page._open_level(index)
+            shown = page.mode_widgets[session.mode].plan
+            asks = [q.question for q in shown.questions] or [c.front for c in shown.flashcards]
+            self.assertEqual(asks, [f"Case {index}.{i}: what happens?" for i in range(7)])
+        # Whole plan again outside levels
+        page._study("flashcards")
+        self.app.update()
+        self.assertEqual(len(page.mode_widgets["flashcards"].plan.flashcards), 28)
+
+    def test_level_scores_stay_with_the_level_and_count_for_the_plan(self) -> None:
+        _dashboard, study = self._open_study()
+        page = self._make_sectioned_plan(study)
+        plan = page.plan
+        page._open_level(1)
+        page.mode_widgets["flashcards"].mark(True)
+        self.assertEqual((plan.known_cards, page.scope.known_cards), ({7}, {0}))
+        page._open_level(0)
+        learn = page.mode_widgets["learn"]
+        learn.answer(learn.question.answer)
+        self.assertEqual(plan.progress["learn"], page.scope.progress["learn"])
+        page._open_level(2)
+        test = page.mode_widgets["test"]
+        test.answers[0].set(3)
+        test.check()
+        self.assertEqual(page.scope.progress["best"], 14.3)
+        self.assertNotIn("best", plan.progress)
+        page.save_progress()
+        saved = json.loads(json.dumps(PROGRESS_SAVED[-1][1]))
+        self.assertEqual(saved["levels"]["2"]["best"], 14.3)
+
+        # New questions replace only this level's
+        test.new_btn.invoke()
+        self.app.update()
+        self.assertIn("Cell division", ENGINE_REQUESTS[-1]["topic"])
+        self.assertTrue(page.scope.questions[0].question.startswith("A cell copies"))
+        page._open_level(5)
+        self.assertEqual(page.scope.questions[0].question, "Case 5.0: what happens?")
+        self.assertEqual(len(plan.sessions), 6)
+
     def test_practice_test_asks_the_engine_for_new_questions(self) -> None:
         _dashboard, study = self._open_study()
         self._make_plan(study)
@@ -2008,9 +2100,6 @@ class TestApplication(unittest.TestCase):
         _dashboard, study = self._open_study()
         study.new_plan_btn.invoke()
         form = self.app.views["CreateStudyPlanView"]
-        form.submit_btn.invoke()
-        self.assertIn("name", form.feedback_label.cget("text"))
-        form.title_var.set("Quiz")
         form.submit_btn.invoke()
         self.assertIn("covers", form.feedback_label.cget("text"))
         form.topic_box.insert("1.0", "Fractions")
@@ -2158,6 +2247,7 @@ class TestApplication(unittest.TestCase):
         on_done(work(), None)
         self.assertEqual(timeline.feed, [
             ("thought", "Division comes before the stages, so start there."),
+            ("section", "Section 1: Cell division"),
             ("level", "Level 1: Mitosis step by step")])
         self.assertEqual(timeline.state["saving"], "active")
         self.assertIn("1 course, 2 assignments", timeline.rows["materials"][2].cget("text"))
@@ -2175,9 +2265,9 @@ class TestApplication(unittest.TestCase):
 
         timeline = PlanTimeline(self.app.container, lambda: None, lambda: None)
         timeline.start("Cells")
-        timeline.on_event({"step": "cards", "done": 20, "total": 24})
+        timeline.on_event({"step": "questions", "done": 20, "total": 24})
         high = timeline.shown
-        timeline.on_event({"step": "cards", "done": 2, "total": 24})
+        timeline.on_event({"step": "questions", "done": 2, "total": 24})
         self.assertGreaterEqual(timeline.shown, high)
         for odd in ({}, {"step": "new-step", "done": 1, "total": 2}, {"step": None}):
             timeline.on_event(odd)
@@ -3758,13 +3848,65 @@ class TestSupabaseClient(unittest.TestCase):
 
 
 class TestLevelNames(unittest.TestCase):
+    def test_sections_always_add_up(self) -> None:
+        from app.study import section_modes, section_sizes
+
+        for count in range(1, 41):
+            sizes = section_sizes(count)
+            self.assertEqual(sum(sizes), count)
+            self.assertLessEqual(len(sizes), 10)
+            self.assertTrue(count < 6 or min(sizes) >= 3, sizes)
+            modes = section_modes(sizes, ["flashcards", "test", "learn"])
+            self.assertEqual(len(modes), count)
+            self.assertEqual(modes[sizes[0] - 1], "test")
+        self.assertEqual(section_modes([3], ["flashcards"]), ["flashcards"] * 3)
+
+    def test_short_levels_borrow_from_their_section_only(self) -> None:
+        from app.study import StudyPlan, section_modes, section_sizes
+
+        plan = StudyPlan("T", "x", "test", date(2026, 3, 2), date(2026, 3, 4))
+        request = {"sections": section_sizes(6), "session_modes": section_modes([3, 3], plan.modes)}
+        plan.apply_materials(sectioned_reply(request, per_level=3))
+        for index in range(6):
+            level = plan.study_level(index)
+            asks = [q.question for q in level.questions] or [c.front for c in level.flashcards]
+            self.assertEqual((len(asks), len(set(asks))), (5, 5))
+            section = range(index // 3 * 3, index // 3 * 3 + 3)
+            self.assertTrue(all(int(a[5]) in section for a in asks), asks)
+            for q in level.questions:
+                self.assertTrue(q.choices[q.answer].startswith("Outcome"))
+        # Plan-wide questions leave the levels alone
+        self.assertEqual(plan.replace_questions([{"question": "New?", "choices": ["a", "b"],
+                                                  "answer": 0, "level": 2}]), 1)
+        self.assertEqual([q.question for q in plan.questions], ["New?"])
+        self.assertEqual(plan.study_level(2).questions[0].question, "Case 2.0: what happens?")
+
+    def test_long_plans_get_a_short_mastery_check(self) -> None:
+        from app.study import MASTERY_QUESTIONS, StudyPlan, section_modes
+
+        plan = StudyPlan("T", "x", "test", date(2026, 3, 2), date(2026, 4, 2))
+        plan.apply_materials(sectioned_reply(
+            {"sections": [3] * 4, "session_modes": section_modes([3] * 4, plan.modes)}))
+        self.assertEqual(len(plan.sessions), 12)
+        self.assertEqual(len(plan.questions), MASTERY_QUESTIONS)
+        self.assertEqual({q.level for q in plan.questions}, {2, 5, 8, 11})
+
+    def test_blank_plan_names_come_from_the_topic(self) -> None:
+        from app.study import plan_title
+
+        self.assertEqual(plan_title("Algebra 1: lines to quadratics", "x"),
+                         "Algebra 1: lines to quadratics")
+        self.assertEqual(plan_title("", "Cell division\nand more"), "Cell division")
+        self.assertEqual(plan_title("Study practice", "..."), "Study plan")
+        self.assertLessEqual(len(plan_title("", "word " * 90)), 60)
+
     def test_vague_and_repeated_names_are_replaced(self) -> None:
         from app.study import level_names
 
         raw = ["Level 1: Factoring trinomials", "Everything in Algebra 1", "Session 3",
                "Flashcards: slope", "Factoring trinomials", "Practice test"]
-        names = level_names(raw, 7, ["Discriminant", "Vertex form", "Slope", "Zero product rule",
-                                     "Completing the square"], ("Everything in Algebra 1", "Unit 1"))
+        kinds = ["problems", "concept", "graphing", "recall", "mistakes", "test", "test"]
+        names = level_names(raw, kinds, ["Quadratics"] * 7, ("Everything in Algebra 1", "Unit 1"))
         self.assertEqual(names[0], "Factoring trinomials")
         self.assertEqual(names[3], "slope")
         self.assertEqual(len({n.lower() for n in names}), 7)
@@ -3773,11 +3915,13 @@ class TestLevelNames(unittest.TestCase):
     def test_names_survive_a_missing_roadmap(self) -> None:
         from app.study import level_names
 
-        self.assertEqual(level_names([], 3, ["Mitosis", "Meiosis"]),
-                         ["Mitosis", "Meiosis", "Mitosis, round 2"])
-        self.assertEqual(level_names([], 2, []), ["Level 1", "Level 2"])
+        # Named after the practice, never a question inside
+        self.assertEqual(level_names(["What is mitosis?"], ["graphing", "test", "test"],
+                                     ["Cells"] * 3),
+                         ["Cells: graphing", "Cells: practice test", "Cells: practice test 2"])
+        self.assertEqual(level_names([], ["recall", "concept"]), ["From memory", "Key idea"])
         real = ["Test anxiety", "The French Revolution", "Practice effect", "Week of the comet"]
-        self.assertEqual(level_names(real, 4, []), real)
+        self.assertEqual(level_names(real, ["concept"] * 4), real)
 
     def test_practice_comes_from_the_engine_or_the_name(self) -> None:
         from app.study import practice_kind
