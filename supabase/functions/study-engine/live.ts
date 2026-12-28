@@ -38,6 +38,16 @@ export function finished(soFar: string, key: string): string[] {
   return values;
 }
 
+// Text of one key, even half written
+export function partial(soFar: string, key: string): string {
+  const raw = soFar.match(new RegExp(`"${key}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)`))?.[1] ?? "";
+  try {
+    return JSON.parse(`"${raw}"`);
+  } catch {
+    return ""; // Cut inside an escape
+  }
+}
+
 // Counts per step, halves added up
 export class Tally {
   private counts = new Map<string, number[]>();

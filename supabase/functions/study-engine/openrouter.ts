@@ -17,6 +17,7 @@ export type ChatRequest = {
   useSchema: boolean;
   stream?: boolean;
   think?: boolean; // Send planning notes too
+  effort?: "none" | "low";
   tries?: number;
   signal: AbortSignal;
 };
@@ -53,7 +54,7 @@ export function chatBody(request: ChatRequest, pinned = ""): Record<string, unkn
     stream: request.stream ?? false,
     max_tokens: MAX_TOKENS,
     // Some free models default to max
-    reasoning: { effort: "low", exclude: !request.think },
+    reasoning: { effort: request.effort ?? "low", exclude: !request.think },
     provider: { sort: "throughput" },
     ...(request.useSchema
       ? {

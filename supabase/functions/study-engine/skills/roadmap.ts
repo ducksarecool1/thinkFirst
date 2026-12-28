@@ -1,6 +1,8 @@
 // Skill, plan sections and levels
 export const ROADMAP = `# Planning the sections and levels
 A plan is a path of sections, and each section is a few levels.
+- notes: 2 to 4 short sentences the student sees while you work: which topics you picked, why in
+  that order, and what is hardest. About the subject only, at most 70 words.
 - plan_name: what this plan teaches, in 2 to 6 words, like the title of a good study guide:
   "Algebra 1: lines to quadratics", "Cell division and genetics", "Road to World War I". Name the
   subject, not the student's goal. Not "Study plan", "Test prep" or "Everything in ...".

@@ -1,7 +1,7 @@
 // Warning, OpenRouter key stays server-side, needs OPENROUTER_API_KEY, OPENROUTER_MODEL optional
 
 import { nameProblem, PRACTICES, sectionSizes } from "./levels.ts";
-import { type Emit, finished, Tally, thoughts } from "./live.ts";
+import { type Emit, finished, partial, Tally, thoughts } from "./live.ts";
 import { chat, KeyProblem, readStream } from "./openrouter.ts";
 import { type Item, plainAsk, realQuestion, usableItem } from "./quality.ts";
 import { BOOKS, fetchPassage, readsBooks, shelfText } from "./readings.ts";
@@ -12,6 +12,8 @@ const DEADLINE_MS = 135_000;
 const OUTLINE_MS = 75_000; // Leaves time for questions
 const FIRST_WORD_MS = 35_000; // Busy models queue silently
 const STALL_MS = 20_000;
+const BACKUP_MS = 40_000; // Then ask a second model too
+const OUTLINE_BACKUP_MS = 15_000;
 const MATERIALS_LIMIT = 60_000; // Max material characters
 const MAX_SESSIONS = 40;
 const LEAST_QUESTIONS = 5; // Per level
@@ -112,9 +114,9 @@ const LEVEL = shape({
 const SECTION = shape({ topic: { type: "string" }, levels: { type: "array", items: LEVEL } });
 const ITEM = shape({
   question: { type: "string" },
+  explanation: { type: "string" }, // First, so it works the answer out
   answer: { type: "string" },
   wrong: STRINGS,
-  explanation: { type: "string" },
 });
 const LEVEL_ITEMS = shape({ tasks: STRINGS, questions: { type: "array", items: ITEM } });
 const QUESTION = {
@@ -124,8 +126,8 @@ const QUESTION = {
   properties: {
     question: { type: "string" },
     choices: { type: "array", items: { type: "string" } },
-    answer: { type: "integer" },
     explanation: { type: "string" },
+    answer: { type: "integer" },
   },
 };
 
@@ -144,7 +146,7 @@ type Part = {
   schema: object;
   brief: string;
   section?: number;
-  think?: boolean;
+  backup?: number;
   check?: (json: Json) => Problem | null;
 };
 type Problem = { text: string; usable: boolean };
@@ -158,14 +160,15 @@ function outlinePart(plan: Plan): Part {
   const from = (at: number) => plan.sections.slice(0, at).reduce((a, b) => a + b, 0);
   return {
     name: "outline",
-    think: true,
+    backup: OUTLINE_BACKUP_MS,
     schema: shape({
+      notes: { type: "string" },
       plan_name: { type: "string" },
       summary: { type: "string" },
       sections: { type: "array", items: SECTION },
     }),
     brief: [
-      "- plan_name and summary, written to the student.",
+      "- notes, then plan_name and summary, written to the student.",
       `- sections: exactly ${plan.sections.length}, each on a different topic, with exactly this ` +
       "many levels, studied this way in order:",
       ...plan.sections.map((size, i) =>
@@ -326,7 +329,8 @@ function ask(
     schema: part.schema,
     useSchema,
     stream,
-    think: stream && part.think,
+    think: true, // Hidden thinking looks like a stall
+    effort: useSchema ? "none" : "low", // Some models refuse none
     tries,
     signal,
   });
@@ -352,26 +356,25 @@ function patience(deadline: number) {
   return { signal: control.signal, heard: () => wait(STALL_MS), stop: () => clearTimeout(timer) };
 }
 
-async function attempt(prompt: string, part: Part, tries: number, deadline: number, live?: Live) {
+async function attempt(
+  prompt: string, part: Part, tries: number, deadline: number, stop: AbortSignal, live?: Live,
+) {
   const watch = patience(deadline);
+  const signal = AbortSignal.any([watch.signal, stop]);
   try {
-    let response = await ask(prompt, part, true, tries, watch.signal, true);
+    let response = await ask(prompt, part, true, tries, signal, true);
     // On 400, retry without schema
     if (response.status === 400 || response.status === 404) {
       console.error("study-engine schema refused", part.name, response.status, await response.text());
-      response = await ask(prompt, part, false, tries, watch.signal, true);
+      response = await ask(prompt, part, false, tries, signal, true);
     }
     if (!response.ok) {
       throw new Error(`${part.name} ${response.status}: ${await response.text()}`);
     }
-    const think = live && part.think ? thoughts(live.emit) : () => undefined;
     const { content, model, finish } = await readStream(response, (soFar) => {
       watch.heard();
       live?.wrote(part, soFar);
-    }, (piece) => {
-      watch.heard();
-      think(piece);
-    });
+    }, watch.heard);
     if (finish === "length") throw new Error(`${part.name} reply was cut off`);
     const json = readJson(content);
     const problem = part.check?.(json);
@@ -389,16 +392,48 @@ class WeakReply extends Error {
   }
 }
 
-// Retry on another model
+// First good reply wins
 async function write(prompt: string, part: Part, deadline: number, live?: Live): Promise<Json> {
+  const stop = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const main = tryModels(prompt, part, deadline, 1, stop.signal, live);
+  const backup = new Promise<Json>((resolve, reject) => {
+    timer = setTimeout(() => {
+      timer = undefined;
+      tryModels(prompt, part, deadline, 2, stop.signal).then(resolve, reject);
+    }, part.backup ?? BACKUP_MS);
+    // Nothing to back up any more
+    main.catch((error) => {
+      if (timer === undefined) return;
+      clearTimeout(timer);
+      reject(error);
+    });
+  });
+  try {
+    const json = await Promise.any([main, backup]);
+    live?.wrote(part, JSON.stringify(json));
+    return json;
+  } catch (error) {
+    throw error instanceof AggregateError ? error.errors[0] : error;
+  } finally {
+    clearTimeout(timer);
+    stop.abort(new Error("another model answered first"));
+  }
+}
+
+// Retry on another model
+async function tryModels(
+  prompt: string, part: Part, deadline: number, first: number, stop: AbortSignal, live?: Live,
+): Promise<Json> {
   let weak: Json | null = null;
-  for (let tries = 1; ; tries++) {
+  for (let tries = first; ; tries++) {
     const started = Date.now();
     try {
-      const { json, model } = await attempt(prompt, part, tries, deadline, live);
+      const { json, model } = await attempt(prompt, part, tries, deadline, stop, live);
       console.log(`study-engine ${part.name} ${model} ${Date.now() - started}ms try ${tries}`);
       return json;
     } catch (error) {
+      if (stop.aborted) throw error;
       console.error(`study-engine ${part.name} try ${tries} after ${Date.now() - started}ms`, error);
       if (error instanceof WeakReply) weak = error.json ?? weak;
       const last = error instanceof KeyProblem || tries >= 3 || deadline - Date.now() < 15_000;
@@ -416,9 +451,12 @@ async function write(prompt: string, part: Part, deadline: number, live?: Live):
 class Live {
   private tally: Tally;
   private shown = new Map<string, number>();
+  private think: (piece: string) => void;
+  private noted = 0;
 
   constructor(public emit: Emit, totals: Record<string, number>) {
     this.tally = new Tally(emit, totals);
+    this.think = thoughts(emit);
   }
 
   wrote(part: Part, soFar: string): void {
@@ -426,12 +464,21 @@ class Live {
       const count = (soFar.match(/"explanation"\s*:/g) ?? []).length;
       this.tally.set("questions", part.section ?? 0, count);
     } else if (part.name === "outline") {
+      this.note(soFar);
       this.show("named", finished(soFar, "plan_name"));
       this.show("section", finished(soFar, "topic"));
       const names = finished(soFar, "name");
       this.tally.set("levels", 0, names.length);
       this.show("wrote", names);
     }
+  }
+
+  // Planning notes as they arrive
+  private note(soFar: string): void {
+    if (!this.noted && !soFar.includes('"notes"')) return;
+    const text = partial(soFar, "notes") + (soFar.includes('"plan_name"') ? "\n" : "");
+    if (text.length > this.noted) this.think(text.slice(this.noted));
+    this.noted = Math.max(this.noted, text.length);
   }
 
   // Only what's new since last time
