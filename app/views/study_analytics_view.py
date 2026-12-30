@@ -18,7 +18,7 @@ from app.study_sets import (
 from app.views.base_view import BaseView
 from app.views.study_common import study_set_error_text
 from app.widgets import ui
-from app.widgets.sketch import SketchBar
+from app.widgets.sketch import SketchBar, card_face, sketch
 
 STATUS_COLORS = {
     "complete": config.COLOR_ACCENT, "in_progress": config.COLOR_ACCENT_SOFT,
@@ -68,11 +68,12 @@ class StudyAnalyticsView(BaseView):
         self.tiles = ctk.CTkFrame(self.body, fg_color="transparent")
         self.tiles.pack(fill="x")
         self.tile_values: dict[str, ctk.CTkLabel] = {}
-        for key, label, icon in (("complete", "Completed", "check"),
-                                 ("average", "Average best test", "star"),
-                                 ("progress", "In progress", "timer"),
-                                 ("overdue", "Overdue", "calendar")):
-            tile, value, _note = ui.stat_tile(self.tiles, icon, label)
+        for (key, label, icon), color in zip((("complete", "Completed", "check"),
+                                              ("average", "Average Best Test", "star"),
+                                              ("progress", "In Progress", "timer"),
+                                              ("overdue", "Overdue", "calendar")),
+                                             ui.TILE_COLORS):
+            _tile, value, _note = ui.stat_tile(self.tiles, icon, label, icon_color=color)
             self.tile_values[key] = value
 
         ui.flow(self.tiles, 145)()
@@ -91,7 +92,7 @@ class StudyAnalyticsView(BaseView):
         self.student_rows.pack(fill="both", expand=True, padx=8, pady=(4, 12))
         missed = self.missed_panel = ui.panel(lower)
         missed.grid(row=0, column=1, sticky="nsew")
-        ui.heading_label(missed, "Missed most").pack(anchor="w", padx=18, pady=(10, 0))
+        ui.heading_label(missed, "Missed Most").pack(anchor="w", padx=18, pady=(10, 0))
         self.missed_rows = ui.scrollable(missed)
         self.missed_rows.pack(fill="both", expand=True, padx=8, pady=(4, 12))
 
@@ -245,36 +246,47 @@ class StudyAnalyticsView(BaseView):
                           muted=True, font=config.FONT_SMALL, wraplength=260).pack(
                 anchor="w", padx=8, pady=6)
         for item, students, wrong in report.missed:
-            row = ctk.CTkFrame(self.missed_rows, fg_color="transparent")
-            row.pack(fill="x", pady=3, padx=4)
+            row = self._card(self.missed_rows)
             ctk.CTkLabel(row, text=plain(item.term), font=(config.FONT_SANS_BOLD, 14, "bold"),
-                         anchor="w", justify="left", wraplength=260,
-                         text_color=config.COLOR_TEXT).pack(anchor="w")
+                         anchor="w", justify="left", wraplength=230, height=20,
+                         text_color=config.COLOR_TEXT).pack(anchor="w", padx=16, pady=(8, 0))
             ctk.CTkLabel(row, text=f"Missed {wrong} time{'' if wrong == 1 else 's'} by "
                                    f"{students} student{'' if students == 1 else 's'}",
-                         font=config.FONT_SMALL, text_color=config.COLOR_ERROR,
-                         anchor="w").pack(anchor="w")
+                         font=config.FONT_SMALL, text_color=config.COLOR_ERROR, height=16,
+                         anchor="w").pack(anchor="w", padx=16, pady=(0, 12))
+
+    def _card(self, master) -> ctk.CTkFrame:
+        card = ctk.CTkFrame(master, fg_color=config.COLOR_BLUE_DEEP, corner_radius=16,
+                            border_width=0, border_color=config.COLOR_BORDER)
+        card_face(card)
+        sketch(card, width=1.2)
+        card.pack(fill="x", padx=(6, 10), pady=(0, 8))
+        return card
 
     def _student_row(self, student) -> None:
-        row = ctk.CTkFrame(self.student_rows, fg_color="transparent", corner_radius=10)
-        row.pack(fill="x", pady=2, padx=4)
-        ctk.CTkLabel(row, text=student.name, font=config.FONT_BODY, width=120, anchor="w",
-                     text_color=config.COLOR_TEXT).pack(side="left")
-        ctk.CTkLabel(row, text=ASSIGNMENT_STATUSES[student.status], width=90, anchor="w",
-                     font=config.FONT_SMALL,
-                     text_color=STATUS_COLORS[student.status]).pack(side="left")
+        row = self._card(self.student_rows)
+        ui.Avatar(row, student.name, size=32).pack(side="left", padx=(16, 12), pady=(10, 14))
+        words = ctk.CTkFrame(row, fg_color="transparent")
+        words.pack(side="left", fill="x", expand=True, padx=(0, 16), pady=(6, 10))
+        ui.body_label(words, student.name, anchor="w", height=20).pack(anchor="w")
+        ctk.CTkLabel(words, text=ASSIGNMENT_STATUSES[student.status], font=config.FONT_SMALL,
+                     anchor="w", height=16,
+                     text_color=STATUS_COLORS[student.status]).pack(anchor="w")
         s = student.submission
-        bar = SketchBar(row, width=90, height=8, fg_color=config.COLOR_SURFACE_ALT,
-                                 progress_color=config.COLOR_ACCENT)
-        bar.set(s.mastered / s.total if s and s.total else 0)
-        bar.pack(side="left", padx=(0, 8))
         detail = []
         if s and s.total:
             detail.append(f"{s.mastered}/{s.total} mastered")
         if s and s.best_score is not None:
             detail.append(f"best test {s.best_score:.0f}%")
-        ui.SplitLabel(row, text=ui.SEPARATOR.join(detail) or "nothing yet", font=config.FONT_SMALL,
-                     text_color=config.COLOR_TEXT_MUTED, anchor="w").pack(side="left")
+        if not detail:
+            return
+        side = ctk.CTkFrame(row, fg_color="transparent")
+        side.pack(side="right", padx=(10, 18), pady=(6, 10))
+        ui.SplitLabel(side, text=ui.SEPARATOR.join(detail), font=config.FONT_SMALL,
+                      text_color=config.COLOR_TEXT_MUTED, height=16).pack(anchor="e")
+        bar = SketchBar(side, width=190, height=8, fg_color=config.COLOR_SURFACE_ALT)
+        bar.set(s.mastered / s.total if s.total else 0)
+        bar.pack(anchor="e", pady=(4, 0))
 
     def _disarm(self) -> None:
         if self._armed is not None:

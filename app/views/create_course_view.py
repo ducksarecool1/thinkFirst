@@ -8,10 +8,10 @@ from app.services import SupabaseError, create_course
 from app.views.base_view import BaseView
 from app.views.course_list_view import course_error_text
 from app.widgets import ui
+from app.widgets.sketch import SketchIcon
 
 DESCRIPTION_HEIGHT = 140
 PREVIEW_WIDTH = 300
-PREVIEW_DESCRIPTION = 220
 
 
 class CreateCourseView(BaseView):
@@ -19,10 +19,10 @@ class CreateCourseView(BaseView):
         header = ctk.CTkFrame(self, fg_color="transparent")
         header.pack(fill="x", pady=(0, config.PADDING))
 
-        ui.title_label(header, "New course").pack(anchor="w")
-
-        self.feedback_label = ui.error_label(self)
-        self.feedback_label.pack(side="bottom", anchor="w", pady=(config.PADDING, 0))
+        ui.title_label(header, "New course").pack(side="left")
+        self.cancel_btn = ui.secondary_button(
+            header, "Back", lambda: self.app.show_view("TeacherDashboardView"), width=90)
+        self.cancel_btn.pack(side="right", anchor="n")
 
         body = ctk.CTkFrame(self, fg_color="transparent")
         body.pack(fill="both", expand=True)
@@ -30,21 +30,14 @@ class CreateCourseView(BaseView):
         body.rowconfigure(0, weight=1)
 
         form = ctk.CTkFrame(body, fg_color="transparent")
-        form.grid(row=0, column=0, sticky="nsew", padx=(0, config.PADDING * 2))
-        form.columnconfigure(1, weight=1)
-        # Description fills height
-        form.rowconfigure(1, weight=1)
-
+        form.grid(row=0, column=0, sticky="nsew", padx=(0, config.PADDING))
+        ui.field_label(form, "Title").pack(anchor="w")
         self.title_var = tk.StringVar()
-        ui.body_label(form, "Title").grid(row=0, column=0, sticky="w", padx=(0, 8), pady=(0, 8))
-        self.title_entry = ui.entry(form, self.title_var)
-        self.title_entry.grid(row=0, column=1, sticky="ew", pady=(0, 8))
-
-        ui.body_label(form, "Description").grid(
-            row=1, column=0, sticky="nw", padx=(0, 8), pady=(0, 8)
-        )
+        self.title_entry = ui.entry(form, self.title_var, height=54, font=(config.FONT_SANS, 20))
+        self.title_entry.pack(fill="x", pady=(2, 10))
+        ui.field_label(form, "Description (optional)").pack(anchor="w")
         self.description_box = ui.textbox(form, DESCRIPTION_HEIGHT)
-        self.description_box.grid(row=1, column=1, sticky="nsew", pady=(0, 8))
+        self.description_box.pack(fill="both", expand=True, pady=(2, 0))
 
         self.title_entry.bind("<Return>", lambda _e: self.description_box.focus_set())
         self.description_box.bind("<Key>", lambda _e: ui.clear_invalid(self.description_box))
@@ -55,29 +48,22 @@ class CreateCourseView(BaseView):
         preview = ui.panel(body, width=PREVIEW_WIDTH)
         preview.grid(row=0, column=1, sticky="nsew")
         preview.pack_propagate(False)
-        ui.heading_label(preview, "Preview").pack(anchor="w", padx=20, pady=(14, 2))
-        ui.body_label(
-            preview, "How the course shows up on dashboards", muted=True, font=config.FONT_SMALL
-        ).pack(anchor="w", padx=20)
+        self.submit_btn = ui.primary_button(preview, "Create course", self._on_submit, height=48)
+        self.submit_btn.pack(side="bottom", fill="x", padx=20, pady=(6, 20))
+        self.feedback_label = ui.error_label(preview, font=config.FONT_SMALL,
+                                             wraplength=PREVIEW_WIDTH - 44)
+        self.feedback_label.pack(side="bottom", anchor="w", padx=20)
+        ui.heading_label(preview, "Preview").pack(anchor="w", padx=20, pady=(12, 2))
         self.preview_card = ui.course_card(preview, "", meta="0 assignments", due="Nothing due")
-        self.preview_card.pack(fill="x", padx=20, pady=(16, 12))
-        self.preview_description = ui.body_label(
-            preview, muted=True, wraplength=PREVIEW_WIDTH - 44
-        )
-        self.preview_description.pack(anchor="w", padx=20)
-        ui.body_label(
-            preview, "After you create it, open it to add students and assignments.",
-            font=config.FONT_SMALL, muted=True, wraplength=PREVIEW_WIDTH - 44,
-        ).pack(side="bottom", anchor="w", padx=20, pady=(0, 18))
-
-        buttons = ctk.CTkFrame(form, fg_color="transparent")
-        buttons.grid(row=2, column=1, sticky="e")
-        self.cancel_btn = ui.secondary_button(
-            buttons, "Cancel", lambda: self.app.show_view("TeacherDashboardView")
-        )
-        self.cancel_btn.pack(side="left", padx=(0, 8))
-        self.submit_btn = ui.primary_button(buttons, "Create course", self._on_submit)
-        self.submit_btn.pack(side="left")
+        self.preview_card.pack(fill="x", padx=20, pady=(8, 12))
+        ui.body_label(preview, "Then open it to add", font=config.FONT_SMALL, muted=True).pack(
+            anchor="w", padx=20, pady=(6, 0))
+        for icon, text in (("person", "Students"), ("clipboard", "Assignments"),
+                           ("cards", "Study sets")):
+            line = ctk.CTkFrame(preview, fg_color="transparent")
+            line.pack(anchor="w", padx=20, pady=5)
+            SketchIcon(line, icon, size=26, color=config.COLOR_ACCENT, width=2.2).pack(side="left")
+            ui.body_label(line, text).pack(side="left", padx=12)
 
     def _update_preview(self) -> None:
         title = self.title_var.get().strip()
@@ -85,11 +71,7 @@ class CreateCourseView(BaseView):
             text=title or "Course title",
             text_color=config.COLOR_TEXT if title else config.COLOR_TEXT_MUTED,
         )
-        description = self.description
-        self.preview_card.configure(description=description)
-        if len(description) > PREVIEW_DESCRIPTION:
-            description = description[:PREVIEW_DESCRIPTION].rstrip() + "…"
-        self.preview_description.configure(text=description)
+        self.preview_card.configure(description=self.description)
 
     def on_show(self) -> None:
         self.title_var.set("")

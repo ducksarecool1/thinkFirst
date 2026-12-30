@@ -252,7 +252,6 @@ class CreateStudySetView(BaseView):
         self.title_hint.configure(text="Leave it blank and ThinkFirst picks a name.")
         self.feedback_label.configure(text="")
         self._count_words()
-        self.app.set_status("New study set")
 
     def _count_words(self) -> None:
         words = len(self.notes_box.text.get("1.0", "end").split())

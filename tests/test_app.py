@@ -1491,7 +1491,11 @@ class TestApplication(unittest.TestCase):
         self.assertIn("1 hand-in to score", dashboard.summary_label.cget("text"))
         dashboard._open_stat("to_score")
         self.assertEqual(dashboard.tab_frames["Grades"].winfo_manager(), "pack")
+        self.assertEqual(dashboard.current_book().count("turned_in"), 1)
+        self.assertEqual(dashboard.tiles.winfo_manager(), "")
+        self.assertIn("1 to score", _label_texts(dashboard.overdue_list))
         dashboard._open_stat("courses")
+        self.assertEqual(dashboard.tiles.winfo_manager(), "pack")
         self.assertEqual(dashboard.course_actions.winfo_manager(), "pack")
         dashboard._open_stat("upcoming")
         self.assertEqual(self.app.current_view, "CalendarView")
@@ -1699,7 +1703,8 @@ class TestApplication(unittest.TestCase):
         self._login("teacher", "teacher@example.com", "teacherpass")
         self.app.views["TeacherDashboardView"].courses_frame.winfo_children()[0].invoke()
         course_view.assignment_buttons["/Essay"].invoke()
-        self.assertEqual(page.panel_message.cget("text"), "1 of 2 students submitted, 0 late. No grades yet")
+        tiles = {key: label.cget("text") for key, label in page.tile_values.items()}
+        self.assertEqual(tiles, {"handed": "1/2", "to_score": "1", "late": "0", "average": "–"})
         saved = Path(temp_dir.name) / "downloaded.txt"
         with mock.patch(
             "app.views.assignment_view.filedialog.asksaveasfilename", return_value=str(saved)
@@ -1734,9 +1739,40 @@ class TestApplication(unittest.TestCase):
         self.app.views["TeacherDashboardView"].courses_frame.winfo_children()[0].invoke()
         course_view.assignment_buttons["/Lab"].invoke()
 
-        texts = [w.cget("text") for w in self.app.views["AssignmentView"].dropbox_list.winfo_children()
-                 if isinstance(w, ctk.CTkLabel)]
-        self.assertTrue(any(t.endswith("LATE") for t in texts))
+        self.assertIn("Late", _label_texts(self.app.views["AssignmentView"].dropbox_list))
+
+    def test_enter_saves_a_score_and_moves_to_the_next_student(self) -> None:
+        course_view = self._open_teacher_course()
+        course_id = course_view.course.id
+        row = self._seed_assignment(course_id, "Lab", days=1)
+        for student in ("student-id", "student-2"):
+            ENROLLMENTS.add((course_id, student))
+            SUBMISSION_ROWS.append({
+                "assignment_id": row["id"], "student_id": student, "file_path": "",
+                "file_name": "", "comment": "Done",
+                "submitted_at": datetime.now(timezone.utc).isoformat(),
+            })
+        course_view.back_btn.invoke()
+        self.app.views["TeacherDashboardView"].courses_frame.winfo_children()[0].invoke()
+        course_view.assignment_buttons["/Lab"].invoke()
+        view = self.app.views["AssignmentView"]
+        first, second = view.grade_entries
+        self.assertTrue(ui.is_disabled(view.grade_buttons[first]))
+
+        view.grade_entries[first].variable.set("999")
+        with mock.patch("app.views.assignment_view.save_grade", fake_save_grade), \
+                mock.patch.object(view.grade_entries[second], "focus_set") as moved:
+            view._grade_and_next(first, "a")
+            self.assertTrue(ui.is_invalid(view.grade_entries[first]))
+            moved.assert_not_called()
+
+            view.grade_entries[first].variable.set("8")
+            self.assertFalse(ui.is_disabled(view.grade_buttons[first]))
+            view._grade_and_next(first, "a")
+            moved.assert_called_once()
+        self.assertEqual(view.grade_buttons[first].cget("text"), "Saved")
+        self.assertEqual(view.tile_values["to_score"].cget("text"), "1")
+        self.assertEqual([r["grade"] for r in SUBMISSION_ROWS if r["student_id"] == first], [8])
 
     def test_grade_saved_after_dropbox_reload_is_ignored(self) -> None:
         course_view = self._open_teacher_course()
@@ -1765,16 +1801,14 @@ class TestApplication(unittest.TestCase):
 
         self.assertTrue(view.grade_buttons["student-id"].winfo_exists())
 
-    def test_grade_helpers_and_summary(self) -> None:
-        from app.assignments import Assignment, Submission, format_grade, grade_summary, parse_grade
+    def test_grade_helpers(self) -> None:
+        from app.assignments import Assignment, Submission, format_grade, parse_grade
         due = datetime.now(timezone.utc)
         assignment = Assignment(title="Lab", due_at=due, points=50)
         self.assertEqual(parse_grade("42.5", 50), 42.5)
         self.assertIsNone(parse_grade("51", 50))
         self.assertIsNone(parse_grade("abc", 50))
         self.assertEqual(format_grade(40, 50), "40/50 (80.0%)")
-        subs = [Submission("a", due, grade=40), Submission("b", due, grade=30), Submission("c", due)]
-        self.assertIn("Graded 2 of 3, average 35/50 (70.0%)", grade_summary(subs, assignment))
         self.assertEqual(Submission("a", due).status(assignment), "On time")
 
     def test_save_grade_patches_submission(self) -> None:
@@ -2814,7 +2848,7 @@ class TestApplication(unittest.TestCase):
         self.assertEqual([r.title for r in book.rows], ["testuser", "zoe"])
         self.assertEqual(book.cell_text(0, 0), "✓")
         self.assertEqual(book.cell_text(1, 0), "M")
-        self.assertIn("1 waiting for a score", dashboard.grades_summary.cget("text"))
+        self.assertIn("1 to score", dashboard.grades_summary.cget("text"))
 
         self.assertFalse(book.begin_edit(1, 0))
         self.assertTrue(book.begin_edit(0, 0))
@@ -3142,10 +3176,9 @@ class TestApplication(unittest.TestCase):
         due = datetime.fromisoformat(art["due_at"]).astimezone().date()
         self.assertIn(due, page.calendar.marks)
         page.calendar.select(due, notify=True)
-        day_texts = [w.cget("text") for row in page.day_list.winfo_children()
-                     for w in row.winfo_children() if isinstance(w, ctk.CTkButton)]
-        self.assertTrue(any("Art: Sketch" in t for t in day_texts))
-        self.assertTrue(any("Biology: Leaf study" in t for t in day_texts))
+        day_texts = _label_texts(page.day_list)
+        for text in ("Art", "Sketch", "Biology", "Leaf study"):
+            self.assertIn(text, day_texts)
 
         page.assignment_buttons[str(art["id"])].invoke()
         self.assertEqual(self.app.current_view, "AssignmentView")

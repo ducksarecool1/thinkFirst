@@ -44,7 +44,7 @@ MARK_COLORS = {
 MISSING_TABLE = ("PGRST205", "42P01")
 NO_COURSES = "No courses yet"
 TEACHER_LEGEND = (
-    "✓ needs a score    L late    M missing    Click a score to change it"
+    "✓ needs a score    L late    M missing    · not due yet    Click a score to change it"
 )
 STUDENT_LEGEND = "L handed in late.  Your course grade counts scored work only."
 
@@ -89,7 +89,8 @@ class CourseListView(BaseView):
             self.stat_values[key] = value
         ui.flow(tiles, 140)()
         self.tiles = tiles
-        ui.on_cramped(self.main, 540, self._drop_tiles)
+        self._cramped = False
+        ui.on_cramped(self.main, 540, self._squeeze)
         self.section_bar = ctk.CTkFrame(self.main, fg_color="transparent", height=44)
         self.section_bar.pack(fill="x", padx=24, pady=(6, 6))
         self.section_bar.pack_propagate(False)
@@ -194,25 +195,42 @@ class CourseListView(BaseView):
         self._post_courses: dict[str, Course] = {}
 
     # Short windows need the room
-    def _drop_tiles(self, short: bool) -> None:
+    def _squeeze(self, short: bool) -> None:
+        self._cramped = short
+        self._show_tiles()
         if short:
-            self.tiles.pack_forget()
             self.grades_legend.pack_forget()
         else:
-            self.tiles.pack(fill="x", padx=24, pady=(14, 4), before=self.section_bar)
             self.grades_legend.pack(anchor="w")
+
+    # Teacher gradebook takes the tile room
+    def _show_tiles(self) -> None:
+        if self._cramped or (self.is_teacher and TABS[self._tab_index] == "Grades"):
+            self.tiles.pack_forget()
+        else:
+            self.tiles.pack(fill="x", padx=24, pady=(14, 4), before=self.section_bar)
 
     def _open_stat(self, key: str) -> None:
         if key == "upcoming":
             self._open_calendar()
             return
+        if key == "to_score":
+            self._pick_waiting_book()
         tab = {"courses": "Courses", "updates": "Updates"}.get(key, "Grades")
         self.tab_bar.select(TABS.index(tab))
 
+    # First course with unscored work
+    def _pick_waiting_book(self) -> None:
+        label = next((name for name, index in self._book_labels.items()
+                      if self.books[index].count(activity.TURNED_IN)), None)
+        if label is not None:
+            self.grades_course_var.set(label)
+            self._pick_book(label)
+
     # Summary card key, note, icon
     def stat_cards(self) -> tuple:
-        return (("courses", "courses", "board"), ("upcoming", "due soon", "calendar"),
-                ("overdue", "overdue", "clipboard"), ("updates", "new updates", "note"))
+        return (("courses", "Courses", "board"), ("upcoming", "Due Soon", "calendar"),
+                ("overdue", "Overdue", "clipboard"), ("updates", "New Updates", "note"))
 
     def build_course_actions(self, bar) -> None:
         """New course action"""
@@ -245,14 +263,14 @@ class CourseListView(BaseView):
         self.day_list = ctk.CTkFrame(events, fg_color="transparent")
         self.day_list.pack(fill="x")
         self.overdue_heading = ctk.CTkLabel(
-            events, text="Past due" if self.is_teacher else "Overdue", font=config.FONT_CARD_TITLE, text_color=config.COLOR_ERROR,
-            anchor="w",
+            events, text="To Score" if self.is_teacher else "Overdue", font=config.FONT_CARD_TITLE,
+            text_color=config.COLOR_TEXT if self.is_teacher else config.COLOR_ERROR, anchor="w",
         )
         self.overdue_heading.pack(anchor="w", padx=6, pady=(8, 0))
         self.overdue_list = ctk.CTkFrame(events, fg_color="transparent")
         self.overdue_list.pack(fill="x")
         self.upcoming_heading = ctk.CTkLabel(
-            events, text="Coming up", font=config.FONT_CARD_TITLE, text_color=config.COLOR_TEXT,
+            events, text="Coming Up", font=config.FONT_CARD_TITLE, text_color=config.COLOR_TEXT,
             anchor="w",
         )
         self.upcoming_list = ctk.CTkFrame(events, fg_color="transparent")
@@ -300,6 +318,7 @@ class CourseListView(BaseView):
 
         def change() -> None:
             self._show_section_label()
+            self._show_tiles()
             if TABS[index] == "Courses":
                 self.course_actions.pack(side="right")
             else:
@@ -387,11 +406,22 @@ class CourseListView(BaseView):
         if not self._activity_ready:
             return ""
         ahead = self._open_work(course)
+        waiting = sum(len(work) for a, work in self._to_score() if a.course_id == course.id)
+        if waiting:
+            when = f"Due {short_date(ahead[0])}{ui.SEPARATOR}" if ahead else ""
+            return f"{when}{waiting} to score"
         if ahead:
             more = f"{ui.SEPARATOR}{len(ahead) - 1} more" if len(ahead) > 1 else ""
             return f"Due {format_due(ahead[0].due_at)}{more}"
         total = sum(1 for a in self.assignments if a.course_id == course.id)
         return f"{total} assignment{'' if total == 1 else 's'}"
+
+    # Assignments with unscored hand-ins
+    def _to_score(self) -> list[tuple[Assignment, list[Submission]]]:
+        if not self.is_teacher:
+            return []
+        waiting = activity.by_assignment([s for s in self.submissions if s.grade is None])
+        return [(a, waiting[a.id]) for a in self.assignments if a.id in waiting]
 
     def _on_open_course(self, course: Course) -> None:
         page = self.app.views["CourseView"]
@@ -748,7 +778,9 @@ class CourseListView(BaseView):
         ))
         self.gradebook.set_data(columns, rows, Row("Class average", footer_cells))
         waiting, missing = book.count(activity.TURNED_IN), book.count(activity.MISSING)
-        self.grades_summary.configure(text=f"{waiting} waiting for a score  |  {missing} missing")
+        self.grades_summary.configure(
+            text=f"{waiting} to score  |  {missing} missing" if waiting or missing
+            else "Nothing to score yet")
 
     def _show_student_book(self, book: activity.StudentBook) -> None:
         columns = [
@@ -833,7 +865,7 @@ class CourseListView(BaseView):
             for child in frame.winfo_children():
                 child.destroy()
         day = self.side_calendar.selected or date.today()
-        when = "today" if day == date.today() else f"{day:%a %b} {day.day}"
+        when = "Today" if day == date.today() else f"{day:%a %b} {day.day}"
         self.day_heading.configure(text=f"Due {when}")
         if self._calendar_message:
             ui.body_label(self.day_list, "Nothing to show yet.", muted=True).pack(anchor="w", padx=6)
@@ -848,9 +880,16 @@ class CourseListView(BaseView):
         assigned, overdue = activity.calendar_lists(
             self.assignments, self.submissions, self.is_teacher
         )
-        self._show_section(self.overdue_heading, self.overdue_list, bool(overdue))
-        for assignment in overdue:
-            self._add_calendar_row(self.overdue_list, assignment, "overdue", with_date=True)
+        waiting = self._to_score()
+        self._show_section(self.overdue_heading, self.overdue_list,
+                           bool(waiting if self.is_teacher else overdue))
+        if self.is_teacher:
+            for assignment, work in waiting:
+                self._add_calendar_row(self.overdue_list, assignment, "due",
+                                       note=f"{len(work)} to score")
+        else:
+            for assignment in overdue:
+                self._add_calendar_row(self.overdue_list, assignment, "overdue", with_date=True)
         # Skip picked day
         upcoming = [a for a in assigned if a.due_at.astimezone().date() != day][:SIDE_UPCOMING]
         self._show_section(self.upcoming_heading, self.upcoming_list, bool(upcoming))
@@ -867,7 +906,7 @@ class CourseListView(BaseView):
             rows.pack(fill="x")
 
     def _add_calendar_row(
-        self, frame, assignment: Assignment, state: str, with_date: bool = False
+        self, frame, assignment: Assignment, state: str, with_date: bool = False, note: str = ""
     ) -> None:
         late = state == "overdue"
         row = ctk.CTkFrame(frame, fg_color="transparent", corner_radius=10)
@@ -893,8 +932,8 @@ class CourseListView(BaseView):
         if assignment.course_title:
             parts.append((assignment.course_title, config.COLOR_ACCENT_SOFT))
         due = assignment.due_at.astimezone()
-        parts.append((f"{due:%b} {due.day}  {format_time(due)}" if with_date else format_time(due),
-                      config.COLOR_TEXT_MUTED))
+        when = f"{due:%b} {due.day}  {format_time(due)}" if with_date else format_time(due)
+        parts.append((note or when, config.COLOR_TEXT_MUTED))
         labels = []
         for index, (text, tone) in enumerate(parts):
             label = ctk.CTkLabel(line, text=text, font=config.FONT_SMALL, text_color=tone, height=16)

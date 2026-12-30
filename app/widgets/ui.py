@@ -126,6 +126,10 @@ def note_label(master, text: str = "", **kwargs) -> ctk.CTkLabel:
     )
 
 
+def field_label(master, text: str) -> ctk.CTkLabel:
+    return body_label(master, text, muted=True, font=config.FONT_SMALL, height=20)
+
+
 def error_label(master, **kwargs) -> ctk.CTkLabel:
     kwargs.setdefault("font", config.FONT_BODY)
     return ctk.CTkLabel(

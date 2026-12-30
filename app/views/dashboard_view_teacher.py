@@ -10,8 +10,8 @@ class TeacherDashboardView(CourseListView):
     empty_picture = config.CLASSROOM_FILE
 
     def stat_cards(self) -> tuple:
-        return (("courses", "courses", "board"), ("upcoming", "due soon", "calendar"),
-                ("to_score", "to score", "clipboard"), ("updates", "new updates", "note"))
+        return (("courses", "Courses", "board"), ("upcoming", "Due Soon", "calendar"),
+                ("to_score", "To Score", "clipboard"), ("updates", "New Updates", "note"))
 
     def build_course_actions(self, bar) -> None:
         self.new_course_btn = ui.primary_button(

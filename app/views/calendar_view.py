@@ -4,11 +4,12 @@ from datetime import date, datetime
 import customtkinter as ctk
 
 from app import config
-from app.assignments import Assignment, format_due, format_time
+from app.assignments import Assignment, format_due
 from app.courses import Course
 from app.services import SupabaseError, fetch_assignments
 from app.views.assignment_view import assignment_error_text
 from app.views.base_view import BaseView
+from app.views.course_view import WorkRow
 from app.widgets import ui
 from app.widgets.calendar import MonthCalendar
 
@@ -83,13 +84,14 @@ class CalendarView(BaseView):
         self.day_heading.pack(anchor="w", padx=8, pady=(4, 0))
         self.day_list = ctk.CTkFrame(lists, fg_color="transparent")
         self.day_list.pack(fill="x", padx=8)
-        upcoming_heading = ui.heading_label(lists, "Coming up")
+        upcoming_heading = ui.heading_label(lists, "Coming Up")
         upcoming_heading.pack(anchor="w", padx=8, pady=(12, 0))
         self.upcoming_list = ctk.CTkFrame(lists, fg_color="transparent")
         self.upcoming_list.pack(fill="x", padx=8, pady=(0, 8))
+        self.lists_fill = ui.fill_under(lists, "check", size=46)
 
-        self.assignment_buttons: dict[str, ctk.CTkButton] = {}
-        self.icon = ui.assignment_icon((22, 22))
+        self.assignment_buttons: dict[str, WorkRow] = {}
+        self.icon = ui.assignment_icon((28, 32))
 
     # No room under the month
     def _squeeze(self, tight: bool) -> None:
@@ -171,7 +173,10 @@ class CalendarView(BaseView):
         if not upcoming:
             ui.body_label(self.upcoming_list, "Nothing coming up.", muted=True).pack(anchor="w")
         for assignment in upcoming:
-            self._add_row(self.upcoming_list, assignment, show_day=True)
+            self._add_row(self.upcoming_list, assignment)
+        rest = len([a for a in self.assignments if a.due_at >= now]) - len(upcoming)
+        self.lists_fill.set("check", "" if rest or not self.assignments
+                            else "That's everything on the calendar")
         self._refresh_summary()
 
     def _refresh_summary(self) -> None:
@@ -192,27 +197,12 @@ class CalendarView(BaseView):
         else:
             self.summary_next.configure(text="Nothing is due this month.")
 
-    def _add_row(self, frame, assignment: Assignment, show_day: bool = False) -> None:
-        course = f"{assignment.course_title}: " if assignment.course_title and not self.course else ""
-        row = ctk.CTkFrame(frame, fg_color="transparent")
-        row.pack(anchor="w", fill="x", pady=2)
-        button = ctk.CTkButton(
-            row,
-            text=f"{course}{assignment.title}",
-            image=self.icon,
-            compound="left",
-            anchor="w",
-            font=config.FONT_BODY,
-            text_color=config.COLOR_TEXT,
-            fg_color="transparent",
-            hover_color=config.COLOR_SURFACE,
-            width=10,
-            command=lambda a=assignment: self._open(a),
-        )
-        button.pack(side="left")
-        when = format_due(assignment.due_at) if show_day else format_time(assignment.due_at.astimezone())
-        ui.body_label(row, when, muted=True, font=config.FONT_SMALL).pack(side="left", padx=(12, 0))
-        self.assignment_buttons.setdefault(assignment.id, button)
+    def _add_row(self, frame, assignment: Assignment) -> None:
+        course = "" if self.course else assignment.course_title
+        row = WorkRow(frame, assignment, self.icon, course, config.COLOR_ACCENT_SOFT,
+                      lambda: self._open(assignment))
+        row.pack(fill="x", padx=(0, 10), pady=(4, 4))
+        self.assignment_buttons.setdefault(assignment.id, row)
 
     def _open(self, assignment: Assignment) -> None:
         course = self.course or Course(

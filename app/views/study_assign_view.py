@@ -34,6 +34,8 @@ class StudyAssignView(BaseView):
         header.pack(fill="x")
         self.title_label = ui.title_label(header, "Assign")
         self.title_label.pack(side="left")
+        self.back_btn = ui.secondary_button(header, "Back", self._go_back, width=90)
+        self.back_btn.pack(side="right", anchor="n")
 
         body = ctk.CTkFrame(self, fg_color="transparent")
         body.pack(fill="both", expand=True, pady=(config.PADDING, 0))
@@ -45,12 +47,11 @@ class StudyAssignView(BaseView):
         self.form = form
 
         def heading(text: str) -> None:
-            ui.body_label(form, text, font=(config.FONT_SANS_BOLD, 14, "bold")).pack(
-                anchor="w", pady=(10, 4))
+            ui.field_label(form, text).pack(anchor="w", pady=(10, 2))
 
         heading("Title")
         self.name_var = tk.StringVar()
-        self.name_entry = ui.entry(form, self.name_var)
+        self.name_entry = ui.entry(form, self.name_var, height=48, font=(config.FONT_SANS, 18))
         self.name_entry.pack(fill="x")
         heading("Instructions (optional)")
         self.instructions_box = ui.textbox(form, 60)
@@ -59,8 +60,9 @@ class StudyAssignView(BaseView):
         heading("Classes")
         self.course_list = ctk.CTkFrame(form, fg_color="transparent")
         self.course_list.pack(fill="x")
+        self._fit_courses = ui.flow(self.course_list, 200, (3, 2, 1))
         heading("Who")
-        who = ctk.CTkFrame(form, fg_color="transparent")
+        who = self.who_row = ctk.CTkFrame(form, fg_color="transparent")
         who.pack(anchor="w")
         self.who_var = tk.StringVar(value=WHOLE)
         for value, text in ((WHOLE, "Everyone in those classes"), (CHOSEN, "Only some students")):
@@ -68,7 +70,6 @@ class StudyAssignView(BaseView):
             radio.configure(command=self._fill_students)
             radio.pack(side="left", padx=(0, 16))
         self.student_list = ctk.CTkFrame(form, fg_color="transparent")
-        self.student_list.pack(fill="x", padx=(20, 0))
 
         heading("Done when the student has")
         self.mode_vars = {
@@ -89,18 +90,13 @@ class StudyAssignView(BaseView):
         ui.body_label(test_row, "% on a practice test").pack(side="left")
 
         # Buttons stay in view
-        buttons = ctk.CTkFrame(body, fg_color="transparent")
-        buttons.grid(row=1, column=0, sticky="ew", padx=(0, config.PADDING), pady=(10, 0))
-        self.submit_btn = ui.primary_button(buttons, "Assign", self._on_submit, width=120)
-        self.submit_btn.pack(side="right")
-        ui.secondary_button(buttons, "Cancel", self._go_back, width=90).pack(side="right", padx=8)
-        self.feedback_label = ui.error_label(buttons, wraplength=440)
-        self.feedback_label.pack(side="left")
-
         picker = ui.panel(body)
-        picker.grid(row=0, column=1, sticky="n")
-        ui.body_label(picker, "Due date", font=(config.FONT_SANS_BOLD, 14, "bold")).pack(
-            anchor="w", padx=18, pady=(14, 0))
+        picker.grid(row=0, column=1, sticky="ns")
+        self.submit_btn = ui.primary_button(picker, "Assign", self._on_submit, height=48)
+        self.submit_btn.pack(side="bottom", fill="x", padx=18, pady=(6, 20))
+        self.feedback_label = ui.error_label(picker, font=config.FONT_SMALL, wraplength=290)
+        self.feedback_label.pack(side="bottom", anchor="w", padx=18)
+        ui.heading_label(picker, "Due Date").pack(anchor="w", padx=18, pady=(10, 0))
         self.calendar = MonthCalendar(picker, on_pick=self._on_pick)
         self.calendar.pack(padx=18, pady=(4, 6))
         time_row = ctk.CTkFrame(picker, fg_color="transparent")
@@ -137,11 +133,11 @@ class StudyAssignView(BaseView):
             var = tk.BooleanVar(value=len(study.courses) == 1 or course.id in study_set.course_ids)
             box = ui.checkbox(self.course_list, course.title, var)
             box.configure(command=self._fill_students)
-            box.pack(anchor="w", pady=2)
             self.course_vars[course.id] = var
         if not study.courses:
             ui.body_label(self.course_list, "Make a course first, then assign sets to it.",
-                          muted=True).pack(anchor="w")
+                          muted=True)
+        self._fit_courses()
         self.roster, self.names, self.student_vars = {}, {}, {}
         self._fill_students()
         self._load_roster()
@@ -186,8 +182,11 @@ class StudyAssignView(BaseView):
     def _fill_students(self) -> None:
         for child in self.student_list.winfo_children():
             child.destroy()
+        # Empty frames keep their old height
+        self.student_list.pack_forget()
         if self.who_var.get() != CHOSEN:
             return
+        self.student_list.pack(fill="x", padx=(20, 0), after=self.who_row)
         # ordered dedupe: a student in two picked classes is listed once
         ids = list(dict.fromkeys(sid for cid in self.chosen_courses()
                                  for sid in self.roster.get(cid, [])))

@@ -14,7 +14,6 @@ from app.assignments import (
     format_due,
     format_grade,
     format_number,
-    grade_summary,
     parse_grade,
     submission_path,
 )
@@ -32,8 +31,10 @@ from app.services import (
     upload_submission_file,
 )
 from app.services.at_once import at_once
+from app.activity import average
 from app.views.base_view import BaseView
 from app.widgets import ui
+from app.widgets.sketch import card_face, sketch
 
 NO_FOLDER = "No folder"
 COMMENT_HEIGHT = 80
@@ -57,7 +58,7 @@ class AssignmentView(BaseView):
         titles.pack(side="left", fill="x", expand=True)
         self.title_label = ui.title_label(titles)
         self.title_label.pack(anchor="w")
-        self.due_label = ui.body_label(titles, muted=True)
+        self.due_label = ui.split_label(titles)
         self.due_label.pack(anchor="w")
 
         self.back_btn = ui.secondary_button(
@@ -65,10 +66,11 @@ class AssignmentView(BaseView):
         )
         self.back_btn.pack(side="right", anchor="n")
 
-        self.instructions_label = ui.body_label(self, wraplength=640)
-        self.instructions_label.pack(anchor="w", pady=(8, 8))
-
-        self.folder_bar = ctk.CTkFrame(self, fg_color="transparent")
+        brief = ctk.CTkFrame(self, fg_color="transparent")
+        brief.pack(fill="x", pady=(8, 8))
+        self.folder_bar = ctk.CTkFrame(brief, fg_color="transparent")
+        self.instructions_label = ui.body_label(brief, wraplength=640)
+        self.instructions_label.pack(side="left", anchor="n")
         ui.body_label(self.folder_bar, "Folder").pack(side="left", padx=(0, 8))
         self.folder_var = tk.StringVar(value=NO_FOLDER)
         self.folder_menu = ui.option_menu(
@@ -77,8 +79,21 @@ class AssignmentView(BaseView):
         self.folder_menu.pack(side="left")
         self.folder_choices: dict[str, Folder | None] = {NO_FOLDER: None}
 
+        self.tiles = ctk.CTkFrame(self, fg_color="transparent")
+        self.tile_values: dict[str, ctk.CTkLabel] = {}
+        self.tile_notes: dict[str, ctk.CTkLabel] = {}
+        for (key, note, icon), color in zip((("handed", "Handed In", "clipboard"),
+                                             ("to_score", "To Score", "cards"),
+                                             ("late", "Late", "timer"),
+                                             ("average", "Average", "star")), ui.TILE_COLORS):
+            _tile, self.tile_values[key], self.tile_notes[key] = ui.stat_tile(
+                self.tiles, icon, note, icon_color=color)
+        ui.flow(self.tiles, 145)()
+        self._short = False
+        ui.on_cramped(self, 520, self._squeeze)
+
         self.panel = ui.panel(self)
-        self.panel.pack(fill="both", expand=True, pady=(8, 0))
+        self.panel.pack(fill="both", expand=True, pady=(4, 0))
         self.panel_heading = ui.heading_label(self.panel)
         self.panel_heading.pack(anchor="w", padx=22, pady=(12, 0))
         self.panel_message = ui.body_label(self.panel, muted=True, wraplength=680)
@@ -87,12 +102,12 @@ class AssignmentView(BaseView):
         self.pencil = ui.loader(self.panel, "Opening the dropbox", small=True)
 
         self.dropbox_list = ui.scrollable(self.panel)
-        self.dropbox_list.columnconfigure(1, weight=1)
         self.download_buttons: dict[str, ctk.CTkButton] = {}
         self.grade_entries: dict[str, ctk.CTkEntry] = {}
         self.grade_buttons: dict[str, ctk.CTkButton] = {}
         self.dropbox_submissions: dict[str, Submission] = {}
         self.dropbox_student_count = 0
+        self._saving: set[str] = set()
 
         self.submit_form = ctk.CTkFrame(self.panel, fg_color="transparent")
         file_row = ctk.CTkFrame(self.submit_form, fg_color="transparent")
@@ -127,7 +142,7 @@ class AssignmentView(BaseView):
             return
         course_title = self.course.title if self.course else assignment.course_title
         self.title_label.configure(text=assignment.title)
-        late = "  (past due)" if assignment.is_past_due() else ""
+        late = "  |  Past due" if assignment.is_past_due() else ""
         self.due_label.configure(
             text=f"{course_title}  |  Due {format_due(assignment.due_at)}{late}"
         )
@@ -137,10 +152,11 @@ class AssignmentView(BaseView):
         self.dropbox_list.pack_forget()
         self.submit_form.pack_forget()
         self.folder_bar.pack_forget()
+        self._show_tiles()
         if self.is_teacher:
-            self.folder_bar.pack(anchor="w", pady=(0, 4), before=self.panel)
-            self.panel_heading.configure(text="Dropbox")
-            self.dropbox_list.pack(fill="both", expand=True, padx=14, pady=(0, 14))
+            self.folder_bar.pack(side="right", anchor="n", before=self.instructions_label)
+            self.panel_heading.configure(text="Hand-ins")
+            self.dropbox_list.pack(fill="both", expand=True, padx=(20, 10), pady=(0, 14))
             self._fill_folder_menu()
         else:
             self.panel_heading.configure(text="Your work")
@@ -149,6 +165,16 @@ class AssignmentView(BaseView):
             self._show_chosen_file()
         self._load()
 
+    # Short windows keep the list
+    def _squeeze(self, short: bool) -> None:
+        self._short = short
+        self._show_tiles()
+
+    def _show_tiles(self) -> None:
+        if self.is_teacher and not self._short:
+            self.tiles.pack(fill="x", before=self.panel)
+        else:
+            self.tiles.pack_forget()
 
     def _load(self) -> None:
         self._load_id += 1
@@ -159,6 +185,10 @@ class AssignmentView(BaseView):
         self.grade_entries = {}
         self.grade_buttons = {}
         self.dropbox_submissions = {}
+        self._saving = set()
+        for key, value in self.tile_values.items():
+            value.configure(text="–", text_color=config.COLOR_TEXT)
+        self.tile_notes["average"].configure(text="Average")
         self.pencil.hide()
         if not self.app.session or self.app.session.get("offline") or self.assignment is None:
             self.panel_message.configure(text="Log in with a real account to see submissions.")
@@ -211,9 +241,17 @@ class AssignmentView(BaseView):
         self.dropbox_submissions = dict(submissions)
         self.dropbox_student_count = len(student_ids)
         self._show_dropbox_summary()
-        for row, student_id in enumerate(student_ids):
-            self._add_dropbox_row(row, names.get(student_id, "Unknown student"),
-                                  student_id, submissions.get(student_id))
+        waiting = [i for i in student_ids if i in submissions and submissions[i].grade is None]
+        scored = [i for i in student_ids if i in submissions and i not in waiting]
+        absent = [i for i in student_ids if i not in submissions]
+        for title, ids in (("To Score", waiting), ("Scored", scored), ("Not Handed In", absent)):
+            if not ids:
+                continue
+            ctk.CTkLabel(self.dropbox_list, text=title, font=config.FONT_CARD_TITLE,
+                         text_color=config.COLOR_TEXT).pack(anchor="w", pady=(2, 4))
+            for student_id in ids:
+                self._add_dropbox_row(names.get(student_id, "Unknown student"), student_id,
+                                      submissions.get(student_id))
 
     def _show_dropbox_summary(self) -> None:
         assert self.assignment is not None
@@ -221,70 +259,114 @@ class AssignmentView(BaseView):
             self.panel_message.configure(text="No students in this course yet.")
             return
         submissions = list(self.dropbox_submissions.values())
-        text = f"{len(submissions)} of {self.dropbox_student_count} students submitted"
+        self.panel_message.configure(
+            text="Press Enter to save a score and move to the next student." if submissions
+            else "Nothing handed in yet.")
+        waiting = sum(1 for s in submissions if s.grade is None)
         late = sum(1 for s in submissions if s.is_late(self.assignment))
-        if submissions:
-            text += f", {late} late"
-            text += f". {grade_summary(submissions, self.assignment)}"
-        self.panel_message.configure(text=text)
+        self.tile_values["handed"].configure(
+            text=f"{len(submissions)}/{self.dropbox_student_count}")
+        ui.show_stat(self.tile_values["to_score"], str(waiting),
+                     text_color=config.COLOR_ACCENT if waiting else config.COLOR_TEXT_MUTED)
+        ui.show_stat(self.tile_values["late"], str(late),
+                     text_color=config.COLOR_ERROR if late else config.COLOR_TEXT_MUTED)
+        percents = [p for s in submissions if (p := s.percent(self.assignment)) is not None]
+        mean = average(percents)
+        self.tile_values["average"].configure(text=f"{mean:.1f}%" if percents else "–")
+        self.tile_notes["average"].configure(
+            text=f"Average, {min(percents):.0f}% to {max(percents):.0f}%" if len(percents) > 1
+            else "Average")
 
     def _add_dropbox_row(
-        self, row: int, name: str, student_id: str, submission: Submission | None
+        self, name: str, student_id: str, submission: Submission | None
     ) -> None:
         assert self.assignment is not None
-        ui.body_label(self.dropbox_list, name).grid(row=row * 2, column=0, sticky="w", padx=(4, 12))
-        if submission is None:
-            status, color = "Not submitted", config.COLOR_TEXT_MUTED
-        else:
-            status = f"Submitted {format_due(submission.submitted_at)}"
-            color = config.COLOR_TEXT
-            if submission.is_late(self.assignment):
-                status += "  LATE"
-                color = config.COLOR_ERROR
-            else:
-                status += "  On time"
-                color = config.COLOR_ACCENT_SOFT
-        ctk.CTkLabel(
-            self.dropbox_list, text=status, font=config.FONT_BODY, text_color=color, anchor="w"
-        ).grid(row=row * 2, column=1, sticky="w")
-
+        row = ctk.CTkFrame(self.dropbox_list, fg_color=config.COLOR_BLUE_DEEP, corner_radius=16,
+                           border_width=0, border_color=config.COLOR_BORDER)
+        card_face(row)
+        sketch(row, width=1.2)
+        row.pack(fill="x", padx=(0, 12), pady=(0, 8))
+        ui.Avatar(row, name, size=36).pack(side="left", anchor="n", padx=(16, 12), pady=(12, 16))
+        # Order matters, score keeps its room
         if submission is not None:
-            self._add_grade_controls(row * 2, name, student_id, submission)
-        if submission is not None and submission.file_path:
+            self._add_grade_controls(row, name, student_id, submission)
+        words = ctk.CTkFrame(row, fg_color="transparent")
+        words.pack(side="left", fill="x", expand=True, padx=(0, 16), pady=(8, 12))
+        ui.body_label(words, name, anchor="w", height=22).pack(anchor="w")
+        if submission is None:
+            missing = self.assignment.is_past_due()
+            status = "Missing" if missing else "Not handed in yet"
+            color = config.COLOR_ERROR if missing else config.COLOR_TEXT_MUTED
+        else:
+            late = submission.is_late(self.assignment)
+            status = (f"{submission.status(self.assignment)}{ui.SEPARATOR}"
+                      f"{format_due(submission.submitted_at)}")
+            color = config.COLOR_ERROR if late else config.COLOR_ACCENT_SOFT
+        ui.SplitLabel(words, text=status, font=config.FONT_SMALL, text_color=color,
+                      height=18).pack(anchor="w")
+        if submission is None:
+            return
+        if submission.comment:
+            comment = ui.body_label(words, f"“{submission.comment}”", muted=True, anchor="w",
+                                    wraplength=420)
+            comment.pack(anchor="w", pady=(4, 0))
+            ui.wrap_to(comment, words, 8)
+        if submission.file_path:
             button = ui.secondary_button(
-                self.dropbox_list, f"Download {submission.file_name}",
-                lambda s=submission, n=name: self._on_download(s, n),
-            )
-            button.grid(row=row * 2, column=2, sticky="e", pady=2)
+                words, f"Download {ui.clip(submission.file_name, 36)}",
+                lambda: self._on_download(submission, name), height=36)
+            button.pack(anchor="w", pady=(6, 0))
             self.download_buttons[student_id] = button
-        if submission is not None and submission.comment:
-            ui.body_label(
-                self.dropbox_list, f"“{submission.comment}”", muted=True, wraplength=520
-            ).grid(row=row * 2 + 1, column=1, columnspan=2, sticky="w", pady=(0, 6))
 
     def _add_grade_controls(
-        self, grid_row: int, name: str, student_id: str, submission: Submission
+        self, row, name: str, student_id: str, submission: Submission
     ) -> None:
         assert self.assignment is not None
-        box = ctk.CTkFrame(self.dropbox_list, fg_color="transparent")
-        box.grid(row=grid_row, column=3, sticky="e", padx=(8, 4))
-        variable = tk.StringVar(
-            value=format_number(submission.grade) if submission.grade is not None else ""
-        )
-        field = ui.entry(box, variable)
-        field.configure(width=64)
+        box = ctk.CTkFrame(row, fg_color="transparent")
+        box.pack(side="right", anchor="n", padx=(10, 16), pady=(9, 13))
+        variable = tk.StringVar(value=_grade_text(submission))
+        field = ui.entry(box, variable, width=68, justify="center")
         field.pack(side="left")
         ui.body_label(box, f"/ {format_number(self.assignment.points)}", muted=True).pack(
-            side="left", padx=(6, 8)
-        )
+            side="left", padx=(6, 10))
         button = ui.secondary_button(
-            box, "Save grade", lambda sid=student_id, n=name: self._on_grade(sid, n), width=100
-        )
+            box, "Save", lambda: self._on_grade(student_id, name), width=84, height=38)
         button.pack(side="left")
-        field.bind("<Return>", lambda _e, sid=student_id, n=name: self._on_grade(sid, n))
+        field.bind("<Return>", lambda _e: self._grade_and_next(student_id, name))
         field.variable = variable
         self.grade_entries[student_id] = field
         self.grade_buttons[student_id] = button
+        variable.trace_add("write", lambda *_: self._sync_save(student_id))
+        self._sync_save(student_id)
+
+    # Save only when changed
+    def _sync_save(self, student_id: str) -> None:
+        field, button = self.grade_entries.get(student_id), self.grade_buttons.get(student_id)
+        if field is None or button is None or student_id in self._saving:
+            return
+        saved = _grade_text(self.dropbox_submissions[student_id])
+        changed = field.variable.get().strip() != saved
+        button.configure(text="Saved" if saved and not changed else "Save")
+        ui.set_enabled(button, changed)
+
+    def _grade_and_next(self, student_id: str, name: str) -> None:
+        self._on_grade(student_id, name)
+        if ui.is_invalid(self.grade_entries[student_id]):
+            return
+        order = list(self.grade_entries)
+        after = order[order.index(student_id) + 1:]
+        if after:
+            field = self.grade_entries[after[0]]
+            field.focus_set()
+            field.select_range(0, "end")
+            self._scroll_to(field.master.master)
+
+    def _scroll_to(self, row) -> None:
+        canvas, height = self.dropbox_list._parent_canvas, self.dropbox_list.winfo_height()
+        top, bottom = row.winfo_y(), row.winfo_y() + row.winfo_height()
+        first = canvas.canvasy(0)
+        if top < first or bottom > first + canvas.winfo_height():
+            canvas.yview_moveto(max(0, bottom - canvas.winfo_height()) / max(1, height))
 
     def _on_grade(self, student_id: str, name: str) -> None:
         assignment = self.assignment
@@ -307,18 +389,24 @@ class AssignmentView(BaseView):
             return
         token = self.app.session["access_token"]
         load_id = self._load_id
+        self._saving.add(student_id)
         ui.set_enabled(button, False)
 
         def on_done(row: dict | None, error: SupabaseError | None) -> None:
             # Skip stale buttons
             if load_id != self._load_id or not button.winfo_exists():
                 return
-            ui.set_enabled(button, True)
+            self._saving.discard(student_id)
             if error is not None or row is None:
+                self._sync_save(student_id)
                 self.app.set_status(assignment_error_text(error, "grade this work"))
                 return
             saved = Submission.from_row(row)
             self.dropbox_submissions[student_id] = saved
+            # Keep anything typed since
+            if field.variable.get().strip() == text:
+                field.variable.set(_grade_text(saved))
+            self._sync_save(student_id)
             self._show_dropbox_summary()
             if saved.grade is None:
                 self.app.set_status(f"Cleared {name}'s grade")
@@ -520,6 +608,10 @@ class AssignmentView(BaseView):
         ui.set_enabled(self.submit_btn, False)
         self.app.set_status("Submitting...")
         self.app.run_in_background(work, on_done)
+
+
+def _grade_text(submission: Submission) -> str:
+    return format_number(submission.grade) if submission.grade is not None else ""
 
 
 def assignment_error_text(error: SupabaseError | None, action: str) -> str:

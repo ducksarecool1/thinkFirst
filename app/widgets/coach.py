@@ -326,7 +326,7 @@ TOURS: dict[str, list[tuple[Target, str, str]]] = {
                                                         "know."),
         (view_attr("course_list"), "Classes",
          "Tick the classes to assign it to. This also shares the set with them."),
-        (view_attr("student_list"), "Whole class or some students",
+        (view_attr("who_row"), "Whole class or some students",
          "Assign it to the whole class, or pick students for extra practice or a catch-up set."),
         (view_attr("score_entry"), "What counts as done",
          "Tick the modes students have to finish. For a practice test, set the score they need."),
@@ -355,7 +355,7 @@ TOURS: dict[str, list[tuple[Target, str, str]]] = {
         (view_attr("composer"), "Announce something",
          "Click here to write to the whole class. Students see it in this tab and in their "
          "Updates."),
-        (view_attr("left_contrast_box"), "Due soon",
+        (view_attr("left_contrast_box"), "Due Soon",
          "The next few deadlines in this course. View all opens Classwork."),
         (view_attr("plans_panel"), "Your plans",
          "Open a plan you made for this course, or start a new one."),

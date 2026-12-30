@@ -21,7 +21,7 @@ from app.views.study_common import MISSING_TABLE, engine_ready
 from app.views.study_plan_view import study_error_text
 from app.widgets import ui
 from app.widgets.composer import Composer
-from app.widgets.sketch import TabBar, card_face, sketch
+from app.widgets.sketch import SketchBar, TabBar, card_face, sketch
 
 UPCOMING, CLASSWORK, PEOPLE = "Upcoming", "Classwork", "People"
 FOLDER_ICON_SIZE = (32, 32)
@@ -63,7 +63,7 @@ class SlimTabBar(TabBar):
 class WorkRow(ctk.CTkFrame):
 
     def __init__(self, master, assignment: Assignment, icon, status: str, color: str,
-                 command) -> None:
+                 command, share: float | None = None) -> None:
         super().__init__(master, fg_color=config.COLOR_BLUE_DEEP, corner_radius=16,
                          border_width=0, border_color=config.COLOR_BORDER, cursor="hand2")
         self.command = command
@@ -74,6 +74,12 @@ class WorkRow(ctk.CTkFrame):
         self.status_label = ui.SplitLabel(self, text=status, font=config.FONT_BODY,
                                           text_color=color)
         self.status_label.pack(side="right", padx=(10, 20), pady=(0, 4))
+        parts = []
+        if share is not None:
+            bar = SketchBar(self, width=110, height=8, fg_color=config.COLOR_SURFACE_ALT)
+            bar.set(share)
+            bar.pack(side="right", pady=(0, 4))
+            parts.append(bar)
         texts = ctk.CTkFrame(self, fg_color="transparent")
         texts.pack(side="left", fill="x", expand=True, pady=(8, 12))
         title = ui.body_label(texts, ui.clip(assignment.title, 60), anchor="w", height=22)
@@ -81,7 +87,7 @@ class WorkRow(ctk.CTkFrame):
         due = ctk.CTkLabel(texts, text=f"Due {format_due(assignment.due_at)}", height=16,
                            font=config.FONT_SMALL, text_color=config.COLOR_TEXT_MUTED)
         due.pack(anchor="w")
-        for widget in (self, mark, self.status_label, texts, title, due):
+        for widget in (self, mark, self.status_label, texts, title, due, *parts):
             widget.bind("<Button-1>", lambda _e: self.invoke(), add="+")
 
     def invoke(self) -> None:
@@ -178,7 +184,7 @@ class CourseView(BaseView):
         self.left_contrast_box.pack(fill="x")
         head = ctk.CTkFrame(self.left_contrast_box, fg_color="transparent")
         head.pack(fill="x", padx=(18, 10), pady=(10, 2))
-        ctk.CTkLabel(head, text="Due soon", font=config.FONT_CARD_TITLE,
+        ctk.CTkLabel(head, text="Due Soon", font=config.FONT_CARD_TITLE,
                      text_color=config.COLOR_TEXT).pack(side="left")
         self.view_all_btn = ui.link_button(head, "View all", lambda: self.show_tab(CLASSWORK))
         self.view_all_btn.pack(side="right")
@@ -201,7 +207,7 @@ class CourseView(BaseView):
         self.plans_panel.pack(fill="x", pady=(config.PADDING, 0))
         head = ctk.CTkFrame(self.plans_panel, fg_color="transparent")
         head.pack(fill="x", padx=(18, 10), pady=(10, 2))
-        self.plans_heading = ctk.CTkLabel(head, text="Your plans", font=config.FONT_CARD_TITLE,
+        self.plans_heading = ctk.CTkLabel(head, text="Your Plans", font=config.FONT_CARD_TITLE,
                                           text_color=config.COLOR_TEXT)
         self.plans_heading.pack(side="left")
         self.new_plan_btn = ui.link_button(head, "New plan", self._on_new_plan)
@@ -230,6 +236,7 @@ class CourseView(BaseView):
 
         self.folder_list = ui.scrollable(self.contrast_box)
         self.folder_list.pack(fill="both", expand=True, padx=(20, 10), pady=(14, 14))
+        self.classwork_fill = ui.fill_under(self.folder_list, "cards", size=46)
         self._folder_base_image = Image.open(config.ASSETS_DIR / "250px-Icons8_flat_folder.svg.png")
         self.folder_color = random.choice(list(FOLDER_COLORS))
         self.foldericon = self._make_folder_icon(self.folder_color)
@@ -491,12 +498,12 @@ class CourseView(BaseView):
         if not self.plans_panel.winfo_manager() or not hasattr(self, "course"):
             return
         if self.plans_message == LOADING_PLANS:
-            self.plans_heading.configure(text="Your plans")
+            self.plans_heading.configure(text="Your Plans")
             ui.loader(self.plan_list, LOADING_PLANS, small=True).show(anchor="w")
             return
         plans = self.course_plans()
         count = f"  |  {len(plans)}" if plans else ""
-        self.plans_heading.configure(text=f"Your plans{count}")
+        self.plans_heading.configure(text=f"Your Plans{count}")
         if self.plans_message or not plans:
             ui.body_label(
                 self.plan_list, self.plans_message or "No plans for this course yet.", muted=True,
@@ -590,6 +597,11 @@ class CourseView(BaseView):
         loose = [a for a in self.assignments if a.folder_id not in known]
         self._add_assignment_rows(loose, depth=0, path="")
         self._add_folder_rows(self.course.folders, depth=0, path="")
+        if self.can_edit and self.assignments:
+            self.classwork_fill.set("cards", "Give them something to study",
+                                    [("Pick a study set to assign", self._on_assign_set)])
+        else:
+            self.classwork_fill.set("cards", "")
         self._refresh_upcoming()
         self._refresh_stats()
         self._refresh_stream()
@@ -629,12 +641,19 @@ class CourseView(BaseView):
             late = color == config.COLOR_ERROR
             row = WorkRow(self.folder_list, assignment,
                           self.late_icon if late else self.assignment_icon, text, color,
-                          lambda a=assignment: self._open_assignment(a))
+                          lambda a=assignment: self._open_assignment(a),
+                          self._hand_in_share(assignment))
             row.pack(fill="x", padx=(depth * FOLDER_INDENT, 14), pady=(0, 8))
             self.assignment_buttons[f"{path}/{assignment.title}"] = row
 
     def _count_hand_ins(self) -> None:
         self._hand_ins = activity.by_assignment(self.submissions)
+
+    def _hand_in_share(self, assignment: Assignment) -> float | None:
+        if not self.can_edit or not self._activity_ready or not self.roster:
+            return None
+        done = len(self._hand_ins.get(assignment.id, []))
+        return min(1, done / len(self.roster))
 
     # Status text and colour
     def _work_status(self, assignment: Assignment) -> tuple[str, str]:
@@ -865,6 +884,9 @@ class CourseView(BaseView):
         if ui.is_disabled(self.new_assignment_btn):
             return
         self.app.views["CreateAssignmentView"].open_for(self.course, self.selected_folder)
+
+    def _on_assign_set(self) -> None:
+        self.app.views["StudyView"].open_for("CourseView", self.can_edit, tab="Library")
 
     def _on_calendar(self) -> None:
         self.app.views["CalendarView"].open_for(

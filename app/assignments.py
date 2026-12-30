@@ -100,18 +100,6 @@ def format_grade(grade: float, points: float) -> str:
     return f"{format_number(grade)}/{format_number(points)} ({percent:.1f}%)"
 
 
-def grade_summary(submissions: list[Submission], assignment: Assignment) -> str:
-    grades = [s.grade for s in submissions if s.grade is not None]
-    if not grades:
-        return "No grades yet"
-    average = sum(grades) / len(grades)
-    return (
-        f"Graded {len(grades)} of {len(submissions)}, "
-        f"average {format_grade(round(average, 2), assignment.points)}, "
-        f"highest {format_number(max(grades))}, lowest {format_number(min(grades))}"
-    )
-
-
 def parse_timestamp(text: str) -> datetime:
     # fromisoformat only accepts a trailing Z from Python 3.11 on
     value = datetime.fromisoformat(text.replace("Z", "+00:00"))

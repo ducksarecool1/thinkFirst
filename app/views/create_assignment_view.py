@@ -26,8 +26,13 @@ class CreateAssignmentView(BaseView):
     def build(self) -> None:
         self.course: Course | None = None
 
-        self.heading_label = ui.title_label(self, "New assignment")
-        self.heading_label.pack(anchor="w")
+        header = ctk.CTkFrame(self, fg_color="transparent")
+        header.pack(fill="x", pady=(0, config.PADDING))
+        self.heading_label = ui.title_label(header, "New assignment")
+        self.heading_label.pack(side="left")
+        self.cancel_btn = ui.secondary_button(
+            header, "Back", lambda: self.app.show_view("CourseView"), width=90)
+        self.cancel_btn.pack(side="right", anchor="n")
 
         body = ctk.CTkFrame(self, fg_color="transparent")
         body.pack(fill="both", expand=True)
@@ -36,55 +41,40 @@ class CreateAssignmentView(BaseView):
 
         form = ctk.CTkFrame(body, fg_color="transparent")
         form.grid(row=0, column=0, sticky="nsew", padx=(0, config.PADDING))
-        form.columnconfigure(1, weight=1)
-        form.rowconfigure(1, weight=1)  # Spare height to instructions
-
+        ui.field_label(form, "Title").pack(anchor="w")
         self.title_var = tk.StringVar()
-        ui.body_label(form, "Title").grid(row=0, column=0, sticky="w", padx=(0, 8), pady=(0, 8))
-        self.title_entry = ui.entry(form, self.title_var)
-        self.title_entry.grid(row=0, column=1, sticky="ew", pady=(0, 8))
-
-        ui.body_label(form, "Instructions").grid(
-            row=1, column=0, sticky="nw", padx=(0, 8), pady=(0, 8)
-        )
+        self.title_entry = ui.entry(form, self.title_var, height=54, font=(config.FONT_SANS, 20))
+        self.title_entry.pack(fill="x", pady=(2, 10))
+        ui.field_label(form, "Instructions (optional)").pack(anchor="w")
         self.instructions_box = ui.textbox(form, INSTRUCTIONS_HEIGHT)
-        self.instructions_box.grid(row=1, column=1, sticky="nsew", pady=(0, 8))
+        self.instructions_box.pack(fill="both", expand=True, pady=(2, 0))
         self.instructions_box.bind("<Key>", lambda _e: ui.clear_invalid(self.instructions_box))
 
-        ui.body_label(form, "Folder").grid(row=2, column=0, sticky="w", padx=(0, 8), pady=(0, 8))
-        self.folder_var = tk.StringVar(value=NO_FOLDER)
-        self.folder_menu = ui.option_menu(form, self.folder_var, [NO_FOLDER])
-        self.folder_menu.grid(row=2, column=1, sticky="w", pady=(0, 8))
-
-        ui.body_label(form, "Due time").grid(
-            row=3, column=0, sticky="w", padx=(0, 8), pady=(0, 8)
-        )
-        self.time_var = tk.StringVar(value=DEFAULT_DUE_TIME)
-        self.time_entry = ui.entry(form, self.time_var)
-        self.time_entry.configure(width=90)
-        self.time_entry.grid(row=3, column=1, sticky="w", pady=(0, 8))
-
-        self.due_label = ui.body_label(form, muted=True)
-        self.due_label.grid(row=4, column=1, sticky="w", pady=(0, 8))
-        self.time_var.trace_add("write", lambda *_: self._update_due_label())
-
-        buttons = ctk.CTkFrame(form, fg_color="transparent")
-        buttons.grid(row=5, column=1, sticky="e")
-        self.cancel_btn = ui.secondary_button(
-            buttons, "Cancel", lambda: self.app.show_view("CourseView")
-        )
-        self.cancel_btn.pack(side="left", padx=(0, 8))
-        self.submit_btn = ui.primary_button(buttons, "Create assignment", self._on_submit)
-        self.submit_btn.pack(side="left")
-
-        self.feedback_label = ui.error_label(form, wraplength=380)
-        self.feedback_label.grid(row=6, column=0, columnspan=2, sticky="w", pady=(config.PADDING, 0))
-
+        # Deadline beside the page
         picker = ui.panel(body)
-        picker.grid(row=0, column=1, sticky="n")
-        ui.heading_label(picker, "Due date").pack(anchor="w", padx=18, pady=(12, 4))
-        self.calendar = MonthCalendar(picker, on_pick=self._on_pick_date)
-        self.calendar.pack(padx=18, pady=(0, 16))
+        picker.grid(row=0, column=1, sticky="ns")
+        self.submit_btn = ui.primary_button(picker, "Create assignment", self._on_submit, height=48)
+        self.submit_btn.pack(side="bottom", fill="x", padx=18, pady=(6, 20))
+        self.feedback_label = ui.error_label(picker, font=config.FONT_SMALL, wraplength=290)
+        self.feedback_label.pack(side="bottom", anchor="w", padx=18)
+        ui.heading_label(picker, "Due Date").pack(anchor="w", padx=18, pady=(10, 0))
+        self.calendar = MonthCalendar(picker, on_pick=self._on_pick_date, cell_size=34)
+        self.calendar.pack(padx=18, pady=(0, 2))
+        self.due_label = ui.body_label(picker, font=config.FONT_SMALL)
+        self.due_label.pack(anchor="w", padx=18)
+
+        choices = ctk.CTkFrame(picker, fg_color="transparent")
+        choices.pack(fill="x", padx=18, pady=(4, 0))
+        choices.columnconfigure(1, weight=1)
+        ui.field_label(choices, "Time").grid(row=0, column=0, sticky="w")
+        self.time_var = tk.StringVar(value=DEFAULT_DUE_TIME)
+        self.time_entry = ui.entry(choices, self.time_var, width=90)
+        self.time_entry.grid(row=1, column=0, sticky="w")
+        self.time_var.trace_add("write", lambda *_: self._update_due_label())
+        ui.field_label(choices, "Folder").grid(row=0, column=1, sticky="w", padx=(12, 0))
+        self.folder_var = tk.StringVar(value=NO_FOLDER)
+        self.folder_menu = ui.option_menu(choices, self.folder_var, [NO_FOLDER])
+        self.folder_menu.grid(row=1, column=1, sticky="ew", padx=(12, 0))
 
         self.folder_choices: dict[str, Folder | None] = {NO_FOLDER: None}
 
@@ -125,11 +115,13 @@ class CreateAssignmentView(BaseView):
     def _update_due_label(self) -> None:
         day = self.calendar.selected
         if day is None:
-            self.due_label.configure(text="Pick the due date on the calendar")
+            self.due_label.configure(text="Click the day it's due.",
+                                     text_color=config.COLOR_TEXT_MUTED)
             return
         at = parse_due_time(self.time_var.get())
         when = f"{day:%A, %B} {day.day}"
-        self.due_label.configure(text=f"Due {when}" + (f" at {at:%H:%M}" if at else ""))
+        self.due_label.configure(text=f"Due {when}" + (f" at {at:%H:%M}" if at else ""),
+                                 text_color=config.COLOR_ACCENT_SOFT)
 
     def _on_submit(self) -> None:
         if ui.is_disabled(self.submit_btn) or self.course is None:
