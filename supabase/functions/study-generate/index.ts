@@ -12,7 +12,10 @@ import { VISUALS } from "../study-engine/skills/visuals.ts";
 
 // Warning, 150 s wall limit
 const DEADLINE_MS = 140_000;
-const TRY_MS = 75_000;
+const FIRST_WORD_MS = 35_000; // Busy models queue silently
+const STALL_MS = 20_000;
+const BACKUP_MS = 30_000; // Then ask a second model too
+const SMALL_BACKUP_MS = 10_000;
 const SMALL_TRY_MS = 25_000;
 const SOURCE_LIMIT = 60_000; // Max note characters
 const HEAVY = new Set(["flashcards", "learn", "test"]);
@@ -152,10 +155,10 @@ const STRINGS = { type: "array", items: { type: "string" } };
 
 const ITEM = shape({
   term: { type: "string" },
+  explanation: { type: "string" }, // First, so it works the answer out
   definition: { type: "string" },
   answers: STRINGS,
   distractors: STRINGS,
-  explanation: { type: "string" },
   topic: { type: "string" },
   source_ref: { type: "string" },
 });
@@ -164,11 +167,11 @@ const QUESTION = shape({
   type: { type: "string", enum: QUESTION_TYPES },
   prompt: { type: "string" },
   choices: STRINGS,
+  explanation: { type: "string" },
   answer_index: { type: "integer" },
   answer_bool: { type: "boolean" },
   answer_text: { type: "string" },
   pairs: { type: "array", items: shape({ left: { type: "string" }, right: { type: "string" } }) },
-  explanation: { type: "string" },
   topic: { type: "string" },
   item_id: { type: "integer" },
 });
@@ -385,7 +388,35 @@ function openrouter(
   tries: number,
   signal: AbortSignal,
 ): Promise<Response> {
-  return chat({ name: kind, messages, schema: SCHEMAS[kind], useSchema, stream, tries, signal });
+  return chat({
+    name: kind,
+    messages,
+    schema: SCHEMAS[kind],
+    useSchema,
+    stream,
+    think: true, // Hidden thinking looks like a stall
+    effort: stream && useSchema ? "none" : "low",
+    tries,
+    signal,
+  });
+}
+
+// Abort when the reply goes quiet
+function patience(limit: number, quiet: boolean, stop: AbortSignal) {
+  const control = new AbortController();
+  const end = Date.now() + limit;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const wait = (ms: number) => {
+    clearTimeout(timer);
+    const left = Math.max(0, quiet ? Math.min(ms, end - Date.now()) : end - Date.now());
+    timer = setTimeout(() => control.abort(new Error(`quiet for ${left}ms`)), left);
+  };
+  wait(FIRST_WORD_MS);
+  return {
+    signal: AbortSignal.any([control.signal, stop]),
+    heard: () => wait(STALL_MS),
+    done: () => clearTimeout(timer),
+  };
 }
 
 async function attempt(
@@ -395,6 +426,7 @@ async function attempt(
   tries: number,
   signal: AbortSignal,
   progress: (soFar: string) => void,
+  heard: () => void,
 ): Promise<{ json: Json; model: string }> {
   let response = await openrouter(kind, messages, true, stream, tries, signal);
   // On 400, retry without schema
@@ -404,7 +436,10 @@ async function attempt(
   }
   if (!response.ok) throw new Error(`${kind} ${response.status}: ${await response.text()}`);
   if (stream) {
-    const { content, model: used, finish } = await readStream(response, progress);
+    const { content, model: used, finish } = await readStream(response, (soFar) => {
+      heard();
+      progress(soFar);
+    }, heard);
     if (finish === "length") throw new Error(`${kind} reply was cut off`);
     return { json: readJson(content), model: used };
   }
@@ -415,7 +450,9 @@ async function attempt(
   return { json: readJson(String(choice.message?.content ?? "")), model: data.model ?? "" };
 }
 
-// Ask, validate, retry once
+type Outcome = { result: Json; model: string };
+
+// First good reply wins
 async function generate(
   kind: string,
   prompt: string,
@@ -423,8 +460,49 @@ async function generate(
   emit: Emit,
   progressCounter: RegExp | null,
   total: number,
-): Promise<{ result: Json; model: string }> {
+): Promise<Outcome> {
   const started = Date.now();
+  const stop = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const ask = (first: number, show: Emit) =>
+    tryModels(kind, prompt, check, show, progressCounter, total, first, started, stop.signal);
+  const main = ask(1, emit);
+  const backup = new Promise<Outcome>((resolve, reject) => {
+    timer = setTimeout(() => {
+      timer = undefined;
+      ask(2, () => undefined).then(resolve, reject);
+    }, HEAVY.has(kind) ? BACKUP_MS : SMALL_BACKUP_MS);
+    // Nothing to back up any more
+    main.catch((error) => {
+      if (timer === undefined) return;
+      clearTimeout(timer);
+      reject(error);
+    });
+  });
+  try {
+    const outcome = await Promise.any([main, backup]);
+    emit({ stage: "checking" });
+    return outcome;
+  } catch (error) {
+    throw error instanceof AggregateError ? error.errors[0] : error;
+  } finally {
+    clearTimeout(timer);
+    stop.abort(new Error("another model answered first"));
+  }
+}
+
+// Ask, validate, retry on another model
+async function tryModels(
+  kind: string,
+  prompt: string,
+  check: (json: Json) => Json,
+  emit: Emit,
+  progressCounter: RegExp | null,
+  total: number,
+  first: number,
+  started: number,
+  stop: AbortSignal,
+): Promise<Outcome> {
   const messages: Json[] = [
     { role: "system", content: systemPrompt(kind) },
     { role: "user", content: prompt },
@@ -444,18 +522,21 @@ async function generate(
       emit({ stage: "writing", done, total });
     }
   };
-  for (let tries = 1; ; tries++) {
+  for (let tries = first; ; tries++) {
     const left = DEADLINE_MS - (Date.now() - started);
-    const limit = Math.min(heavy ? TRY_MS : SMALL_TRY_MS, left);
+    const watch = patience(heavy ? left : Math.min(SMALL_TRY_MS, left), heavy, stop);
+    const began = Date.now();
     try {
       const { json, model: used } = await attempt(
-        kind, messages, heavy, tries, AbortSignal.timeout(limit), progress,
+        kind, messages, heavy, tries, watch.signal, progress, watch.heard,
       );
-      emit({ stage: "checking" });
-      return { result: check(json), model: used };
+      const result = check(json);
+      console.log(`study-generate ${kind} ${used} ${Date.now() - began}ms try ${tries}`);
+      return { result, model: used };
     } catch (error) {
+      if (stop.aborted) throw error;
       console.error(`study-generate ${kind} try ${tries}`, error);
-      if (error instanceof KeyProblem || tries >= 2 || DEADLINE_MS - (Date.now() - started) < 15_000) throw error;
+      if (error instanceof KeyProblem || tries >= first + 1 || DEADLINE_MS - (Date.now() - started) < 15_000) throw error;
       emit({ stage: "retrying" });
       writing = false;
       lastDone = -1;
@@ -464,6 +545,8 @@ async function generate(
         content: "Your last reply could not be used (it wasn't valid JSON for the schema, or " +
           "had too few usable entries). Reply again with the complete JSON object only.",
       });
+    } finally {
+      watch.done();
     }
   }
 }

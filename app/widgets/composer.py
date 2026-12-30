@@ -16,7 +16,7 @@ class Composer(ctk.CTkFrame):
         super().__init__(master, fg_color=config.COLOR_BLUE_DEEP, corner_radius=18,
                          border_width=0, border_color=config.COLOR_BORDER)
         card_face(self)
-        sketch(self, width=1.4, hover=True, hover_color=config.COLOR_ACCENT)
+        sketch(self, width=1.4, hover=True, hover_color=config.COLOR_PURPLE)
         self.is_open = False
         self.reason = ""
 

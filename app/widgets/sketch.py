@@ -1158,7 +1158,7 @@ class SketchToggle(Drawable):
         on = bool(getattr(self.widget, "_check_state", False))
         disabled = getattr(self.widget, "_state", "normal") == tk.DISABLED
         base = self.color if on else config.COLOR_BORDER
-        color = mix(base, config.COLOR_ACCENT_SOFT if on else config.COLOR_ACCENT, self.hover_amount)
+        color = mix(base, config.COLOR_ACCENT_SOFT if on else config.COLOR_PURPLE, self.hover_amount)
         if disabled:
             color = mix(color, background_of(self.widget.master), 0.55)
         amplitude = self.amplitude(0.6 * scale)

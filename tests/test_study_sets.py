@@ -395,7 +395,7 @@ class TestTheKeyStaysOnTheServer(unittest.TestCase):
     def test_requests_cap_the_reply_and_the_reasoning(self) -> None:
         shared = (ROOT / "supabase/functions/study-engine/openrouter.ts").read_text(encoding="utf-8")
         self.assertIn("max_tokens: MAX_TOKENS", shared)
-        self.assertIn('reasoning: { effort: "low", exclude: !request.think }', shared)
+        self.assertIn('reasoning: { effort: request.effort ?? "low", exclude: !request.think }', shared)
 
 
 if __name__ == "__main__":

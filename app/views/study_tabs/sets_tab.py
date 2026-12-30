@@ -20,9 +20,9 @@ STATUS_COLORS = {
 LIBRARY_CARD_HEIGHT = 150
 JUMP_LIMIT = 4
 LIBRARY_FILTERS = ("All", "Mine", "From classes", "To review")
-# Deep teal under white text
-FILTER_ON = "#17676a"
-FILTER_ON_HOVER = "#1f7c7f"
+# Deep indigo under white text
+FILTER_ON = "#3b4d85"
+FILTER_ON_HOVER = "#475b99"
 CREATE_TILES = (
     ("notes", "letters", "Write notes", "Type or paste, get cards"),
     ("file", "upload", "Upload a file", ".md, .pdf, .docx or .txt"),
@@ -51,11 +51,12 @@ class SetsTab:
         tiles.pack(fill="x", pady=(0, 12))
         self.tile_values: dict[str, ctk.CTkLabel] = {}
         self.tile_notes: dict[str, ctk.CTkLabel] = {}
-        for key, label, icon in (("streak", "day streak", "bolt"),
-                                 ("due", "due for review", "review"),
-                                 ("mastery", "terms mastered", "star"),
-                                 ("assigned", "assignments open", "clipboard")):
-            tile, value, note = ui.stat_tile(tiles, icon, label, hover=key == "due")
+        numbers = (("streak", "Day Streak", "bolt"), ("due", "Due for Review", "review"),
+                   ("mastery", "Terms Mastered", "star"),
+                   ("assigned", "Assignments Open", "clipboard"))
+        for (key, label, icon), color in zip(numbers, ui.TILE_COLORS):
+            tile, value, note = ui.stat_tile(tiles, icon, label, icon_color=color,
+                                             hover=key == "due")
             self.tile_values[key] = value
             self.tile_notes[key] = note
             if key == "due":
@@ -72,8 +73,9 @@ class SetsTab:
         self.create_heading = self._section(self.sets_body, "Create from")
         self.create_row = ctk.CTkFrame(self.sets_body, fg_color="transparent")
         self.create_tiles: dict[str, ctk.CTkFrame] = {}
-        for source, mark, title, hint in CREATE_TILES:
-            self.create_tiles[source] = self._create_tile(self.create_row, source, mark, title, hint)
+        for (source, mark, title, hint), color in zip(CREATE_TILES, ui.TILE_COLORS):
+            self.create_tiles[source] = self._create_tile(self.create_row, source, mark, title,
+                                                          hint, color)
         ui.flow(self.create_row, 250)()
 
         self.jump_heading = self._section(self.sets_body, "Jump back in")
@@ -121,9 +123,9 @@ class SetsTab:
             chip = ctk.CTkButton(
                 self.filter_switch, text=name, height=30, width=20, corner_radius=15,
                 font=config.FONT_SMALL, text_color=config.COLOR_TEXT, border_width=0,
-                fg_color=config.COLOR_BLUE_DEEP, hover_color=config.COLOR_BLUE_HOVER,
+                fg_color=config.COLOR_BLUE_DEEP, hover_color=config.COLOR_PURPLE_HOVER,
                 command=lambda n=name: self.filter_var.set(n))
-            sketch(chip, width=1.2, hover=True, hover_color=config.COLOR_ACCENT)
+            sketch(chip, width=1.2, hover=True, hover_color=config.COLOR_PURPLE)
             chip.pack(side="left", padx=(0, 6))
             self.filter_chips[name] = chip
         self.filter_var.trace_add("write", lambda *_a: self._on_filter())
@@ -175,17 +177,18 @@ class SetsTab:
     def _section(self, master, text: str) -> ui.SplitLabel:
         return ui.split_label(master, text, muted=False, font=config.FONT_CARD_TITLE)
 
-    def _create_tile(self, master, source: str, mark: str, title: str, hint: str) -> ctk.CTkFrame:
-        tile = ctk.CTkFrame(master, fg_color=config.COLOR_BLUE, corner_radius=16,
-                            border_width=0, border_color=config.COLOR_BORDER, cursor="hand2")
+    def _create_tile(self, master, source: str, mark: str, title: str, hint: str,
+                     color: str) -> ctk.CTkFrame:
+        tile = ctk.CTkFrame(master, fg_color=config.COLOR_BLUE, corner_radius=16, border_width=0,
+                            border_color=ui.quiet_edge(color), cursor="hand2")
         card_face(tile)
-        sketch(tile, width=1.2, hover=True, hover_color=config.COLOR_ACCENT)
+        sketch(tile, width=1.2, hover=True, hover_color=config.COLOR_PURPLE)
         # Inked icon badge
         badge = ctk.CTkFrame(tile, width=46, height=46, corner_radius=14,
                              fg_color=config.COLOR_BLUE_DEEP)
         badge.pack(side="left", padx=(14, 10), pady=12)
         badge.pack_propagate(False)
-        mark_icon = SketchIcon(badge, mark, size=28, color=config.COLOR_ACCENT, width=2.2)
+        mark_icon = SketchIcon(badge, mark, size=28, color=color, width=2.2)
         mark_icon.place(relx=0.5, rely=0.5, anchor="center")
         words = ctk.CTkFrame(tile, fg_color="transparent")
         words.pack(side="left", fill="x", expand=True, padx=(0, 14), pady=10)
@@ -261,23 +264,23 @@ class SetsTab:
                             if assignment_status(a, self.submission_for(a.id), now) != "complete"]
         ui.show_stat(self.tile_values["streak"], str(streak))
         self.tile_notes["streak"].configure(
-            text="day streak" if streak != 1 else "day streak, keep it going")
+            text="Day Streak" if streak != 1 else "Day Streak, keep it going")
         ui.show_stat(self.tile_values["due"], str(len(due)),
-                     text_color=config.COLOR_ACCENT if due else config.COLOR_TEXT_MUTED)
+                     text_color=config.COLOR_PURPLE if due else config.COLOR_TEXT_MUTED)
         ui.show_stat(self.tile_values["mastery"],
                      f"{round(100 * mastered / total)}%" if total else "–")
-        self.tile_notes["mastery"].configure(text=f"{mastered} of {total} terms mastered"
-                                             if total else "terms mastered")
+        self.tile_notes["mastery"].configure(text=f"{mastered} of {total} Terms Mastered"
+                                             if total else "Terms Mastered")
         if self.is_teacher:
             ui.show_stat(self.tile_values["assigned"], str(len(self.study_assignments)))
-            self.tile_notes["assigned"].configure(text="assignments made")
+            self.tile_notes["assigned"].configure(text="Assignments Made")
         else:
             ui.show_stat(
                 self.tile_values["assigned"], str(len(open_assignments)),
                 text_color=config.COLOR_ERROR if any(
                     assignment_status(a, self.submission_for(a.id), now) == "overdue"
                     for a in open_assignments) else config.COLOR_ACCENT)
-            self.tile_notes["assigned"].configure(text="assignments to finish")
+            self.tile_notes["assigned"].configure(text="Assignments to Finish")
 
         hour = datetime.now().hour
         part = "morning" if hour < 12 else "afternoon" if hour < 18 else "evening"
@@ -331,7 +334,7 @@ class SetsTab:
             "Pick a set to assign" if self.is_teacher else
             "No other assignments" if still or not self.study_assignments else
             "Every assignment is done",
-            [library] if self.is_teacher else [library, ("Review due cards", self.review_due)])
+            [library] if self.is_teacher else [library, ("Review your cards", self.review_due)])
         if not self.study_assignments:
             self.assigned_note.configure(text="Nothing assigned yet." if not self.is_teacher else
                                          "Assign a set from its page to see it here.")
@@ -364,9 +367,9 @@ class SetsTab:
 
     def _home_plan_card(self, master, plan) -> ctk.CTkFrame:
         card = ctk.CTkFrame(master, fg_color=config.COLOR_BLUE_MID, corner_radius=16,
-                            border_width=0, border_color=config.COLOR_BORDER, cursor="hand2")
+                            border_width=0, border_color=config.COLOR_PURPLE_EDGE, cursor="hand2")
         card_face(card)
-        sketch(card, width=1.2, hover=True, hover_color=config.COLOR_ACCENT)
+        sketch(card, width=1.2, hover=True, hover_color=config.COLOR_PURPLE)
         total = len(plan.sessions)
         done = len(plan.done_sessions & set(range(total)))
         left = plan.days_left()
@@ -414,7 +417,7 @@ class SetsTab:
         card = ctk.CTkFrame(master, fg_color=config.COLOR_BLUE_LIGHT, corner_radius=16,
                             border_width=0, border_color=config.COLOR_BORDER, cursor="hand2")
         card_face(card)
-        sketch(card, width=1.2, hover=True, hover_color=config.COLOR_ACCENT)
+        sketch(card, width=1.2, hover=True, hover_color=config.COLOR_PURPLE)
         share = set_mastery(study_set, self.item_progress)
         due = sum(1 for p in self.item_progress if p.set_id == study_set.id and p.is_due(now))
         widgets = [
@@ -474,7 +477,7 @@ class SetsTab:
         if not mine and not shared:
             self.library_note.configure(
                 text=f"No sets match \"{typed}\"." if query else
-                "Nothing here yet." if chosen != "To review" else "Nothing due for review.")
+                "Nothing here yet." if chosen != "To review" else "No cards to review yet.")
             self.library_note.pack(anchor="w", pady=(6, 10))
             return
         both = bool(mine) and bool(shared)
@@ -490,14 +493,16 @@ class SetsTab:
             self._flow_library[grid]()
 
     def _set_card(self, master, study_set: StudySet, now: datetime) -> ctk.CTkFrame:
+        mine = study_set.owned_by(self._user_id())
         card = ctk.CTkFrame(master, height=LIBRARY_CARD_HEIGHT, fg_color=config.COLOR_BLUE,
-                            corner_radius=16, border_width=0, border_color=config.COLOR_BORDER,
+                            corner_radius=16, border_width=0,
+                            border_color=config.COLOR_BORDER if mine else config.COLOR_PURPLE_EDGE,
                             cursor="hand2")
         card_face(card)
-        sketch(card, width=1.2, hover=True, hover_color=config.COLOR_ACCENT)
+        sketch(card, width=1.2, hover=True, hover_color=config.COLOR_PURPLE)
         card.pack_propagate(False)
         due = sum(1 for p in self.item_progress if p.set_id == study_set.id and p.is_due(now))
-        owner = "You" if study_set.owned_by(self._user_id()) else "Shared"
+        owner = "You" if mine else "Shared"
         kind = SOURCE_KINDS.get(study_set.source_kind, "")
         tag = ctk.CTkLabel(card, text=f" {kind.upper()} " if kind else "", height=18,
                            corner_radius=6, fg_color=config.COLOR_BLUE_DEEP if kind else "transparent",
@@ -520,7 +525,8 @@ class SetsTab:
         bar.set(share)
         bar.pack(side="bottom", fill="x", padx=16, pady=(0, 14))
         caption = ui.SplitLabel(
-            card, text=f"{share * 100:.0f}% mastered" + (f"  |  {due} due" if due else ""),
+            card, text=f"{due} to review  |  {share * 100:.0f}%" if due
+            else f"{share * 100:.0f}% mastered",
             font=config.FONT_SMALL, anchor="w", height=16,
             text_color=config.COLOR_ACCENT_SOFT if due else config.COLOR_TEXT_MUTED)
         caption.pack(side="bottom", anchor="w", padx=16, pady=(0, 4))
@@ -536,7 +542,7 @@ class SetsTab:
                            corner_radius=14, border_width=0, border_color=STATUS_COLORS[status],
                            cursor="hand2")
         card_face(row)
-        sketch(row, width=1.3, hover=True, hover_color=config.COLOR_ACCENT)
+        sketch(row, width=1.3, hover=True, hover_color=config.COLOR_PURPLE)
         row.pack(fill="x", pady=4)
         # Order matters, chip keeps its width
         chip_text = "Results →" if self.is_teacher else ASSIGNMENT_STATUSES[status]
@@ -577,7 +583,7 @@ class SetsTab:
         now = datetime.now().astimezone()
         counts = Counter(p.set_id for p in due_for_review(self.item_progress, now))
         if not counts:
-            self.app.set_status("Nothing due for review right now.")
+            self.app.set_status("No cards to review right now.")
             return
         set_id = counts.most_common(1)[0][0]
         study_set = next((s for s in self.study_sets if s.id == set_id), None)

@@ -353,7 +353,7 @@ class CreateStudySetView(BaseView):
         def event(e: dict) -> None:
             if job == self._job:
                 stage, detail, share = stage_detail(e)
-                if stage == "writing" and detail:
+                if stage == "writing" and share is not None:
                     detail = f"{detail} terms"
                 self.loader.set_stage(stage, detail, share)
 

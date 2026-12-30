@@ -51,7 +51,7 @@ class FocusTab:
         self.up_next_list._parent_frame.pack(fill="both", expand=True, padx=8, pady=(4, 12))
         self.up_next_fill = ui.fill_under(
             self.up_next_list, "timer", "Pick something to work on",
-            [("Review due cards", self.review_due),
+            [("Review your cards", self.review_due),
              ("Open your plans", lambda: self.show_tab("Plans"))])
         self.up_next_buttons: dict[str, ctk.CTkFrame] = {}
         self.assigned_icon = ui.assignment_icon((24, 28))

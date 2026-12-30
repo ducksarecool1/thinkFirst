@@ -109,5 +109,5 @@ def stage_detail(event: dict) -> tuple[str, str, float | None]:
         done, total = int(event.get("done") or 0), int(event["total"])
         return stage, f"{done} of {total}", done / total
     if stage == "retrying":
-        return "checking", "Trying again for a better result", None
+        return "writing", "Trying again for a better result", None
     return stage, "", None

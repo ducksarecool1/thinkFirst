@@ -38,7 +38,7 @@ class NoteCard(ctk.CTkFrame):
         color = NOTE_COLORS[note.color]
         super().__init__(master, fg_color=color, corner_radius=16, width=CARD_WIDTH,
                          border_width=0, border_color=mix(color, config.COLOR_LINE, 0.35))
-        sketch(self, width=1.3, hover=True, hover_color=config.COLOR_ACCENT_SOFT)
+        sketch(self, width=1.3, hover=True, hover_color=config.COLOR_PURPLE)
         self.color = color
         inner_pad = 12
 

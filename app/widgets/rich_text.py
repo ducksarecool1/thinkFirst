@@ -719,7 +719,7 @@ class FormatBar(ctk.CTkFrame):
     def _button(self, name: str, text: str, command, font=config.FONT_SMALL) -> None:
         button = ctk.CTkButton(
             self, text=text, font=font, height=34, width=36, corner_radius=10,
-            fg_color="transparent", hover_color=config.COLOR_BLUE_HOVER,
+            fg_color="transparent", hover_color=config.COLOR_PURPLE_HOVER,
             text_color=config.COLOR_TEXT, command=lambda: self._run(command))
         button.pack(side="left", padx=(0, 3))
         self.buttons[name] = button

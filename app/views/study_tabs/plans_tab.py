@@ -56,7 +56,7 @@ class PlansTab:
                             corner_radius=config.RADIUS_CARD, border_width=0,
                             border_color=config.COLOR_BORDER, cursor="hand2")
         card_face(card)
-        sketch(card, width=1.4, hover=True, hover_color=config.COLOR_ACCENT)
+        sketch(card, width=1.4, hover=True, hover_color=config.COLOR_PURPLE)
         card.pack_propagate(False)
         left = plan.days_left()
         tone = config.COLOR_ERROR if left < 0 else (

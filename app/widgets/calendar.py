@@ -62,7 +62,7 @@ class MonthCalendar(ctk.CTkFrame):
             text_color=config.COLOR_TEXT, border_width=0, border_color=config.COLOR_BORDER,
             corner_radius=10,
         )
-        sketch(button, width=1.3, hover=True, hover_color=config.COLOR_ACCENT_SOFT)
+        sketch(button, width=1.3, hover=True, hover_color=config.COLOR_PURPLE)
         return button
 
     def show_month(self, year: int, month: int) -> None:

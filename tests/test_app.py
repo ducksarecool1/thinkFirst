@@ -19,7 +19,10 @@ from app.courses import MAX_TITLE_LENGTH, Course
 from app.services import SupabaseError, supabase_client
 from app.services.at_once import at_once
 from app.study_sets import ItemProgress
+from app.views.study_common import stage_detail
 from app.widgets import sketch as sketch_module, ui
+from app.widgets.coach import TOURS
+from app.widgets.cross_off import CrossOff
 from app.widgets.sketch import SketchSwitch
 
 ACCOUNTS = {
@@ -654,6 +657,12 @@ def run_now(work, on_done):
         on_done(None, exc)
         return
     on_done(result, None)
+
+
+def _all_children(widget):
+    for child in widget.winfo_children():
+        yield child
+        yield from _all_children(child)
 
 
 class TestApplication(unittest.TestCase):
@@ -2086,6 +2095,34 @@ class TestApplication(unittest.TestCase):
         study.set_session_done(plan, 0, True)
         self.assertIn(0, plan.done_sessions)
         self.assertEqual(PROGRESS_SAVED[-1][1]["done"], [0])
+
+    def test_ticking_a_session_crosses_it_off(self) -> None:
+        _dashboard, study = self._open_study()
+        self._make_plan(study, days=1)
+        self.app.views["StudyPlanView"].back_btn.invoke()
+        plan = study.plans[0]
+        study.session_boxes[(plan.id, 0)].toggle()
+        self.assertEqual(PROGRESS_SAVED[-1][1]["done"], [0])
+
+        def crossed() -> list[float]:
+            return [w.share for w in _all_children(study.side_list) if isinstance(w, CrossOff)]
+
+        end = time.monotonic() + 5
+        while crossed().count(1.0) != 1 and time.monotonic() < end:
+            self.app.update()
+            time.sleep(0.01)
+        self.assertEqual(crossed().count(1.0), 1)
+        study.session_boxes[(plan.id, 0)].toggle()
+        self.assertEqual(PROGRESS_SAVED[-1][1]["done"], [])
+
+    def test_sign_up_tour_never_promises_a_code(self) -> None:
+        for screen in ("HomeView:login", "SignUpView"):
+            words = " ".join(step[2] for step in TOURS[screen]).lower()
+            self.assertNotIn("code", words)
+            self.assertNotIn("inbox", words)
+
+    def test_retrying_stays_on_the_writing_step(self) -> None:
+        self.assertEqual(stage_detail({"stage": "retrying"})[0], "writing")
 
     def test_study_plans_load_from_the_server(self) -> None:
         dashboard, study = self._open_study()

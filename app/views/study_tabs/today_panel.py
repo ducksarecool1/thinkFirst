@@ -3,7 +3,7 @@ from datetime import date, datetime, timedelta
 
 import customtkinter as ctk
 
-from app import config
+from app import config, settings
 from app.assignments import Assignment, Submission, format_time
 from app.courses import Course
 from app.mathtext import plain
@@ -11,12 +11,14 @@ from app.notes import format_reminder, upcoming_reminders
 from app.study import StudyPlan, missed_sessions, sessions_between
 from app.study_sets import due_for_review, study_streak
 from app.widgets import ui
+from app.widgets.cross_off import CrossOff
 from app.widgets.sketch import sketch_toggle
 
 SIDE_WIDTH = 270
 SIDE_REVIEW_SETS = 4
 UP_NEXT_LIMIT = 8
 SIDE_REMINDERS = 3
+CROSSED_MS = 450  # Hold before the list refills
 
 
 # Open work, late first
@@ -67,17 +69,21 @@ class TodayPanel:
             ctk.CTkLabel(self.side_list, text=title, font=config.FONT_CARD_TITLE,
                          text_color=color, anchor="w").pack(anchor="w", padx=6, pady=(6, 0))
 
-        section("Due for review")
+        section("Due for Review")
         now = datetime.now().astimezone()
         waiting = Counter(p.set_id for p in due_for_review(self.item_progress, now))
         by_id = {s.id: s for s in self.study_sets}
         shown = [(by_id[i], n) for i, n in waiting.most_common() if i in by_id]
         if not shown:
-            ui.body_label(self.side_list, "All caught up. Your cards come back here when they're"
-                                          " due." if self.study_sets else
+            ui.body_label(self.side_list, "All caught up. Cards come back here when it's time to"
+                                          " see them again." if self.study_sets else
                           "Make a study set and the cards to review show up here.",
                           muted=True, font=config.FONT_SMALL, wraplength=SIDE_WIDTH - 50).pack(
                 anchor="w", padx=8)
+        else:
+            ui.body_label(self.side_list, "It's time to see these cards again, before you forget "
+                                          "them.", muted=True, font=config.FONT_SMALL,
+                          wraplength=SIDE_WIDTH - 50).pack(anchor="w", padx=8)
         for study_set, count in shown[:SIDE_REVIEW_SETS]:
             row = ctk.CTkFrame(self.side_list, fg_color="transparent", corner_radius=10,
                                cursor="hand2")
@@ -95,7 +101,7 @@ class TodayPanel:
                 widget.bind("<Button-1>", lambda _e, s=study_set: self.open_set(s, "flashcards"),
                             add="+")
 
-        section("Study sessions")
+        section("Study Sessions")
         todays = sessions_between(self.plans, today, today)
         if not todays:
             ui.body_label(self.side_list, "Nothing planned today." if self.plans
@@ -106,7 +112,7 @@ class TodayPanel:
             self._session_row(event)
         missed = missed_sessions(self.plans, today)[:4]
         if missed:
-            section("Catch up", config.COLOR_ERROR)
+            section("Catch Up", config.COLOR_ERROR)
             for event in missed:
                 self._session_row(event, with_date=True)
 
@@ -141,17 +147,16 @@ class TodayPanel:
             corner_radius=6, border_width=2, fg_color=config.COLOR_ACCENT,
             hover_color=config.COLOR_ACCENT_SOFT, border_color=config.COLOR_BORDER,
             checkmark_color=config.COLOR_ON_ACCENT,
-            command=lambda: self.set_session_done(plan, index, var.get()),
+            command=lambda: self._tick_session(plan, index, var.get(), title),
         )
         sketch_toggle(box)
         box.pack(side="left", anchor="n", padx=(4, 6), pady=2)
         texts = ctk.CTkFrame(row, fg_color="transparent", cursor="hand2")
         texts.pack(side="left", fill="x", expand=True)
         when = f"{session.day:%a %b} {session.day.day}  |  " if with_date else ""
+        title = CrossOff(texts, plain(session.title), SIDE_WIDTH - 90, done=var.get())
         labels = [
-            ctk.CTkLabel(texts, text=plain(session.title), font=config.FONT_BODY, anchor="w",
-                         justify="left", text_color=config.COLOR_TEXT, height=20,
-                         wraplength=SIDE_WIDTH - 90),
+            title,
             ui.SplitLabel(texts, text=f"{when}{plan.title}  |  {plan.minutes} min",
                          font=config.FONT_SMALL, anchor="w", text_color=config.COLOR_ACCENT_SOFT,
                          height=16),
@@ -162,13 +167,27 @@ class TodayPanel:
             widget.bind("<Button-1>", lambda _e: self.open_plan(plan, level=index), add="+")
         self.session_boxes[(plan.id, index)] = box
 
-    def set_session_done(self, plan: StudyPlan, index: int, done: bool) -> None:
+    # Save first, then cross it off
+    def _tick_session(self, plan: StudyPlan, index: int, done: bool, title: CrossOff) -> None:
+        self._save_session(plan, index, done)
+        if done and settings.current.animations:
+            title.cross(lambda: self.after(CROSSED_MS, self._refill_sessions))
+        else:
+            self._refill_sessions()
+
+    def _save_session(self, plan: StudyPlan, index: int, done: bool) -> None:
         plan_view = self.app.views["StudyPlanView"]
         plan_view.plan = plan
         plan.set_session_done(index, done)
         plan_view.save_progress()
+
+    def _refill_sessions(self) -> None:
         self._fill_side()
         self._fill_plans()
+
+    def set_session_done(self, plan: StudyPlan, index: int, done: bool) -> None:
+        self._save_session(plan, index, done)
+        self._refill_sessions()
 
     def _fill_up_next(self, message: str) -> None:
         for child in self.up_next_list.winfo_children():

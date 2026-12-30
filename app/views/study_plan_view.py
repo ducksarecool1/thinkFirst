@@ -294,7 +294,7 @@ class StudyPlanView(BaseView):
             row = ctk.CTkFrame(self.free_rows, fg_color=config.COLOR_BLUE, corner_radius=14,
                                height=self.free_row_height, cursor="hand2")
             card_face(row)
-            sketch(row, width=1.2, hover=True, hover_color=config.COLOR_ACCENT)
+            sketch(row, width=1.2, hover=True, hover_color=config.COLOR_PURPLE)
             row.pack(fill="x", pady=3)
             row.pack_propagate(False)
             mark = ui.icon_mark(row, MODE_MARKS[name], size=20, color=config.COLOR_ACCENT)

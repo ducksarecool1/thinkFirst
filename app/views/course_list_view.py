@@ -83,8 +83,8 @@ class CourseListView(BaseView):
         tiles = ctk.CTkFrame(self.main, fg_color="transparent")
         tiles.pack(fill="x", padx=24, pady=(14, 4))
         self.stat_values: dict[str, ctk.CTkLabel] = {}
-        for key, note, icon in self.stat_cards():
-            tile, value, _note = ui.stat_tile(tiles, icon, note,
+        for (key, note, icon), color in zip(self.stat_cards(), ui.TILE_COLORS):
+            tile, value, _note = ui.stat_tile(tiles, icon, note, icon_color=color,
                                               command=lambda k=key: self._open_stat(k))
             self.stat_values[key] = value
         ui.flow(tiles, 140)()
@@ -535,7 +535,7 @@ class CourseListView(BaseView):
             border_width=0, border_color=color,
         )
         sketch(bubble, width=2.0, tail=BUBBLE_TAIL, tail_right=mine, color=color, hover=True,
-               hover_color=config.COLOR_ACCENT)
+               hover_color=config.COLOR_PURPLE)
         bubble.pack(fill="x", anchor="w", padx=(60, 0) if mine else (0, 60), pady=(0, 8))
         clickable = [bubble]
         top_pad = 18

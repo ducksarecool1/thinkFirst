@@ -35,7 +35,7 @@ class NavRail(ctk.CTkFrame):
                            height=44, width=RAIL_WIDTH - 16)
         row.pack(anchor="w", padx=(4, 0), pady=2)
         row.pack_propagate(False)
-        sketch(row, width=1.3, hover=True, hover_color=config.COLOR_BORDER,
+        sketch(row, width=1.3, hover=True, hover_color=config.COLOR_PURPLE,
                color=lambda i=index, r=row: (config.COLOR_ACCENT if self.selected == i
                                              else background_of(r.master)))
         mark = ui.icon_mark(row, icon, size=20, color=config.COLOR_TEXT_MUTED)

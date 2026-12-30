@@ -294,7 +294,7 @@ class StudySetView(BaseView):
         def event(e: dict) -> None:
             if job == self._test_job:
                 stage, detail, share = stage_detail(e)
-                if stage == "writing" and detail:
+                if stage == "writing" and share is not None:
                     detail = f"{detail} questions"
                 self.test_loader.set_stage(stage, detail, share)
 
@@ -536,14 +536,14 @@ class StudySetView(BaseView):
     def _term_row(self, item: StudyItem) -> None:
         # One capsule per term
         row = ctk.CTkFrame(self.terms_list, fg_color=config.COLOR_BLUE, corner_radius=14)
-        sketch(row, width=1.2, hover=True, hover_color=config.COLOR_ACCENT)
+        sketch(row, width=1.2, hover=True, hover_color=config.COLOR_PURPLE)
         row.pack(fill="x", pady=5, padx=(2, 6))
         p = self.progress.get(item.id)
         top = ctk.CTkFrame(row, fg_color="transparent")
         top.pack(fill="x", padx=8, pady=(8, 0))
         star = ctk.CTkButton(top, text="★" if p and p.starred else "☆", width=24, height=22,
                              font=(config.FONT_SANS, 15), fg_color="transparent",
-                             hover_color=config.COLOR_BLUE_HOVER, corner_radius=8,
+                             hover_color=config.COLOR_PURPLE_HOVER, corner_radius=8,
                              text_color=config.COLOR_ACCENT if p and p.starred
                              else config.COLOR_TEXT_MUTED,
                              command=lambda i=item: self.toggle_star(i))

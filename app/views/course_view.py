@@ -68,7 +68,7 @@ class WorkRow(ctk.CTkFrame):
                          border_width=0, border_color=config.COLOR_BORDER, cursor="hand2")
         self.command = command
         card_face(self)
-        sketch(self, width=1.3, hover=True, hover_color=config.COLOR_ACCENT)
+        sketch(self, width=1.3, hover=True, hover_color=config.COLOR_PURPLE)
         mark = ctk.CTkLabel(self, text="", image=icon)
         mark.pack(side="left", padx=(16, 12), pady=(10, 14))
         self.status_label = ui.SplitLabel(self, text=status, font=config.FONT_BODY,
@@ -513,7 +513,7 @@ class CourseView(BaseView):
     def _plan_row(self, plan: StudyPlan) -> ctk.CTkFrame:
         row = ctk.CTkFrame(self.plan_list, fg_color=config.COLOR_BLUE_MID, corner_radius=12,
                            border_width=0, border_color=config.COLOR_BORDER, cursor="hand2")
-        sketch(row, width=1.2, hover=True, hover_color=config.COLOR_ACCENT)
+        sketch(row, width=1.2, hover=True, hover_color=config.COLOR_PURPLE)
         row.pack(fill="x", pady=(0, 5))
         title = ctk.CTkLabel(row, text=ui.clip(plan.title, 24), font=config.FONT_BODY, anchor="w",
                              text_color=config.COLOR_TEXT, height=20)
@@ -732,7 +732,7 @@ class CourseView(BaseView):
         card = ctk.CTkFrame(self.stream_list, fg_color=config.COLOR_BLUE_DEEP, corner_radius=18,
                             border_width=0, border_color=config.COLOR_BORDER)
         card_face(card)
-        sketch(card, width=1.4, hover=assignment is not None, hover_color=config.COLOR_ACCENT)
+        sketch(card, width=1.4, hover=assignment is not None, hover_color=config.COLOR_PURPLE)
         card.pack(fill="x", padx=(0, 14), pady=(0, 10))
         head = ctk.CTkFrame(card, fg_color="transparent")
         head.pack(fill="x", padx=18, pady=(12, 0 if post else 16))

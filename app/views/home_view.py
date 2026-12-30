@@ -37,7 +37,7 @@ class RoleCard(ctk.CTkFrame):
         self.grid_propagate(False)
         self.command = command
         self.icon = icon
-        self.border = sketch(self, width=1.4, hover_color=config.COLOR_ACCENT)
+        self.border = sketch(self, width=1.4, hover_color=config.COLOR_PURPLE)
         self.text = RichText(
             self, [("I\u2019m a ", config.COLOR_TEXT), (role, config.COLOR_ACCENT_SOFT)],
             font=config.FONT_ROLE, width=width - 40, align="center",

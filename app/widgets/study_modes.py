@@ -49,7 +49,7 @@ class FlashcardDeck(ctk.CTkFrame):
         self.card = ctk.CTkFrame(self, fg_color=config.COLOR_SURFACE_ALT, height=CARD_HEIGHT,
                                  corner_radius=config.RADIUS_CARD, border_width=0,
                                  border_color=config.COLOR_BORDER, cursor="hand2")
-        sketch(self.card, width=1.6, strokes=2, hover=True, hover_color=config.COLOR_ACCENT)
+        sketch(self.card, width=1.6, strokes=2, hover=True, hover_color=config.COLOR_PURPLE)
         self.card.pack(fill="both", expand=True, pady=(10, 10))
         self.card.pack_propagate(False)
         self.side_label = ctk.CTkLabel(self.card, text="", font=config.FONT_SMALL,

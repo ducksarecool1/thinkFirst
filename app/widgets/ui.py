@@ -134,7 +134,7 @@ def error_label(master, **kwargs) -> ctk.CTkLabel:
 
 
 def _button(master, text: str, command, face: str, text_color: str, outline: str,
-            **kwargs) -> ctk.CTkButton:
+            hover_face: str, **kwargs) -> ctk.CTkButton:
     kwargs.setdefault("height", 42)
     kwargs.setdefault("corner_radius", config.RADIUS_BUTTON)
     kwargs.setdefault("font", config.FONT_BUTTON)
@@ -151,7 +151,7 @@ def _button(master, text: str, command, face: str, text_color: str, outline: str
         border_color=outline,
         **kwargs,
     )
-    press_face(button, face)
+    press_face(button, face, hover_face)
     sketch(button, width=1.6)
     return button
 
@@ -159,12 +159,13 @@ def _button(master, text: str, command, face: str, text_color: str, outline: str
 # One per view
 def primary_button(master, text: str, command, **kwargs) -> ctk.CTkButton:
     return _button(master, text, command, config.COLOR_ACCENT, config.COLOR_ON_ACCENT,
-                   config.COLOR_ACCENT_DEEP, **kwargs)
+                   config.COLOR_ACCENT_DEEP,
+                   mix(config.COLOR_ACCENT, config.COLOR_PURPLE, 0.45), **kwargs)
 
 
 def secondary_button(master, text: str, command, **kwargs) -> ctk.CTkButton:
     return _button(master, text, command, config.COLOR_BLUE_MID, config.COLOR_TEXT,
-                   config.COLOR_BORDER, **kwargs)
+                   config.COLOR_PURPLE_EDGE, config.COLOR_PURPLE_HOVER, **kwargs)
 
 
 # Right or wrong answer face
@@ -283,7 +284,7 @@ def option_menu(master, variable, values: list[str], command=None) -> ctk.CTkOpt
         corner_radius=config.RADIUS_BUTTON,
         height=36,
     )
-    sketch(menu, width=1.4, hover=True, hover_color=config.COLOR_ACCENT_SOFT,
+    sketch(menu, width=1.4, hover=True, hover_color=config.COLOR_PURPLE,
            color=config.COLOR_BORDER)
     sketch_chevron(menu)
     return menu
@@ -296,7 +297,7 @@ def segmented(master, values: list[str], variable, command=None, height: int = 3
     switch = ctk.CTkSegmentedButton(
         master, values=values, variable=variable, command=command, font=font, height=height,
         fg_color=back, selected_color=config.COLOR_BLUE_LIGHT,
-        selected_hover_color=config.COLOR_BLUE_HOVER, unselected_color=back,
+        selected_hover_color=config.COLOR_PURPLE_HOVER, unselected_color=back,
         unselected_hover_color=config.COLOR_HOVER, text_color=config.COLOR_TEXT,
         border_width=0, corner_radius=config.RADIUS_BUTTON,
     )
@@ -307,7 +308,7 @@ def segmented(master, values: list[str], variable, command=None, height: int = 3
         for value in switch._value_list:
             button = switch._buttons_dict[value]
             button.configure(background_corner_colors=None)
-            sketch(button, width=1.4, hover=True, hover_color=config.COLOR_ACCENT_SOFT,
+            sketch(button, width=1.4, hover=True, hover_color=config.COLOR_PURPLE,
                    color=lambda v=value: (config.COLOR_ACCENT if switch.get() == v
                                           else config.COLOR_BORDER))
 
@@ -363,7 +364,7 @@ class ChoiceTile(ctk.CTkFrame):
         self.command = command
         self.selected = False
         card_face(self)
-        sketch(self, width=1.3, hover=True, hover_color=config.COLOR_ACCENT_SOFT,
+        sketch(self, width=1.3, hover=True, hover_color=config.COLOR_PURPLE,
                color=lambda: config.COLOR_ACCENT if self.selected else config.COLOR_BORDER)
         self.icon = SketchIcon(self, icon, size=20, color=config.COLOR_TEXT_MUTED, width=1.8)
         self.icon.pack(side="left", padx=(12, 8), pady=10)
@@ -439,14 +440,23 @@ def stat_chip(master, note: str, fg_color: str = config.COLOR_BLUE_MID):
     return chip, value
 
 
+TILE_COLORS = (mix(config.COLOR_TROPHY, config.COLOR_BLUE_LIGHT, 0.2), config.COLOR_PURPLE,
+               config.COLOR_ACCENT, config.COLOR_FLASHCARDS)
+
+
+# Outline that stays mostly blue
+def quiet_edge(color: str) -> str:
+    return mix(color, config.COLOR_BLUE_HOVER, 0.65)
+
+
 def stat_tile(master, icon: str, note: str, fg_color: str = config.COLOR_BLUE_MID,
               icon_color: str = config.COLOR_ACCENT, hover: bool = False,
               command: Callable[[], None] | None = None):
     hover = hover or command is not None
     tile = ctk.CTkFrame(master, fg_color=fg_color, corner_radius=16, border_width=0,
-                        border_color=config.COLOR_BORDER)
+                        border_color=quiet_edge(icon_color))
     card_face(tile)
-    sketch(tile, width=1.2, hover=hover, hover_color=config.COLOR_ACCENT)
+    sketch(tile, width=1.2, hover=hover, hover_color=config.COLOR_PURPLE)
     tile.icon = icon_mark(tile, icon, size=24, color=icon_color, width=2.2)
     tile.columnconfigure(1, weight=1)
     tile.icon.grid(row=0, column=0, rowspan=2, padx=(14, 10), pady=(10, 14))
@@ -787,7 +797,7 @@ class CourseCard(ctk.CTkFrame):
         self.pack_propagate(False)
         self.command = command
         card_face(self)
-        sketch(self, width=1.4, hover=True, hover_color=config.COLOR_ACCENT)
+        sketch(self, width=1.4, hover=True, hover_color=config.COLOR_PURPLE)
         self.band = ctk.CTkFrame(self, corner_radius=14, height=76, border_width=0)
         self.band.pack(fill="x", padx=12, pady=(12, 0))
         self.band.pack_propagate(False)

@@ -91,7 +91,7 @@ class FlipCard(ctk.CTkFrame):
         self.face = ctk.CTkFrame(self, fg_color=config.COLOR_SURFACE_ALT,
                                  corner_radius=config.RADIUS_CARD, border_width=0,
                                  border_color=config.COLOR_BORDER, cursor="hand2")
-        sketch(self.face, width=1.6, strokes=2, hover=True, hover_color=config.COLOR_ACCENT)
+        sketch(self.face, width=1.6, strokes=2, hover=True, hover_color=config.COLOR_PURPLE)
         self.face.place(relx=0.5, rely=0, anchor="n", relwidth=1, relheight=1)
         top = ctk.CTkFrame(self.face, fg_color="transparent")
         top.pack(fill="x", padx=20, pady=(12, 0))

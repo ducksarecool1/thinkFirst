@@ -68,7 +68,7 @@ TOURS: dict[str, list[tuple[Target, str, str]]] = {
         (view_attr("remember_box"), "Keep me signed in",
          "Tick this to stay signed in the next time you open ThinkFirst."),
         (view_attr("signup_btn"), "New here?",
-         "Create an account here. We'll email you a 6-digit code to confirm your address."),
+         "Create an account here. It takes a username, an email and a password."),
         (view_attr("login_btn"), "Log in", "Fill in both boxes, then click here."),
     ],
     "SignUpView": [
@@ -76,11 +76,11 @@ TOURS: dict[str, list[tuple[Target, str, str]]] = {
          "Choose the kind of account you want."),
         (field("username"), "Username",
          "Your username appears at the top of the screen and next to work you hand in."),
-        (field("email"), "Email", "We'll send a 6-digit code to this address."),
+        (field("email"), "Email", "You'll use this address to log in."),
         (field("password"), "Password",
          "Use at least 6 characters, and type the same password in both boxes."),
         (view_attr("submit_btn"), "Create account",
-         "Click this, then check your inbox for the code."),
+         "Click this and ThinkFirst opens your new account."),
     ],
     "VerifyEmailView": [
         (view_attr("code_entry"), "The code",
@@ -123,28 +123,30 @@ TOURS: dict[str, list[tuple[Target, str, str]]] = {
         (view_attr("search_entry"), "Find a set",
          "Type part of a title to search the library below."),
         (view_attr("stat_tiles"), "Your numbers",
-         "Your streak counts the days in a row you've studied. Click Due for review to go "
-         "through the cards that are ready. Mastered is the share of your terms you know. The "
-         "last tile counts the assignments you have left."),
+         "Day Streak counts the days in a row you've studied. Due for Review counts the cards "
+         "it's time to see again: ones you miss come back within minutes, and ones you know wait "
+         "days. Click it to review them. Terms Mastered is the share you know, and the last tile "
+         "counts the assignments you have left."),
         (view_attr("assigned_list"), "Assigned to you",
          "Study sets from your teachers, with the due date and what you need to finish. The tag "
          "shows your status: Not started, In progress, Complete or Overdue. Click a set to start"
          " it."),
         (view_attr("jump_row"), "Jump back in",
-         "The sets you studied last. A set with cards due opens on its flashcards. Any other set"
+         "The sets you studied last. A set with cards to review opens on its flashcards. Any other set"
          " opens where you left off."),
         (view_attr("filter_switch"), "Your library",
          "All the sets you can study. Filter them to the ones you made, the ones from your "
-         "classes or the ones with cards due."),
+         "classes or the ones with cards to review."),
         (view_attr("mine_grid"), "Your sets",
          "The sets you made. The bar shows how much you've mastered, and the last line counts "
-         "the cards due for review. Only you can see these."),
+         "the cards it's time to review. Only you can see these."),
         (view_attr("shared_grid"), "From your classes",
          "Sets your teachers shared with your classes. You study them like your own, and your "
          "progress stays separate from your classmates'."),
         (view_attr("side"), "Today",
-         "Cards due for review, today's study sessions and your next reminders. Click a set to "
-         "review its cards."),
+         "Due for Review lists the sets with cards it's time to see again. Click one to review it. "
+         "Below it are today's study sessions, which cross off when you tick them, and your next "
+         "reminders."),
         (view_attr("replay_btn"), "See this again",
          "Replays this tutorial, with the tours of the set page, the study modes and the page "
          "for making a set."),
@@ -161,19 +163,19 @@ TOURS: dict[str, list[tuple[Target, str, str]]] = {
         (view_attr("create_row"), "Shortcuts",
          "Start a set from a lesson's notes, a file or a topic, or make the cards yourself."),
         (view_attr("stat_tiles"), "Your numbers",
-         "Your streak, cards due and mastery for the sets you study yourself, and how many study"
+         "Your streak, cards to review and mastery for the sets you study yourself, and how many study"
          " assignments you've made."),
         (view_attr("assigned_list"), "Your assignments",
          "The study assignments you've made, with their classes and due dates. Click one to see "
          "who has finished, who's behind and which terms the class misses most."),
         (view_attr("filter_switch"), "Your library",
          "Search all your sets here. Filter them to your own sets, sets from other teachers' "
-         "classes or sets with cards due."),
+         "classes or sets with cards to review."),
         (view_attr("mine_grid"), "Your sets",
          "Open a set to edit its terms, share it, assign it or see results. Students can't see a"
          " set until you share or assign it."),
         (view_attr("side"), "Today",
-         "Cards due for review, study sessions and your next reminders."),
+         "Cards it's time to review, study sessions and your next reminders."),
         (view_attr("replay_btn"), "See this again",
          "Replays this tutorial, with the tours for building sets, assigning them and checking "
          "results."),

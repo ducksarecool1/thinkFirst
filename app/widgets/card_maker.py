@@ -277,6 +277,6 @@ class CardMaker(ctk.CTkFrame):
             chip.configure(
                 text=str(index + 1), command=lambda i=index: self.jump(i),
                 fg_color=config.COLOR_BLUE_HOVER if on else config.COLOR_BLUE_DEEP,
-                hover_color=config.COLOR_BLUE_HOVER,
+                hover_color=config.COLOR_PURPLE_HOVER,
                 text_color=config.COLOR_ACCENT if done else config.COLOR_TEXT_MUTED)
             chip.pack(side="left", padx=3)
