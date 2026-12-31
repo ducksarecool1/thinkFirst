@@ -7,7 +7,7 @@ from app import config
 from app.assignments import Assignment, Submission
 from app.courses import Course
 from app.services import (
-    SupabaseError, create_study_plan, fetch_all_submissions, fetch_assignments,
+    SupabaseError, create_class_plan, create_study_plan, delete_class_plan, fetch_all_submissions, fetch_assignments,
     fetch_study_assignments, fetch_study_submissions, generate_study_materials,
 )
 from app.study import (
@@ -16,6 +16,7 @@ from app.study import (
 )
 from app.study_sets import StudyAssignment
 from app.views.base_view import BaseView
+from app.views.class_plan_view import class_plan_error_text
 from app.views.study_common import engine_ready, run_streamed
 from app.views.study_plan_view import study_error_text
 from app.views.study_tabs.today_panel import open_work
@@ -61,6 +62,8 @@ class CreateStudyPlanView(BaseView):
     def build(self) -> None:
         self.courses: list[Course] = []
         self.back_view = "StudyView"
+        self.for_class = False
+        self._unsaved: tuple[StudyPlan, dict] | None = None  # Written, not stored
         self.start_date = date.today()
         self.due_date: date | None = None
         self._job = 0
@@ -69,7 +72,7 @@ class CreateStudyPlanView(BaseView):
         self._work_id = 0
         self._shown_ideas: tuple | None = None
 
-        self.timeline = PlanTimeline(self, on_cancel=self._cancel, on_retry=self._on_submit)
+        self.timeline = PlanTimeline(self, on_cancel=self._cancel, on_retry=self._retry)
 
         self.body = ctk.CTkFrame(self, fg_color="transparent")
         self.body.pack(fill="both", expand=True)
@@ -209,9 +212,13 @@ class CreateStudyPlanView(BaseView):
         self.plan_stats["hours"].configure(text=f"{hours:.1f}".rstrip("0").rstrip("."))
 
     def open_for(self, courses: list[Course], back_view: str = "StudyView",
-                 course: Course | None = None) -> None:
-        self.courses = courses
+                 course: Course | None = None, for_class: bool = False) -> None:
+        self.for_class = for_class and bool(course or courses)
+        self.courses = [course] if self.for_class and course else courses
         self.back_view = back_view
+        self.heading_label.configure(
+            text="New class study plan" if self.for_class else "New study plan")
+        self.submit_btn.configure(text="Make class plan" if self.for_class else "Make my plan")
         self._cancel()
         self.title_var.set("")
         self.topic_box.delete("1.0", "end")
@@ -221,9 +228,11 @@ class CreateStudyPlanView(BaseView):
         self.minutes_var.set("30 min")
         self.feedback_label.configure(text="")
         ui.clear_invalid(self.title_entry, self.topic_box)
-        names = [ALL_COURSES] + [c.title for c in courses]
+        names = [c.title for c in self.courses]
+        if not self.for_class:
+            names.insert(0, ALL_COURSES)
         self.course_menu.set_values(names)
-        self.course_var.set(course.title if course else ALL_COURSES)
+        self.course_var.set(course.title if course else names[0])
         today = date.today()
         self.start_date = today
         self.due_date = None
@@ -236,7 +245,7 @@ class CreateStudyPlanView(BaseView):
         self.app.show_view("CreateStudyPlanView")
 
     def on_show(self) -> None:
-        self.app.set_status("New study plan")
+        self.app.set_status(self.heading_label.cget("text"))
 
     def _sync_kind(self) -> None:
         word = "Test date" if self.kind_var.get() == "test" else "Due date"
@@ -410,6 +419,10 @@ class CreateStudyPlanView(BaseView):
         plan.title = plan.title or plan_title(materials["title"], plan.topic)
         plan.apply_materials(materials)
         row = plan.to_row(materials)
+        if self.for_class:
+            row.pop("progress")
+            self._save_class_plan(job, plan, row)
+            return
         self.app.run_in_background(
             lambda: create_study_plan(config.SUPABASE_URL, config.SUPABASE_ANON_KEY, token, row),
             lambda saved, problem: self._on_made(job, plan, saved, problem),
@@ -431,6 +444,44 @@ class CreateStudyPlanView(BaseView):
         else:
             plan.id = str(row["id"])
         self._open(plan)
+
+    def _save_class_plan(self, job: int, plan: StudyPlan, row: dict) -> None:
+        token = self.app.session["access_token"]
+        self._unsaved = (plan, row)
+        url, key = config.SUPABASE_URL, config.SUPABASE_ANON_KEY
+
+        def done(saved: dict | None, error: SupabaseError | None) -> None:
+            if saved is not None:
+                plan.id = str(saved["id"])
+            # Cancelled mid-save, drop it
+            if job != self._job:
+                if saved is not None:
+                    self.app.run_in_background(
+                        lambda: delete_class_plan(url, key, token, plan.id), lambda _r, _e: None)
+                return
+            if error is not None or saved is None:
+                self.app.set_status("Couldn't save the class plan")
+                self.timeline.fail(class_plan_error_text(error, "save the plan"))
+                return
+            self._unsaved = None
+            self._show_form()
+            for name in ("CourseView", "StudyView"):
+                self.app.views[name].add_class_plan(plan)
+            self.app.set_status(f"Made {plan.title}")
+            self.app.views["ClassPlanView"].open_for(plan, plan.course_title, self.back_view)
+
+        self.app.run_in_background(lambda: create_class_plan(url, key, token, row), done)
+
+    # Save again before writing again
+    def _retry(self) -> None:
+        if self._unsaved is None or not self.app.session:
+            self._on_submit()
+            return
+        plan, row = self._unsaved
+        self._job += 1
+        self._show_working(plan)
+        self.timeline.saving()
+        self._save_class_plan(self._job, plan, row)
 
     # Fixable on the form, or worth a retry
     def _fail(self, error: SupabaseError) -> None:
@@ -454,6 +505,7 @@ class CreateStudyPlanView(BaseView):
     # Back to the filled form
     def _cancel(self) -> None:
         self._job += 1
+        self._unsaved = None
         self._show_form()
 
     def _show_working(self, plan: StudyPlan) -> None:

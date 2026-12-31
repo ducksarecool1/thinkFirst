@@ -2,7 +2,10 @@ import queue
 from collections.abc import Callable
 
 from app import config
-from app.services import SupabaseError, study_generate
+from app.services import (
+    SupabaseError, publish_study_set, study_generate, unpublish_study_set,
+)
+from app.study_sets import StudySet
 
 MISSING_TABLE = ("PGRST205", "42P01")
 POLL_MS = 60
@@ -47,6 +50,29 @@ def study_set_error_text(error: SupabaseError | None, action: str = "do that") -
 def engine_ready(app) -> bool:
     session = app.session or {}
     return bool(session.get("access_token")) and not session.get("offline")
+
+
+# Put a set in a course, or take it out
+def share_set(app, study_set: StudySet, course_id: str, shared: bool,
+              on_done: Callable[[SupabaseError | None], None]) -> None:
+    if not engine_ready(app):
+        return
+    token = app.session["access_token"]
+    call = publish_study_set if shared else unpublish_study_set
+
+    def done(_r, error: SupabaseError | None) -> None:
+        if error is None:
+            # Course page and Study hold separate copies
+            twins = [s for s in app.views["StudyView"].study_sets if s.id == study_set.id]
+            for s in (study_set, *twins):
+                ids = set(s.course_ids)
+                (ids.add if shared else ids.discard)(course_id)
+                s.course_ids = sorted(ids)
+        on_done(error)
+
+    app.run_in_background(
+        lambda: call(config.SUPABASE_URL, config.SUPABASE_ANON_KEY, token, study_set.id,
+                     course_id), done)
 
 
 def run_engine(

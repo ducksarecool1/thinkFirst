@@ -5,6 +5,7 @@ from app.widgets import ui
 
 class TeacherDashboardView(CourseListView):
     is_teacher = True
+    study_tab = ("Materials", "stack")
     empty_text = "No courses yet. Select New course to make your first one."
     no_updates_text = "No hand-ins yet. They show up here as students submit work."
     empty_picture = config.CLASSROOM_FILE

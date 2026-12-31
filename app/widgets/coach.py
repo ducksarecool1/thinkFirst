@@ -99,7 +99,7 @@ TOURS: dict[str, list[tuple[Target, str, str]]] = {
     ],
     "TeacherDashboardView": [
         (view_attr("tab_bar"), "Your dashboard",
-         "Build and assign study sets in Study. Updates shows what students handed in. Set up "
+         "Make study sets and give them to your classes in Materials. Updates shows what students handed in. Set up "
          "your classes in Courses, and score their work in Grades."),
         (view_attr("composer"), "Share an update",
          "Click here, pick a course and write your note. Everyone in the course sees it in "
@@ -153,33 +153,38 @@ TOURS: dict[str, list[tuple[Target, str, str]]] = {
         (view_attr("back_btn"), "Back", "Go to your dashboard for updates, courses and grades."),
     ],
     "StudyView:teacher": [
-        (view_attr("sidebar"), "Your study desk",
-         "ThinkFirst opens here. Home and Library have the study sets you build for your "
-         "classes. Plans, Notes and Focus are for your own work."),
-        (view_attr("new_set_btn"), "Build a study set",
-         "Paste a lesson, open a Word, PDF, text or Markdown file, or name a topic. ThinkFirst "
-         "writes the terms, the definitions and the wrong answers for quizzes, and you can edit "
-         "them all. You can also type the cards yourself."),
-        (view_attr("create_row"), "Shortcuts",
-         "Start a set from a lesson's notes, a file or a topic, or make the cards yourself."),
-        (view_attr("stat_tiles"), "Your numbers",
-         "Your streak, cards to review and mastery for the sets you study yourself, and how many study"
-         " assignments you've made."),
-        (view_attr("assigned_list"), "Your assignments",
-         "The study assignments you've made, with their classes and due dates. Click one to see "
-         "who has finished, who's behind and which terms the class misses most."),
-        (view_attr("filter_switch"), "Your library",
-         "Search all your sets here. Filter them to your own sets, sets from other teachers' "
-         "classes or sets with cards to review."),
-        (view_attr("mine_grid"), "Your sets",
-         "Open a set to edit its terms, share it, assign it or see results. Students can't see a"
-         " set until you share or assign it."),
-        (view_attr("side"), "Today",
-         "Cards it's time to review, study sessions and your next reminders."),
-        (view_attr("replay_btn"), "See this again",
-         "Replays this tutorial, with the tours for building sets, assigning them and checking "
+        (view_attr("sidebar"), "Your materials",
+         "Home is where you make things. The library lists your sets by whether they're in a "
+         "course, Assigned shows what you've given out, and Notes holds your sticky notes and "
+         "reminders."),
+        (view_attr("material_create"), "Make something",
+         "Write a lesson, upload a Word, PDF, text or Markdown file, or name a topic, and "
+         "ThinkFirst writes the terms and quiz questions. You can edit them all. A class study "
+         "plan covers the days up to a test."),
+        (view_attr("material_stats"), "Where your sets are",
+         "How many sets you've made, how many are in a course, how many times you've assigned "
+         "one, and how many aren't in a course yet. Click a number to see the list."),
+        (view_attr("recent_row"), "Give them to students",
+         "Add to course puts a set on the course page for the whole class. Assign gives it a due "
+         "date and a goal. Click the card to edit its terms."),
+        (view_attr("class_plans_row"), "Class study plans",
+         "Drafts stay with you until you share them. Open one to preview it, share it or see how "
+         "far each student has got."),
+        (view_attr("side"), "Coming up",
+         "The sets due next and how many students have finished. Click one for the results."),
+        (view_attr("materials_replay_btn"), "See this again",
+         "Replays this tutorial, with the tours for making sets, assigning them and checking "
          "results."),
         (view_attr("back_btn"), "Back", "Go to your dashboard for updates, courses and grades."),
+    ],
+    "StudyView:teacher-tools": [
+        (view_attr("assigned_list"), "What you've assigned",
+         "Each set with its class, due date and how many students have finished. Click one to see "
+         "who's behind and which terms the class misses most."),
+        (view_attr("filter_switch"), "Find a set",
+         "Show all your sets, the ones in a course, or the ones that aren't in a course yet."),
+        (view_attr("side"), "Coming up", "The sets due next, and your next reminders."),
+        (view_attr("back_btn"), "Back", "Go back to your dashboard."),
     ],
     "StudyView": [
         (view_attr("sidebar"), "Your study desk",
@@ -204,6 +209,15 @@ TOURS: dict[str, list[tuple[Target, str, str]]] = {
         (view_attr("roadmap_panel"), "Road to mastery",
          "See how far you've got and what the next level covers, or pick another way to study."),
         (view_attr("back_btn"), "Back", "ThinkFirst saves your progress as you study."),
+    ],
+    "ClassPlanView": [
+        (view_attr("levels_panel"), "What students will study",
+         "Each level is one study day. Select Preview to try the cards and questions yourself."),
+        (view_attr("share_btn"), "Share with class",
+         "Gives each student in the course their own copy. Students you add before the due date "
+         "get it too."),
+        (view_attr("students_panel"), "Progress",
+         "After you share the plan, see how many levels each student has finished."),
     ],
     "CreateStudyPlanView": [
         (view_attr("topic_box"), "What's on it",
@@ -351,14 +365,14 @@ TOURS: dict[str, list[tuple[Target, str, str]]] = {
     "CourseView:Upcoming": [
         (view_attr("tab_bar"), "Around the course",
          "Upcoming has announcements and new work. Classwork has every assignment, sorted into "
-         "folders."),
+         "folders. Materials has the study sets for this course."),
         (view_attr("composer"), "Announce something",
          "Click here to write to the whole class. Students see it in this tab and in their "
          "Updates."),
         (view_attr("left_contrast_box"), "Due Soon",
          "The next few deadlines in this course. View all opens Classwork."),
-        (view_attr("plans_panel"), "Your plans",
-         "Open a plan you made for this course, or start a new one."),
+        (view_attr("plans_panel"), "Study plans",
+         "Open a plan for this course, or start a new one."),
         (view_attr("grades_btn"), "Grades", "Opens the scores for this course."),
         (view_attr("calendar_btn"), "Calendar",
          "Opens a calendar with the due dates for this course."),
@@ -369,6 +383,15 @@ TOURS: dict[str, list[tuple[Target, str, str]]] = {
          "what students handed in."),
         (view_attr("folder_controls"), "Adding work",
          "Click a folder first and the new assignment or folder goes inside it."),
+    ],
+    "CourseView:Materials": [
+        (view_attr("material_list"), "Study sets for this course",
+         "Everyone in the course can study these with flashcards, Learn and practice tests. "
+         "Click one to open it."),
+        (view_attr("add_material_btn"), "Add a set",
+         "Pick one of the sets you've already made."),
+        (view_attr("new_material_btn"), "New set",
+         "Make a set and put it straight into this course."),
     ],
     "CourseView:People": [
         (view_attr("people_panel"), "Your students",

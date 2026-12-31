@@ -1,14 +1,19 @@
 import time
 from datetime import date
 
+import tkinter as tk
+
 import customtkinter as ctk
 
-from app import config
+from app import config, settings
 from app.views.study_tabs.today_panel import open_work
 from app.widgets import ui
 from app.widgets.focus_ring import FocusRing
 
 MODES = {"Focus": 25 * 60, "Break": 5 * 60}
+# Minutes the pickers offer
+LENGTHS = {"Focus": (10, 15, 20, 25, 30, 40, 45, 50, 60, 90), "Break": (3, 5, 10, 15, 20, 30)}
+SETTING = {"Focus": "focus_minutes", "Break": "break_minutes"}
 
 
 def format_clock(seconds: float) -> str:
@@ -28,11 +33,17 @@ class FocusTab:
         modes = ctk.CTkFrame(timer, fg_color="transparent")
         modes.pack(pady=(0, 6))
         self.mode_buttons = {}
-        for name, seconds in MODES.items():
-            button = ui.link_button(modes, f"{name} {seconds // 60}",
-                                    lambda n=name: self.set_mode(n))
-            button.pack(side="left", padx=4)
+        self.length_vars: dict[str, tk.StringVar] = {}
+        for name in MODES:
+            button = ui.link_button(modes, name, lambda n=name: self.set_mode(n))
+            button.pack(side="left", padx=(4, 0))
             self.mode_buttons[name] = button
+            var = self.length_vars[name] = tk.StringVar(value=f"{self.length_of(name) // 60} min")
+            picker = ui.option_menu(modes, var, [f"{m} min" for m in LENGTHS[name]],
+                                    command=lambda value, n=name: self.set_length(n, value))
+            picker.configure(width=86)
+            picker.pack(side="left", padx=(2, 8))
+        self.remaining = float(self.length_of(self.mode))
         controls = ctk.CTkFrame(timer, fg_color="transparent")
         controls.pack(pady=(0, 6))
         self.start_btn = ui.primary_button(controls, "Start", self.toggle_timer, width=100)
@@ -58,10 +69,25 @@ class FocusTab:
         self.overdue_icon = ui.assignment_icon((24, 28), overdue=True)
         self._show_timer()
 
+    # Picked length in seconds
+    def length_of(self, mode: str) -> int:
+        minutes = getattr(settings.current, SETTING[mode], 0)
+        return minutes * 60 if minutes else MODES[mode]
+
+    def set_length(self, mode: str, value: str) -> None:
+        minutes = int(value.split()[0])
+        setattr(settings.current, SETTING[mode], minutes)
+        settings.save(settings.current)
+        self.length_vars[mode].set(f"{minutes} min")
+        # Running clock keeps its time
+        if mode == self.mode and self._deadline is None:
+            self.remaining = float(minutes * 60)
+        self._show_timer()
+
     def set_mode(self, mode: str) -> None:
         self._pause()
         self.mode = mode
-        self.remaining = float(MODES[mode])
+        self.remaining = float(self.length_of(mode))
         self._show_timer()
 
     def toggle_timer(self) -> None:
@@ -100,22 +126,42 @@ class FocusTab:
         if self.mode == "Focus":
             today = date.today()
             self.sessions[today] = self.sessions.get(today, 0) + 1
-            self.app.set_status("Focus session done. Take a break.")
-            next_mode = "Break"
+            title, next_mode = "Focus session done", "Break"
+            detail = f"Take a {self.length_of('Break') // 60} minute break."
         else:
-            self.app.set_status("Break's over. Ready for another one?")
-            next_mode = "Focus"
-        self.bell()
+            title, next_mode = "Break's over", "Focus"
+            detail = "Ready for another focus session?"
+        self.app.set_status(f"{title}. {detail}")
         self.set_mode(next_mode)
+        self._alert(title, detail, next_mode)
         self._show_stats(open_work(self.assignments, self.submissions, self.is_teacher))
+
+    # Pop-up even when minimized
+    def _alert(self, title: str, detail: str, next_mode: str) -> None:
+        clock = getattr(self.app, "reminders", None)
+        if clock is None:
+            self.bell()
+            return
+
+        def start_next() -> None:
+            self.app.deiconify()
+            self.app.lift()
+            if self.app.current_view != "StudyView":
+                self.app.show_view("StudyView")
+            self.show_tab("Focus")
+            if self._deadline is None and self.mode == next_mode:
+                self.toggle_timer()
+
+        clock.alert("Focus timer", title, detail, f"Start {next_mode.lower()}", start_next)
 
     def _show_timer(self) -> None:
         running = self._deadline is not None
         if running:
             caption = "focusing" if self.mode == "Focus" else "on a break"
         else:
-            caption = "paused" if self.remaining < MODES[self.mode] else "ready"
-        self.ring.set(self.remaining / MODES[self.mode], format_clock(self.remaining), caption)
+            caption = "paused" if self.remaining < self.length_of(self.mode) else "ready"
+        self.ring.set(self.remaining / self.length_of(self.mode), format_clock(self.remaining),
+                      caption)
         self.start_btn.configure(text="Pause" if running else "Start")
         for name, button in self.mode_buttons.items():
             button.configure(text_color=config.COLOR_ACCENT if name == self.mode

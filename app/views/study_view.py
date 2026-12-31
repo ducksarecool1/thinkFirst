@@ -9,7 +9,8 @@ from app.assignments import Assignment, Submission
 from app.courses import Course
 from app.notes import upcoming_reminders
 from app.services import (
-    SupabaseError, fetch_all_submissions, fetch_assignments, fetch_courses, fetch_item_progress,
+    SupabaseError, fetch_all_submissions, fetch_assignments, fetch_class_plans, fetch_courses,
+    fetch_item_progress,
     fetch_study_assignments, fetch_study_plans, fetch_study_sessions, fetch_study_sets,
     fetch_study_submissions,
 )
@@ -21,6 +22,7 @@ from app.views.base_view import BaseView
 from app.views.study_common import study_set_error_text
 from app.views.study_plan_view import study_error_text
 from app.views.study_tabs.focus_tab import MODES, FocusTab, format_clock
+from app.views.study_tabs.materials_tab import MaterialsTab
 from app.views.study_tabs.plans_tab import PlansTab
 from app.views.study_tabs.sets_tab import SetsTab
 from app.views.study_tabs.sidebar import StudySidebar
@@ -32,15 +34,20 @@ from app.widgets.study_intro import StudyIntro
 # Helpers tests import from here
 __all__ = ["StudyView", "format_clock", "open_work"]
 
-# Sets is the Home view
-TABS = ("Sets", "Library", "Assigned", "Plans", "Notes", "Focus")
+# Home is Sets for students, Materials for teachers
+TABS = ("Sets", "Materials", "Library", "Assigned", "Plans", "Notes", "Focus")
+HOMES = ("Sets", "Materials")
+# Sidebar rows the other role gets
+TEACHER_HIDDEN = {"Sets", "Plans", "Focus", "Mine", "From classes", "To review"}
+STUDENT_HIDDEN = {"Materials", "In courses", "Not shared"}
+TEACHER_TAGLINE = "Make study sets and plans, then give them to your classes."
 STREAK_DAYS = 60
 # Minimum pencil time
 MIN_LOADING_MS = 350
 PLAY_INTRO = True  # Tests switch this off
 
 
-class StudyView(SetsTab, PlansTab, FocusTab, TodayPanel, BaseView):
+class StudyView(SetsTab, MaterialsTab, PlansTab, FocusTab, TodayPanel, BaseView):
     _loaded_for: tuple = ()
     _desk_of: tuple | None = None  # Who the desk was filled for
 
@@ -49,6 +56,7 @@ class StudyView(SetsTab, PlansTab, FocusTab, TodayPanel, BaseView):
         self.is_teacher = False
         self.plans: list[StudyPlan] = []
         self.plans_problem = ""
+        self.class_plans: list[StudyPlan] = []  # Teacher's, every course
         self.courses: list[Course] = []
         self.assignments: list[Assignment] = []
         self.submissions: list[Submission] = []
@@ -95,6 +103,7 @@ class StudyView(SetsTab, PlansTab, FocusTab, TodayPanel, BaseView):
         self.tab_frames = {n: ctk.CTkFrame(self.tab_area, fg_color="transparent") for n in TABS}
 
         self._build_sets(self.tab_frames["Sets"])
+        self._build_materials(self.tab_frames["Materials"])
         self._build_plans(self.tab_frames["Plans"])
         self.notes_board = NotesBoard(self.tab_frames["Notes"], self.app.notes_store,
                                       on_saved=self._fill_side)
@@ -103,11 +112,38 @@ class StudyView(SetsTab, PlansTab, FocusTab, TodayPanel, BaseView):
         self._build_side()
         self.tab_frames["Sets"].pack(fill="both", expand=True)
         self.sidebar.select("Sets")
+        self._set_role(False)
+
+    # Teachers make material, students study it
+    def _set_role(self, is_teacher: bool) -> None:
+        self.is_teacher = is_teacher
+        self.name = "Materials" if is_teacher else "Study"
+        self.title_label.configure(text=self.name)
+        self.sidebar.hide(self._hidden)
+        self._show_filters()
+        self.pencil.set_text("Loading your materials" if is_teacher else "Loading your study desk")
+        if self.current_tab in self._hidden:
+            self.show_tab(self.home_tab)
+
+    @property
+    def _hidden(self) -> set[str]:
+        return TEACHER_HIDDEN if self.is_teacher else STUDENT_HIDDEN
+
+    @property
+    def home_tab(self) -> str:
+        return "Materials" if self.is_teacher else "Sets"
+
+    # Role and courses for pages opened before the desk
+    def prime(self, is_teacher: bool, courses: list[Course]) -> None:
+        self._set_role(is_teacher)
+        if self._desk_of != self._desk_key():
+            self._clear_sets()
+            self.courses = courses
 
     def open_for(self, back_view: str, is_teacher: bool, tab: str = "") -> None:
         self.back_view = back_view
-        self.is_teacher = is_teacher
         self._loaded_for = ()  # Fetch fresh from dashboard
+        self._set_role(is_teacher)
         if tab in TABS:
             self.show_tab(tab)
         self.app.show_view("StudyView")
@@ -116,9 +152,9 @@ class StudyView(SetsTab, PlansTab, FocusTab, TodayPanel, BaseView):
         # No tour while loading
         if self.pencil.winfo_manager() or self._intro is not None:
             return ""
-        if self.current_tab == "Sets":
+        if self.current_tab in HOMES:
             return f"StudyView:{'teacher' if self.is_teacher else 'student'}"
-        return "StudyView"
+        return "StudyView:teacher-tools" if self.is_teacher else "StudyView"
 
     def _desk_key(self) -> tuple:
         return (*self._session_key(), self.is_teacher)
@@ -128,7 +164,7 @@ class StudyView(SetsTab, PlansTab, FocusTab, TodayPanel, BaseView):
         return (self.app.current_user, session.get("access_token"))
 
     def on_show(self) -> None:
-        self.app.set_status("Study")
+        self.app.set_status(self.name)
         self.app.notes_store.use(self.app.current_user or "")
         self.notes_board.render()
         fresh = self._loaded_for == self._session_key()
@@ -154,7 +190,7 @@ class StudyView(SetsTab, PlansTab, FocusTab, TodayPanel, BaseView):
                                                *self.item_progress)),
                           *(n.reminder for n in reminders)))
         return repr((
-            mark, [(n.label, n.remind_at) for n in reminders], self.is_teacher, self.study_sets, sorted(map(repr, self.item_progress)),
+            self.class_plans, self.courses, mark, [(n.label, n.remind_at) for n in reminders], self.is_teacher, self.study_sets, sorted(map(repr, self.item_progress)),
             self.plans, self.assignments, self.submissions, self.study_assignments,
             self.study_submissions, sorted(map(str, self.session_days)),
         ))
@@ -164,6 +200,8 @@ class StudyView(SetsTab, PlansTab, FocusTab, TodayPanel, BaseView):
         self._load()
 
     def show_tab(self, name: str) -> None:
+        if name in self._hidden:
+            name = self.home_tab
         self.sidebar.select(name)
         self._on_tab(TABS.index(name))
 
@@ -196,7 +234,7 @@ class StudyView(SetsTab, PlansTab, FocusTab, TodayPanel, BaseView):
         elif self.current_tab != TABS[index]:
             self.app.animator.swap(change)
         if self.app.current_view == "StudyView":
-            self.app.set_status(f"Study: {'Home' if TABS[index] == 'Sets' else TABS[index]}")
+            self.app.set_status(f"{self.name}: {'Home' if TABS[index] in HOMES else TABS[index]}")
             self.app.refresh_chrome()  # Sets tab tour
 
     def _load(self, keep: bool = False) -> None:
@@ -242,15 +280,25 @@ class StudyView(SetsTab, PlansTab, FocusTab, TodayPanel, BaseView):
             except SupabaseError as exc:
                 return [], study_error_text(exc, "load your study plans")
 
+        is_teacher = self.is_teacher
+
+        # Sets still load without this table
+        def class_work(url: str, key: str) -> list[dict]:
+            try:
+                return fetch_class_plans(url, key, token) if is_teacher else []
+            except SupabaseError:
+                return []
+
         def work() -> tuple:
             url, key = config.SUPABASE_URL, config.SUPABASE_ANON_KEY
-            plans, courses, assignments, submissions, sets = at_once(
+            plans, courses, assignments, submissions, sets, class_rows = at_once(
                 lambda: plans_work(url, key),
                 lambda: fetch_courses(url, key, token),
                 lambda: fetch_assignments(url, key, token),
                 lambda: fetch_all_submissions(url, key, token),
-                lambda: sets_work(url, key))
-            return *plans, courses, assignments, submissions, sets
+                lambda: sets_work(url, key),
+                lambda: class_work(url, key))
+            return *plans, courses, assignments, submissions, sets, class_rows
 
         self.app.run_in_background(
             work, lambda result, error: self._on_loaded(load_id, result, error)
@@ -271,8 +319,10 @@ class StudyView(SetsTab, PlansTab, FocusTab, TodayPanel, BaseView):
             self._loaded_for = ()
             self._desk_of = None
         else:
-            plan_rows, self.plans_problem, course_rows, rows, submission_rows, sets = result
+            (plan_rows, self.plans_problem, course_rows, rows, submission_rows, sets,
+             class_rows) = result
             self._take_sets(*sets)
+            self.class_plans = [StudyPlan.from_row(r) for r in class_rows]
             self._merge_plans(held, plan_rows)
             self.courses = [Course.from_row(r) for r in course_rows]
             self.assignments = [Assignment.from_row(r) for r in rows]
@@ -312,7 +362,7 @@ class StudyView(SetsTab, PlansTab, FocusTab, TodayPanel, BaseView):
         self._merge_plans(self.plans if loaded else self._held_plans(), rows)
 
     def _clear_sets(self) -> None:
-        self.study_sets, self.item_progress = [], []
+        self.study_sets, self.item_progress, self.class_plans = [], [], []
         self.study_assignments, self.study_submissions = [], []
         self.session_days = set()
 
@@ -369,7 +419,8 @@ class StudyView(SetsTab, PlansTab, FocusTab, TodayPanel, BaseView):
         if self.app.current_view == "StudyView":
             if PLAY_INTRO and not getattr(self.app, "study_intro_played", False):
                 self.app.study_intro_played = True  # Once per session
-                self._intro = StudyIntro(self, on_done=self._intro_done)
+                self._intro = StudyIntro(self, self._intro_done, self.name, TEACHER_TAGLINE) if (
+                    self.is_teacher) else StudyIntro(self, self._intro_done)
                 self._intro.play()
                 return
             self.app.refresh_chrome()  # Tour after desk

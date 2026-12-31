@@ -110,7 +110,7 @@ class NoteCard(ctk.CTkFrame):
         self.remind_btn.pack(side="left")
         self.color_btn = _small_link(tools, "Colour", self._toggle_palette)
         self.color_btn.pack(side="left")
-        self.kind_btn = _small_link(tools, "Text" if note.checklist else "List",
+        self.kind_btn = _small_link(tools, "Make text" if note.checklist else "Make list",
                                     lambda: board.make_checklist(note.id, not note.checklist))
         self.kind_btn.pack(side="left")
         self.delete_btn = _small_link(tools, "Delete", lambda: board.delete(note.id),
@@ -290,8 +290,8 @@ class NotesBoard(ctk.CTkFrame):
         bar.pack(fill="x", pady=(0, 8))
         self.new_note_btn = ui.primary_button(bar, "New note", lambda: self.add(False), width=110)
         self.new_note_btn.pack(side="left")
-        self.new_list_btn = ui.secondary_button(bar, "New list", lambda: self.add(True),
-                                                width=100)
+        self.new_list_btn = ui.secondary_button(bar, "New checklist", lambda: self.add(True),
+                                                width=130)
         self.new_list_btn.pack(side="left", padx=8)
         self.status_label = ui.body_label(bar, muted=True, font=config.FONT_SMALL)
         self.status_label.pack(side="right")

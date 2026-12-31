@@ -9,8 +9,8 @@ from app.mathtext import plain
 from app.services import (
     SupabaseError, create_practice_test, create_study_items, delete_study_item,
     delete_study_set, fetch_item_progress, fetch_study_items, fetch_test_attempts,
-    log_study_session, publish_study_set, save_item_progress, save_test_attempt,
-    sync_study_assignment, unpublish_study_set, update_study_item,
+    log_study_session, save_item_progress, save_test_attempt,
+    sync_study_assignment, update_study_item,
 )
 from app.services.at_once import at_once
 from app.study_sets import (
@@ -21,7 +21,7 @@ from app.study_sets import (
 from app.assignments import format_due
 from app.views.base_view import BaseView
 from app.views.study_common import (
-    TEST_STAGES, engine_ready, run_engine, stage_detail, study_set_error_text,
+    TEST_STAGES, engine_ready, run_engine, share_set, stage_detail, study_set_error_text,
 )
 from app.widgets import ui
 from app.widgets.set_modes import MasteryBar, SetFlashcards, SetLearn, SetTest
@@ -98,7 +98,7 @@ class StudySetView(BaseView):
         self.mastery_label = ui.split_label(terms, font=config.FONT_SMALL)
         self.mastery_label.pack(anchor="w", padx=18)
         self.publish_panel = ctk.CTkFrame(terms, fg_color="transparent")
-        ui.body_label(self.publish_panel, "Shared with", font=config.FONT_SMALL,
+        ui.body_label(self.publish_panel, "In these courses", font=config.FONT_SMALL,
                       muted=True).pack(anchor="w")
         self.publish_list = ctk.CTkFrame(self.publish_panel, fg_color="transparent")
         self.publish_list.pack(fill="x")
@@ -486,7 +486,7 @@ class StudySetView(BaseView):
         parts = [f"{len(self.items) or study_set.item_count} terms", study_set.source_text()]
         shared = [c.title for c in study.courses if c.id in study_set.course_ids]
         if shared:
-            parts.append("Shared with " + ", ".join(shared))
+            parts.append("In " + ", ".join(shared))
         if not study_set.owned_by(self._user_id()):
             parts.append("From your teacher" if not study.is_teacher else "Not yours to edit")
         self.subtitle_label.configure(text=ui.SEPARATOR.join(p for p in parts if p))
@@ -739,25 +739,19 @@ class StudySetView(BaseView):
         study_set = self.study_set
         if study_set is None:
             return
-        if not self._online():
-            return
-        token = self.app.session["access_token"]
-        call = publish_study_set if shared else unpublish_study_set
 
-        def done(_r, error: SupabaseError | None) -> None:
-            if error is not None:
-                self.error_label.configure(text=study_set_error_text(error, "share this set"))
-                self._fill_publish()
+        def done(error: SupabaseError | None) -> None:
+            if self.study_set is not study_set:
                 return
-            ids = set(study_set.course_ids)
-            (ids.add if shared else ids.discard)(course_id)
-            study_set.course_ids = sorted(ids)
-            self._refresh_header()
-            self.app.set_status("Shared with the class" if shared else "No longer shared")
+            if error is not None:
+                self.error_label.configure(
+                    text=study_set_error_text(error, "change this set's courses"))
+            else:
+                self._refresh_header()
+                self.app.set_status("Added to the course" if shared else "Taken out of the course")
+            self._fill_publish()
 
-        self.app.run_in_background(
-            lambda: call(config.SUPABASE_URL, config.SUPABASE_ANON_KEY, token, study_set.id,
-                         course_id), done)
+        share_set(self.app, study_set, course_id, shared, done)
 
     # Short windows keep the title
     def _squeeze_banner(self, tight: bool) -> None:

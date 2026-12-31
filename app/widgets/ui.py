@@ -8,8 +8,8 @@ from PIL import Image, ImageDraw
 from app import config
 from app.courses import Course
 from app.widgets.sketch import (
-    PencilLoader, SketchHeading, Squiggle, background_of, card_face, count_up, mix,
-    install_sketch_scrollbars, press_face, scaling, sketch, SketchIcon, sketch_chevron,
+    PencilLoader, SketchHeading, Squiggle, background_of, card_face, count_up, font_for,
+    mix, install_sketch_scrollbars, press_face, scaling, sketch, SketchIcon, sketch_chevron,
     sketch_toggle,
 )
 
@@ -192,6 +192,23 @@ def link_button(master, text: str, command, **kwargs) -> ctk.CTkButton:
         text_color_disabled=config.COLOR_TEXT_MUTED, height=30, width=10,
         corner_radius=6, **kwargs,
     )
+
+
+# Dark popup, one open at a time
+def popup_menu(widget) -> tk.Menu:
+    window = widget.winfo_toplevel()
+    old = getattr(window, "_popup", None)
+    if old is not None:
+        old.destroy()
+    menu = window._popup = tk.Menu(
+        window, tearoff=False, font=font_for(widget, config.FONT_BODY), bd=0, relief="flat",
+        bg=config.COLOR_SURFACE_ALT, fg=config.COLOR_TEXT, activebackground=config.COLOR_HOVER,
+        activeforeground=config.COLOR_TEXT, selectcolor=config.COLOR_ACCENT)
+    return menu
+
+
+def pop_under(menu: tk.Menu, widget) -> None:
+    menu.tk_popup(widget.winfo_rootx(), widget.winfo_rooty() + widget.winfo_height())
 
 
 # Second click runs it

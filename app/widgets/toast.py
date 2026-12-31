@@ -36,7 +36,8 @@ def flash_taskbar(window) -> None:
 
 class Toast(ctk.CTkToplevel):
     def __init__(self, master, note: Note, slot: int, on_open: Callable[[], None],
-                 on_close: Callable[["Toast"], None]) -> None:
+                 on_close: Callable[["Toast"], None], heading: str = "Reminder",
+                 open_text: str = "Open notes") -> None:
         super().__init__(master, fg_color=config.COLOR_BG)
         self.overrideredirect(True)
         self.attributes("-topmost", True)
@@ -46,7 +47,7 @@ class Toast(ctk.CTkToplevel):
                              border_width=0, border_color=config.COLOR_ACCENT)
         sketch(frame, width=2.0, color=config.COLOR_ACCENT)
         frame.pack(fill="both", expand=True, padx=2, pady=2)
-        ctk.CTkLabel(frame, text="Reminder", font=config.FONT_SMALL,
+        ctk.CTkLabel(frame, text=heading, font=config.FONT_SMALL,
                      text_color=config.COLOR_ACCENT_SOFT).pack(anchor="w", padx=18, pady=(12, 0))
         self.title_label = ctk.CTkLabel(frame, text=note.label, font=config.FONT_CARD_TITLE,
                                         text_color=config.COLOR_TEXT, wraplength=TOAST_WIDTH - 40,
@@ -59,7 +60,7 @@ class Toast(ctk.CTkToplevel):
                           wraplength=TOAST_WIDTH - 40).pack(anchor="w", padx=18)
         buttons = ctk.CTkFrame(frame, fg_color="transparent")
         buttons.pack(fill="x", padx=14, pady=(8, 12))
-        self.open_btn = ui.primary_button(buttons, "Open notes", lambda: self._close(on_open),
+        self.open_btn = ui.primary_button(buttons, open_text, lambda: self._close(on_open),
                                           width=110, height=32)
         self.open_btn.pack(side="right")
         self.dismiss_btn = ui.secondary_button(buttons, "Dismiss", lambda: self._close(None),
@@ -116,6 +117,16 @@ class ReminderClock:
         self.app.bell()
         flash_taskbar(self.app)
         self.app.set_status(f"Reminder: {note.label}")
+
+    # Pop-up outside reminders
+    def alert(self, heading: str, title: str, detail: str, open_text: str,
+              on_open: Callable[[], None]) -> Toast:
+        toast = Toast(self.app, Note(title=title, body=detail), len(self.toasts), on_open,
+                      self._closed, heading=heading, open_text=open_text)
+        self.toasts.append(toast)
+        self.app.bell()
+        flash_taskbar(self.app)
+        return toast
 
     def _closed(self, toast: Toast) -> None:
         if toast in self.toasts:

@@ -23,10 +23,12 @@ from app.services import (
     download_submission_file,
     fetch_enrolled_student_ids,
     fetch_folders,
+    fetch_marks,
     fetch_students,
     fetch_submissions,
     move_assignment,
     save_grade,
+    save_mark,
     save_submission,
     upload_submission_file,
 )
@@ -37,6 +39,9 @@ from app.widgets import ui
 from app.widgets.sketch import card_face, sketch
 
 NO_FOLDER = "No folder"
+# Teacher marks, menu text to stored value
+MARKS = {"No mark": "", "Missing": "missing", "Late": "late", "Excused": "excused"}
+MARK_TEXT = {"missing": "Marked missing", "late": "Marked late", "excused": "Excused"}
 COMMENT_HEIGHT = 80
 ICON_SIZE = (40, 40)
 
@@ -183,6 +188,11 @@ class AssignmentView(BaseView):
             child.destroy()
         self.download_buttons = {}
         self.grade_entries = {}
+        self.marks: dict[str, str] = {}
+        self.marks_ready = False
+        self.mark_menus: dict[str, ctk.CTkOptionMenu] = {}
+        self.mark_labels: dict[str, ui.SplitLabel] = {}
+        self.my_mark = ""
         self.grade_buttons = {}
         self.dropbox_submissions = {}
         self._saving = set()
@@ -209,17 +219,22 @@ class AssignmentView(BaseView):
                     lambda: fetch_students(url, key, token),
                     lambda: fetch_enrolled_student_ids(url, key, token, assignment.course_id),
                     lambda: (fetch_folders(url, key, token, assignment.course_id) if bare
-                             else None)))
+                             else None),
+                    lambda: _marks_or_none(url, key, token, assignment.id)))
 
             self.app.run_in_background(
                 work, lambda result, error: self._on_dropbox_loaded(load_id, result, error)
             )
         else:
+            def own() -> tuple:
+                url, key = config.SUPABASE_URL, config.SUPABASE_ANON_KEY
+                rows, marks = at_once(
+                    lambda: fetch_submissions(url, key, token, assignment.id),
+                    lambda: _marks_or_none(url, key, token, assignment.id))
+                return rows, marks
+
             self.app.run_in_background(
-                lambda: fetch_submissions(
-                    config.SUPABASE_URL, config.SUPABASE_ANON_KEY, token, assignment.id
-                ),
-                lambda rows, error: self._on_own_loaded(load_id, rows, error),
+                own, lambda result, error: self._on_own_loaded(load_id, result, error),
             )
 
     def _on_dropbox_loaded(self, load_id: int, result, error: SupabaseError | None) -> None:
@@ -229,7 +244,10 @@ class AssignmentView(BaseView):
         if error is not None or result is None:
             self.panel_message.configure(text=assignment_error_text(error, "see this dropbox"))
             return
-        rows, students, enrolled, folders = result
+        rows, students, enrolled, folders, marks = result
+        # None means marks aren't set up
+        self.marks_ready = marks is not None
+        self.marks = dict(marks or {})
         if folders is not None and self.course is not None:
             self.course.load_folders(folders)
             self._fill_folder_menu()
@@ -294,17 +312,19 @@ class AssignmentView(BaseView):
         words.pack(side="left", fill="x", expand=True, padx=(0, 16), pady=(8, 12))
         ui.body_label(words, name, anchor="w", height=22).pack(anchor="w")
         if submission is None:
-            missing = self.assignment.is_past_due()
-            status = "Missing" if missing else "Not handed in yet"
-            color = config.COLOR_ERROR if missing else config.COLOR_TEXT_MUTED
+            if self.marks_ready:
+                self._add_mark_menu(row, student_id, self.marks.get(student_id, ""))
+            status, color = self._absent_status(student_id)
         else:
             late = submission.is_late(self.assignment)
             status = (f"{submission.status(self.assignment)}{ui.SEPARATOR}"
                       f"{format_due(submission.submitted_at)}")
             color = config.COLOR_ERROR if late else config.COLOR_ACCENT_SOFT
-        ui.SplitLabel(words, text=status, font=config.FONT_SMALL, text_color=color,
-                      height=18).pack(anchor="w")
+        label = ui.SplitLabel(words, text=status, font=config.FONT_SMALL, text_color=color,
+                              height=18)
+        label.pack(anchor="w")
         if submission is None:
+            self.mark_labels[student_id] = label
             return
         if submission.comment:
             comment = ui.body_label(words, f"“{submission.comment}”", muted=True, anchor="w",
@@ -317,6 +337,60 @@ class AssignmentView(BaseView):
                 lambda: self._on_download(submission, name), height=36)
             button.pack(anchor="w", pady=(6, 0))
             self.download_buttons[student_id] = button
+
+    # Teacher mark beats the due date
+    def _absent_status(self, student_id: str) -> tuple[str, str]:
+        assert self.assignment is not None
+        mark = self.marks.get(student_id, "")
+        missing = mark in ("missing", "late") or (not mark and self.assignment.is_past_due())
+        status = MARK_TEXT.get(mark) or ("Missing" if missing else "Not handed in yet")
+        return status, config.COLOR_ERROR if missing else config.COLOR_TEXT_MUTED
+
+    def _add_mark_menu(self, row, student_id: str, mark: str) -> None:
+        label = next(k for k, v in MARKS.items() if v == mark)
+        variable = tk.StringVar(value=label)
+        menu = ui.option_menu(row, variable, list(MARKS),
+                              command=lambda choice: self._on_mark(student_id, choice))
+        menu.configure(width=120)
+        menu.pack(side="right", anchor="n", padx=(10, 16), pady=(12, 13))
+        self.mark_menus[student_id] = menu
+
+    def _on_mark(self, student_id: str, choice: str) -> None:
+        assignment = self.assignment
+        if assignment is None or not self.app.session:
+            return
+        mark = MARKS[choice]
+        before = self.marks.get(student_id, "")
+        if mark == before:
+            return
+        token = self.app.session["access_token"]
+        load_id = self._load_id
+        self.app.set_status("Saving mark...")
+
+        def on_done(_result, error: SupabaseError | None) -> None:
+            if load_id != self._load_id:
+                return
+            if error is not None:
+                self.app.set_status(assignment_error_text(error, "save that mark"))
+                menu = self.mark_menus.get(student_id)
+                if menu is not None:
+                    menu.set(next(k for k, v in MARKS.items() if v == before))
+                return
+            if mark:
+                self.marks[student_id] = mark
+            else:
+                self.marks.pop(student_id, None)
+            self.app.set_status(MARK_TEXT.get(mark, "Mark cleared"))
+            label = self.mark_labels.get(student_id)
+            if label is not None:
+                text, color = self._absent_status(student_id)
+                label.configure(text=text, text_color=color)
+
+        self.app.run_in_background(
+            lambda: save_mark(config.SUPABASE_URL, config.SUPABASE_ANON_KEY, token,
+                              assignment.id, student_id, mark),
+            on_done,
+        )
 
     def _add_grade_controls(
         self, row, name: str, student_id: str, submission: Submission
@@ -424,14 +498,16 @@ class AssignmentView(BaseView):
         )
 
     def _on_own_loaded(
-        self, load_id: int, rows: list[dict] | None, error: SupabaseError | None
+        self, load_id: int, result: tuple | None, error: SupabaseError | None
     ) -> None:
         if load_id != self._load_id:
             return
         self.pencil.hide()
-        if error is not None or rows is None:
+        if error is not None or result is None:
             self.panel_message.configure(text=assignment_error_text(error, "see your submission"))
             return
+        rows, marks = result
+        self.my_mark = next(iter((marks or {}).values()), "")
         self.my_submission = Submission.from_row(rows[0]) if rows else None
         self._show_own_status()
         if self.my_submission and self.my_submission.comment:
@@ -441,9 +517,14 @@ class AssignmentView(BaseView):
     def _show_own_status(self) -> None:
         assert self.assignment is not None
         mine = self.my_submission
+        mark = getattr(self, "my_mark", "")
         if mine is None:
             text = "Not submitted yet."
-            if self.assignment.is_past_due():
+            if mark == "excused":
+                text = "Your teacher excused you from this one."
+            elif mark:
+                text += f" Your teacher {MARK_TEXT[mark].lower()}. You can still hand it in."
+            elif self.assignment.is_past_due():
                 text += " It's past due, but you can still hand it in late."
             self.submit_btn.configure(text="Submit")
         else:
@@ -612,6 +693,14 @@ class AssignmentView(BaseView):
 
 def _grade_text(submission: Submission) -> str:
     return format_number(submission.grade) if submission.grade is not None else ""
+
+
+# None until marks are set up
+def _marks_or_none(url: str, key: str, token: str, assignment_id: str) -> dict[str, str] | None:
+    try:
+        return fetch_marks(url, key, token, assignment_id)
+    except SupabaseError:
+        return None
 
 
 def assignment_error_text(error: SupabaseError | None, action: str) -> str:

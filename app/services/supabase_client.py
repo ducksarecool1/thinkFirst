@@ -8,9 +8,12 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
+from datetime import datetime, timezone
 from typing import Any
 
 TIMEOUT_SECONDS = 10
+# App sets this, stale token in, fresh out
+token_renewer: Callable[[str], str | None] | None = None
 
 # Loading certificates takes 15 ms
 _tls = functools.cache(ssl.create_default_context)
@@ -267,6 +270,32 @@ def save_grade(
     return rows[0]
 
 
+# Teacher marks by student
+def fetch_marks(url: str, key: str, access_token: str, assignment_id: str) -> dict[str, str]:
+    query = urllib.parse.urlencode({"assignment_id": f"eq.{assignment_id}",
+                                    "select": "student_id,mark"})
+    rows = _request(url, key, "GET", f"/rest/v1/assignment_marks?{query}",
+                    access_token=access_token)
+    return {row["student_id"]: row["mark"] for row in rows}
+
+
+# Blank mark clears it
+def save_mark(url: str, key: str, access_token: str, assignment_id: str, student_id: str,
+              mark: str) -> None:
+    if not mark:
+        query = urllib.parse.urlencode({"assignment_id": f"eq.{assignment_id}",
+                                        "student_id": f"eq.{student_id}"})
+        _request(url, key, "DELETE", f"/rest/v1/assignment_marks?{query}",
+                 access_token=access_token, extra_headers={"Prefer": "return=minimal"})
+        return
+    _request(
+        url, key, "POST", "/rest/v1/assignment_marks?on_conflict=assignment_id,student_id",
+        body={"assignment_id": int(assignment_id), "student_id": student_id, "mark": mark},
+        access_token=access_token,
+        extra_headers={"Prefer": "resolution=merge-duplicates,return=minimal"},
+    )
+
+
 POST_COLUMNS = "id,course_id,body,created_at"
 POST_LIMIT = 50
 
@@ -306,7 +335,11 @@ def delete_post(url: str, key: str, access_token: str, post_id: str) -> None:
 
 STUDY_PLAN_COLUMNS = (
     "id,course_id,title,topic,kind,start_date,due_date,days_per_week,minutes,pace,modes,"
-    "materials,progress,created_at"
+    "materials,progress,class_plan_id,created_at"
+)
+CLASS_PLAN_COLUMNS = (
+    "id,course_id,title,topic,kind,start_date,due_date,days_per_week,minutes,pace,modes,"
+    "materials,shared_at,created_at"
 )
 ENGINE_TIMEOUT_SECONDS = 180
 
@@ -350,6 +383,45 @@ def save_study_materials(
 def delete_study_plan(url: str, key: str, access_token: str, plan_id: str) -> None:
     query = urllib.parse.urlencode({"id": f"eq.{plan_id}"})
     _request(url, key, "DELETE", f"/rest/v1/study_plans?{query}", access_token=access_token)
+
+
+def fetch_class_plans(url: str, key: str, access_token: str, course_id: str = "") -> list[dict]:
+    params = {"select": CLASS_PLAN_COLUMNS, "order": "due_date,id"}
+    if course_id:
+        params["course_id"] = f"eq.{course_id}"
+    query = urllib.parse.urlencode(params)
+    return _request(url, key, "GET", f"/rest/v1/class_plans?{query}", access_token=access_token)
+
+
+def create_class_plan(url: str, key: str, access_token: str, row: dict) -> dict:
+    rows = _request(
+        url, key, "POST", f"/rest/v1/class_plans?select={CLASS_PLAN_COLUMNS}",
+        body=row, access_token=access_token,
+        extra_headers={"Prefer": "return=representation"},
+    )
+    return rows[0]
+
+
+# Database copies it to each student
+def share_class_plan(url: str, key: str, access_token: str, plan_id: str) -> None:
+    query = urllib.parse.urlencode({"id": f"eq.{plan_id}", "select": "id"})
+    rows = _request(
+        url, key, "PATCH", f"/rest/v1/class_plans?{query}",
+        body={"shared_at": datetime.now(timezone.utc).isoformat()},
+        access_token=access_token, extra_headers={"Prefer": "return=representation"},
+    )
+    if not rows:  # RLS hides rows you can't change
+        raise SupabaseError("Only the course's teacher can share this plan.", 403, "42501")
+
+
+def delete_class_plan(url: str, key: str, access_token: str, plan_id: str) -> None:
+    query = urllib.parse.urlencode({"id": f"eq.{plan_id}"})
+    _request(url, key, "DELETE", f"/rest/v1/class_plans?{query}", access_token=access_token)
+
+
+def fetch_class_plan_progress(url: str, key: str, access_token: str, plan_id: str) -> list[dict]:
+    return _request(url, key, "POST", "/rest/v1/rpc/class_plan_progress",
+                    body={"plan": int(plan_id)}, access_token=access_token)
 
 
 def generate_study_materials(
@@ -597,7 +669,13 @@ def study_generate(
     if on_event is None:
         return _request(url, key, "POST", path, body=request, access_token=access_token,
                         timeout=GENERATE_TIMEOUT_SECONDS)
-    return _stream(url, key, path, access_token, request, on_event, GENERATE_TIMEOUT_SECONDS)
+    try:
+        return _stream(url, key, path, access_token, request, on_event, GENERATE_TIMEOUT_SECONDS)
+    except SupabaseError as exc:
+        fresh = _renewed(access_token, exc)
+        if fresh is None:
+            raise
+    return _stream(url, key, path, fresh, request, on_event, GENERATE_TIMEOUT_SECONDS)
 
 
 # Progress lines, then the result
@@ -646,6 +724,14 @@ def _stream(
     raise SupabaseError("The study engine stopped before it finished. Try again.", 502)
 
 
+# Expired token, renew and retry once
+def _renewed(access_token: str | None, error: SupabaseError) -> str | None:
+    if error.status != 401 or not access_token or token_renewer is None:
+        return None
+    fresh = token_renewer(access_token)
+    return fresh if fresh and fresh != access_token else None
+
+
 def _request(
     url: str,
     key: str,
@@ -657,6 +743,29 @@ def _request(
     raw_body: bytes | None = None,
     raw_response: bool = False,
     timeout: float = TIMEOUT_SECONDS,
+) -> Any:
+    try:
+        return _send(url, key, method, path, body, access_token, extra_headers, raw_body,
+                     raw_response, timeout)
+    except SupabaseError as exc:
+        fresh = _renewed(access_token, exc)
+        if fresh is None:
+            raise
+    return _send(url, key, method, path, body, fresh, extra_headers, raw_body, raw_response,
+                 timeout)
+
+
+def _send(
+    url: str,
+    key: str,
+    method: str,
+    path: str,
+    body: dict | None,
+    access_token: str | None,
+    extra_headers: dict[str, str] | None,
+    raw_body: bytes | None,
+    raw_response: bool,
+    timeout: float,
 ) -> Any:
     if not url or not key:
         raise SupabaseError(

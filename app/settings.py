@@ -10,6 +10,8 @@ class Settings:
     animations: bool = True
     squiggles: bool = True
     walkthrough: bool = False
+    focus_minutes: int = 25
+    break_minutes: int = 5
 
 
 def system_animations() -> bool:
@@ -36,9 +38,11 @@ def load() -> Settings:
         return defaults
     if not isinstance(data, dict):
         return defaults
-    for name in asdict(defaults):
-        if isinstance(data.get(name), bool):
-            setattr(defaults, name, data[name])
+    for name, default in asdict(defaults).items():
+        value = data.get(name)
+        # bool is an int, so match exactly
+        if type(value) is type(default) and (type(value) is bool or 0 < value <= 180):
+            setattr(defaults, name, value)
     return defaults
 
 

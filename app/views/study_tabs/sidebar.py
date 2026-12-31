@@ -9,11 +9,14 @@ from app.widgets.sketch import background_of, sketch
 SIDEBAR_WIDTH = 210
 # Section, then key, label, icon
 SECTIONS = (
-    ("Main", (("Sets", "Home", "home"), ("Plans", "Plans", "calendar"),
+    ("Main", (("Sets", "Home", "home"), ("Materials", "Home", "home"),
+              ("Plans", "Plans", "calendar"),
               ("Focus", "Focus", "timer"))),
     ("Library", (("All", "All sets", "cards"), ("Mine", "Made by you", "person"),
                  ("From classes", "From classes", "board"),
                  ("To review", "To review", "review"),
+                 ("In courses", "In your courses", "board"),
+                 ("Not shared", "Not in a course", "note"),
                  ("Assigned", "Assigned", "clipboard"))),
     ("Tools", (("Notes", "Notes", "note"),)),
 )
@@ -34,6 +37,8 @@ class StudySidebar(ctk.CTkFrame):
         self.back_btn.pack(anchor="w", padx=(4, 0), pady=(0, 10))
 
         self.headings: list[ctk.CTkLabel] = []
+        self.hidden: set[str] = set()
+        self._tight = False
         for heading, items in SECTIONS:
             label = ctk.CTkLabel(self, text=heading, font=(config.FONT_SANS_BOLD, 13, "bold"),
                                  text_color=config.COLOR_TEXT_MUTED, anchor="w", height=1)
@@ -43,14 +48,31 @@ class StudySidebar(ctk.CTkFrame):
                 self._row(key, label, icon)
         ui.on_cramped(self, 560, self._squeeze)
 
+    # Drop rows a role can't use
+    def hide(self, keys: set[str]) -> None:
+        if keys == self.hidden:
+            return
+        self.hidden = set(keys)
+        for heading in self.headings:
+            heading.pack_forget()
+        for row, _mark, _text in self.rows.values():
+            row.pack_forget()
+        for heading, (_title, items) in zip(self.headings, SECTIONS):
+            heading.pack(anchor="w", padx=14, pady=(3, 0) if self._tight else (10, 4))
+            for key, _label, _icon in items:
+                if key not in self.hidden:
+                    self.rows[key][0].pack(anchor="w", padx=(4, 0), pady=0 if self._tight else 1)
+
     # Every row fits short windows
     def _squeeze(self, tight: bool) -> None:
+        self._tight = tight
         self.back_btn.pack_configure(pady=(0, 2 if tight else 10))
         for label in self.headings:
             label.pack_configure(pady=(3, 0) if tight else (10, 4))
-        for row, _mark, _text in self.rows.values():
+        for key, (row, _mark, _text) in self.rows.items():
             row.configure(height=31 if tight else 38)
-            row.pack_configure(pady=0 if tight else 1)
+            if key not in self.hidden:
+                row.pack_configure(pady=0 if tight else 1)
 
     def _row(self, key: str, label: str, icon: str) -> None:
         # Fixed width for CTk canvas

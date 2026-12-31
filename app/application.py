@@ -22,6 +22,7 @@ from app.views import (
     CourseView,
     CreateAssignmentView,
     CreateCourseView,
+    ClassPlanView,
     CreateStudyPlanView,
     CreateStudySetView,
     DashboardView,
@@ -40,6 +41,7 @@ from app.widgets import StatusBar, ui
 from app.notes import NotesStore
 from app.widgets.coach import WINDOW_ONLY, Coach
 from app.widgets.toast import ReminderClock
+from app.session_keeper import SessionKeeper
 from app.widgets.sketch import (
     Animator, LogoMark, background_of, resolve_color, scaling, sketch,
 )
@@ -64,6 +66,7 @@ VIEWS = (
     CalendarView,
     StudyView,
     StudyPlanView,
+    ClassPlanView,
     CreateStudyPlanView,
     CreateStudySetView,
     StudySetView,
@@ -158,6 +161,7 @@ class Application(ctk.CTk):
 
         self.coach = Coach(self)
         self.reminders = ReminderClock(self, self.notes_store, self.open_notes)
+        self.session_keeper = SessionKeeper(self)
         self.show_view("HomeView")
         self.set_status("Ready")
         self.views["HomeView"].restore_saved_session()
@@ -182,7 +186,11 @@ class Application(ctk.CTk):
 
     # Tell the user, keep the traceback
     def report_callback_exception(self, exc, val, tb) -> None:
-        traceback.print_exception(exc, val, tb)
+        # An error here would close the app
+        try:
+            traceback.print_exception(exc, val, tb)
+        except (AttributeError, OSError, ValueError):
+            pass
         try:
             self.set_status("Something went wrong. Go back and try again.")
         except (AttributeError, tk.TclError):
@@ -328,10 +336,14 @@ class Application(ctk.CTk):
     def set_status(self, text: str) -> None:
         self.status_bar.set(text)
 
-    # Land on Study after sign-in
+    # Teachers land on Dashboard, students on Study
     def enter_home(self, dashboard: str) -> None:
         self.home_dashboard = dashboard
-        self.views["StudyView"].open_for(dashboard, dashboard == "TeacherDashboardView")
+        self.session_keeper.started(self.session or {})
+        if dashboard == "TeacherDashboardView":
+            self.show_view(dashboard)
+        else:
+            self.views["StudyView"].open_for(dashboard, False)
         self.after(WARM_AFTER_MS * 2, self._warm_pages)
 
     def open_notes(self) -> None:
@@ -401,6 +413,17 @@ class Application(ctk.CTk):
                 finish()
             except Exception as exc:
                 self.report_callback_exception(type(exc), exc, exc.__traceback__)
+        if self.session_keeper.lapsed and self.session:
+            self.sign_in_again()
+
+    # Renewal failed, say so
+    def sign_in_again(self) -> None:
+        self.session_keeper.lapsed = False
+        self.log_out()
+        home = self.views["HomeView"]
+        home.show_step("login")
+        home.feedback_label.configure(text="Your sign-in ran out. Log in again to keep going.")
+        self.set_status("Signed out")
 
     def show_about(self) -> None:
         messagebox.showinfo(

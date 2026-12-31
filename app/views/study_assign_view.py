@@ -29,6 +29,7 @@ class StudyAssignView(BaseView):
         self.student_vars: dict[str, tk.BooleanVar] = {}
         self.due_day: date | None = None
         self._load_id = 0
+        self.back_view = "StudySetView"
 
         header = ctk.CTkFrame(self, fg_color="transparent")
         header.pack(fill="x")
@@ -110,8 +111,10 @@ class StudyAssignView(BaseView):
 
     # Open the form
 
-    def open_for(self, study_set: StudySet) -> None:
+    def open_for(self, study_set: StudySet, back_view: str = "StudySetView",
+                 course_id: str = "") -> None:
         self.study_set = study_set
+        self.back_view = back_view
         self.title_label.configure(text=f"Assign {study_set.title}")
         self.name_var.set(f"Study: {study_set.title}"[:100])
         self.instructions_box.delete("1.0", "end")
@@ -130,7 +133,8 @@ class StudyAssignView(BaseView):
         self.course_vars = {}
         # a teacher with one course gets it ticked already
         for course in study.courses:
-            var = tk.BooleanVar(value=len(study.courses) == 1 or course.id in study_set.course_ids)
+            ticked = course.id == course_id if course_id else course.id in study_set.course_ids
+            var = tk.BooleanVar(value=len(study.courses) == 1 or ticked)
             box = ui.checkbox(self.course_list, course.title, var)
             box.configure(command=self._fill_students)
             self.course_vars[course.id] = var
@@ -149,7 +153,7 @@ class StudyAssignView(BaseView):
     def _go_back(self) -> None:
         # bumping the id makes a roster load still in flight drop its result
         self._load_id += 1
-        self.app.show_view("StudySetView")
+        self.app.show_view(self.back_view)
 
     def _load_roster(self) -> None:
         self._load_id += 1
@@ -273,5 +277,9 @@ class StudyAssignView(BaseView):
         study.study_assignments.sort(key=lambda a: a.due_at)
         count = len(assignments)
         self.app.set_status(f"Assigned to {count} class{'' if count == 1 else 'es'}")
+        # Results go back to the set page
+        page = self.app.views["StudySetView"]
+        if page.study_set is None or page.study_set.id != self.study_set.id:
+            page.open_for(self.study_set, back_view=self.back_view)
         self.app.views["StudyAnalyticsView"].open_for(self.study_set,
                                                       assignment_id=assignments[0].id)

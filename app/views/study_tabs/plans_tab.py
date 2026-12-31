@@ -39,6 +39,11 @@ class PlansTab:
             "course materials."
         )
         ui.show_body(self.plans_grid._parent_frame, self.plans_empty, empty, self.plans_message)
+        # One New plan button
+        if empty:
+            self.new_plan_btn.pack_forget()
+        elif not self.new_plan_btn.winfo_manager():
+            self.new_plan_btn.pack(side="right")
         if self.plans_problem and not self.plans:
             self.plans_grid._parent_frame.pack_forget()
         for index, plan in enumerate(self.plans):
@@ -62,6 +67,8 @@ class PlansTab:
         tone = config.COLOR_ERROR if left < 0 else (
             config.COLOR_ACCENT if left <= 3 else config.COLOR_ACCENT_SOFT)
         kind = KINDS.get(plan.kind, "Test")
+        if plan.class_plan_id:
+            kind = f"Class {kind.lower()}"
         meta = f"{kind}  |  {plan.course_title}" if plan.course_title else kind
         widgets = [
             ui.SplitLabel(card, text=meta, font=config.FONT_SMALL,

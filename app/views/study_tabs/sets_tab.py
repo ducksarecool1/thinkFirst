@@ -20,6 +20,8 @@ STATUS_COLORS = {
 LIBRARY_CARD_HEIGHT = 150
 JUMP_LIMIT = 4
 LIBRARY_FILTERS = ("All", "Mine", "From classes", "To review")
+TEACHER_FILTERS = ("All", "In courses", "Not shared")
+CHIP_NAMES = {"Not shared": "Not in a course"}
 # Deep indigo under white text
 FILTER_ON = "#3b4d85"
 FILTER_ON_HOVER = "#475b99"
@@ -119,14 +121,13 @@ class SetsTab:
         self.filter_var = tk.StringVar(value=LIBRARY_FILTERS[0])
         self.filter_switch = ctk.CTkFrame(library, fg_color="transparent")
         self.filter_chips: dict[str, ctk.CTkButton] = {}
-        for name in LIBRARY_FILTERS:
+        for name in dict.fromkeys((*LIBRARY_FILTERS, *TEACHER_FILTERS)):
             chip = ctk.CTkButton(
-                self.filter_switch, text=name, height=30, width=20, corner_radius=15,
+                self.filter_switch, text=CHIP_NAMES.get(name, name), height=30, width=20, corner_radius=15,
                 font=config.FONT_SMALL, text_color=config.COLOR_TEXT, border_width=0,
                 fg_color=config.COLOR_BLUE_DEEP, hover_color=config.COLOR_PURPLE_HOVER,
                 command=lambda n=name: self.filter_var.set(n))
             sketch(chip, width=1.2, hover=True, hover_color=config.COLOR_PURPLE)
-            chip.pack(side="left", padx=(0, 6))
             self.filter_chips[name] = chip
         self.filter_var.trace_add("write", lambda *_a: self._on_filter())
         self._paint_filters()
@@ -153,6 +154,16 @@ class SetsTab:
                               for grid in (self.mine_grid, self.shared_grid)}
         self.set_cards: dict[str, ctk.CTkFrame] = {}
 
+    # Each role has its own chips
+    def _show_filters(self) -> None:
+        names = TEACHER_FILTERS if self.is_teacher else LIBRARY_FILTERS
+        for chip in self.filter_chips.values():
+            chip.pack_forget()
+        for name in names:
+            self.filter_chips[name].pack(side="left", padx=(0, 6))
+        if self.filter_var.get() not in names:
+            self.filter_var.set(names[0])
+
     # Chips under the title when narrow
     def _drop_filters(self, narrow: bool) -> None:
         self.filter_switch.grid_configure(row=int(narrow), column=0 if narrow else 1,
@@ -178,7 +189,7 @@ class SetsTab:
         return ui.split_label(master, text, muted=False, font=config.FONT_CARD_TITLE)
 
     def _create_tile(self, master, source: str, mark: str, title: str, hint: str,
-                     color: str) -> ctk.CTkFrame:
+                     color: str, command=None) -> ctk.CTkFrame:
         tile = ctk.CTkFrame(master, fg_color=config.COLOR_BLUE, corner_radius=16, border_width=0,
                             border_color=ui.quiet_edge(color), cursor="hand2")
         card_face(tile)
@@ -201,7 +212,8 @@ class SetsTab:
         for label in labels:
             label.pack(anchor="w")
         for widget in (tile, badge, mark_icon, words, *labels):
-            widget.bind("<Button-1>", lambda _e, s=source: self.new_set(s), add="+")
+            widget.bind("<Button-1>", lambda _e: command() if command else self.new_set(source),
+                        add="+")
         return tile
 
     def new_set(self, source: str = "notes") -> None:
@@ -257,6 +269,11 @@ class SetsTab:
 
     def _fill_sets(self) -> None:
         now = datetime.now().astimezone()
+        if self.is_teacher:
+            self._fill_materials()
+            self._fill_assigned(now)
+            self._fill_library()
+            return
         streak = study_streak(self.session_days)
         due = due_for_review(self.item_progress, now)
         mastered, total = mastery_summary(self.study_sets, self.item_progress)
@@ -271,26 +288,22 @@ class SetsTab:
                      f"{round(100 * mastered / total)}%" if total else "–")
         self.tile_notes["mastery"].configure(text=f"{mastered} of {total} Terms Mastered"
                                              if total else "Terms Mastered")
-        if self.is_teacher:
-            ui.show_stat(self.tile_values["assigned"], str(len(self.study_assignments)))
-            self.tile_notes["assigned"].configure(text="Assignments Made")
-        else:
-            ui.show_stat(
-                self.tile_values["assigned"], str(len(open_assignments)),
-                text_color=config.COLOR_ERROR if any(
-                    assignment_status(a, self.submission_for(a.id), now) == "overdue"
-                    for a in open_assignments) else config.COLOR_ACCENT)
-            self.tile_notes["assigned"].configure(text="Assignments to Finish")
+        ui.show_stat(
+            self.tile_values["assigned"], str(len(open_assignments)),
+            text_color=config.COLOR_ERROR if any(
+                assignment_status(a, self.submission_for(a.id), now) == "overdue"
+                for a in open_assignments) else config.COLOR_ACCENT)
+        self.tile_notes["assigned"].configure(text="Assignments to Finish")
 
         hour = datetime.now().hour
         part = "morning" if hour < 12 else "afternoon" if hour < 18 else "evening"
         self.greeting_label.configure(text=f"Good {part}, {self.app.current_user or 'there'}")
 
-        for frame in (self.assigned_list, self.jump_row, self.plans_row):
+        for frame in (self.jump_row, self.plans_row):
             for child in frame.winfo_children():
                 child.destroy()
         for widget in (self.create_heading, self.create_row, self.jump_heading, self.jump_row,
-                       self.plans_heading, self.plans_row, self.assigned_note):
+                       self.plans_heading, self.plans_row):
             widget.pack_forget()
         self.set_cards = {}
         self.sets_message.configure(text=self.sets_problem)
@@ -324,8 +337,11 @@ class SetsTab:
         self._fill_library()
 
     def _fill_assigned(self, now: datetime) -> None:
+        for child in self.assigned_list.winfo_children():
+            child.destroy()
+        self.assigned_note.pack_forget()
         self.assigned_heading.configure(
-            text="Your assignments" if self.is_teacher else "Assigned to you")
+            text="Sets you've assigned" if self.is_teacher else "Assigned to you")
         library = ("Open the library", lambda: self.show_tab("Library"))
         still = any(assignment_status(a, self.submission_for(a.id), now) != "complete"
                     for a in self.study_assignments)
@@ -337,7 +353,7 @@ class SetsTab:
             [library] if self.is_teacher else [library, ("Review your cards", self.review_due)])
         if not self.study_assignments:
             self.assigned_note.configure(text="Nothing assigned yet." if not self.is_teacher else
-                                         "Assign a set from its page to see it here.")
+                                         "Assign a set and it shows up here with its results.")
             self.assigned_note.pack(anchor="w", pady=6)
             return
         shown = self.study_assignments if self.is_teacher else sorted(
@@ -466,6 +482,8 @@ class SetsTab:
                 return False
             if chosen == "To review":
                 return study_set.id in due_sets
+            if chosen in ("In courses", "Not shared"):
+                return bool(study_set.course_ids) == (chosen == "In courses")
             return True
 
         mine = [s for s in self.study_sets if s.owned_by(user_id) and keep(s)]
@@ -477,7 +495,9 @@ class SetsTab:
         if not mine and not shared:
             self.library_note.configure(
                 text=f"No sets match \"{typed}\"." if query else
-                "Nothing here yet." if chosen != "To review" else "No cards to review yet.")
+                "No cards to review yet." if chosen == "To review" else
+                "All your sets are in a course." if chosen == "Not shared" and self.study_sets
+                else "Nothing here yet.")
             self.library_note.pack(anchor="w", pady=(6, 10))
             return
         both = bool(mine) and bool(shared)
@@ -489,7 +509,9 @@ class SetsTab:
                 heading.pack(anchor="w", pady=(8, 2))
             grid.pack(fill="x", pady=(6, 8))
             for study_set in sets:
-                self.set_cards[study_set.id] = self._set_card(grid, study_set, now)
+                self.set_cards[study_set.id] = (
+                    self._material_card(grid, study_set) if self.is_teacher
+                    else self._set_card(grid, study_set, now))
             self._flow_library[grid]()
 
     def _set_card(self, master, study_set: StudySet, now: datetime) -> ctk.CTkFrame:
@@ -555,7 +577,10 @@ class SetsTab:
         title = ctk.CTkLabel(left, text=a.title, font=(config.FONT_SANS_BOLD, 15, "bold"),
                              anchor="w", text_color=config.COLOR_TEXT)
         title.pack(anchor="w")
-        line = ui.SplitLabel(left, text=f"{a.course_title}  |  Due {format_due(a.due_at)}",
+        detail = f"{a.course_title}  |  Due {format_due(a.due_at)}"
+        if self.is_teacher:
+            detail += f"  |  {self.finished_text(a)}"
+        line = ui.SplitLabel(left, text=detail,
                              font=config.FONT_SMALL, text_color=config.COLOR_TEXT_MUTED)
         line.pack(anchor="w")
         widgets = [row, left, title, line, chip]

@@ -55,6 +55,9 @@ def fresh_app():
 
 def signed_in(app, study, name: str):
     study.sign_in_as(app, study.user_named(name))
+    # Teachers start on their dashboard
+    if app.current_view == "TeacherDashboardView":
+        app.views["TeacherDashboardView"]._open_study()
     expect(app.current_view == "StudyView", f"{name} should land on Study, got {app.current_view}")
     return app.views["StudyView"]
 
@@ -102,7 +105,27 @@ def check_teacher_desk(app, study):
                       "World War 2 key terms"], f"teacher's sets: {titles}")
     expect(len(desk.study_assignments) == 3, f"assignments: {len(desk.study_assignments)}")
     expect(desk.coach_key() == "StudyView:teacher", desk.coach_key())
-    expect(desk.tile_values["streak"].cget("text") == "4", "teacher streak should be 4")
+    expect(desk.current_tab == "Materials", desk.current_tab)
+    made = desk.material_values["All"].cget("text")
+    expect(made == "4", f"sets made: {made}")
+    expect(desk.material_values["Not shared"].cget("text") == "1", "Algebra vocab is loose")
+
+
+def check_course_materials(app, study):
+    desk = signed_in(app, study, "msrivera")
+    algebra = next(s for s in desk.study_sets if s.title == "Algebra vocab")
+    course = next(c for c in desk.courses if c.title == "Algebra II")
+    desk.put_in_course(algebra, course, True)
+    expect({"set_id": int(algebra.id), "course_id": int(course.id)} in DB["links"], "added")
+    app.log_out()
+    signed_in(app, study, "zoe")
+    page = app.views["CourseView"]
+    page.set_course(course)
+    app.show_view("CourseView")
+    page.show_tab("Materials")
+    expect(algebra.id in page.material_rows, f"zoe's materials: {list(page.material_rows)}")
+    page.open_material(page.course_sets[0])
+    expect(app.current_view == "StudySetView", app.current_view)
 
 
 def check_results_for_cells(app, study):
@@ -243,16 +266,18 @@ def check_no_network():
     raise Failed("network calls should be blocked")
 
 
-CHECKS = [check_teacher_desk, check_results_for_cells, check_overdue_and_targeted,
+CHECKS = [check_teacher_desk, check_course_materials, check_results_for_cells, check_overdue_and_targeted,
           check_teacher_makes_publishes_assigns, check_student_completes_it,
           check_topic_set_flashcards_and_test, check_engine_failure, check_student_desk,
           check_search_filters_and_quick_create]
 
 
-def run() -> int:
+# Part of the checks, for running side by side
+def run(part: int = 0, parts: int = 1) -> int:
     failures = 0
     check_no_network()
-    for check in CHECKS:
+    checks = CHECKS[part::parts]
+    for check in checks:
         started = time.monotonic()
         app, study = fresh_app()
         try:
@@ -265,5 +290,5 @@ def run() -> int:
                 traceback.print_exc()
         finally:
             app.destroy()
-    print(f"{len(CHECKS) - failures} of {len(CHECKS)} sandbox checks passed")
+    print(f"{len(checks) - failures} of {len(checks)} sandbox checks passed")
     return 1 if failures else 0

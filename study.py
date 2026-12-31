@@ -123,6 +123,7 @@ def main() -> None:
     parser.add_argument("--tours", action="store_true", help="turn the guided tours on")
     parser.add_argument("--fast", action="store_true", help="no pauses in the fake engine")
     parser.add_argument("--check", action="store_true", help="run the sandbox checks and exit")
+    parser.add_argument("--part", metavar="K/N", default="0/1", help="with --check, run part K of N")
     parser.add_argument("--reload", action="store_true", help="reload the window when you save")
     args = parser.parse_args()
 
@@ -132,7 +133,8 @@ def main() -> None:
 
     if args.check:
         from study_sandbox import check
-        sys.exit(check.run())
+        part, parts = map(int, args.part.split("/"))
+        sys.exit(check.run(part, parts))
 
     if args.fast:
         engine.STAGE_DELAY = 0

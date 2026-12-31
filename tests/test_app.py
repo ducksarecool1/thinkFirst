@@ -159,6 +159,7 @@ def fake_create_folder(url, key, access_token, course_id, name, parent_id=""):
 
 ASSIGNMENT_ROWS: list[dict] = []
 SUBMISSION_ROWS: list[dict] = []
+MARK_ROWS: dict[tuple[str, str], str] = {}
 STORED_FILES: dict[str, bytes] = {}
 
 
@@ -195,6 +196,17 @@ def fake_move_assignment(url, key, access_token, assignment_id, folder_id=""):
     row = next(r for r in ASSIGNMENT_ROWS if str(r["id"]) == assignment_id)
     row["folder_id"] = int(folder_id) if folder_id else None
     return dict(row)
+
+
+def fake_fetch_marks(url, key, access_token, assignment_id):
+    return {s: m for (a, s), m in MARK_ROWS.items() if a == str(assignment_id)}
+
+
+def fake_save_mark(url, key, access_token, assignment_id, student_id, mark):
+    if mark:
+        MARK_ROWS[(str(assignment_id), student_id)] = mark
+    else:
+        MARK_ROWS.pop((str(assignment_id), student_id), None)
 
 
 def fake_fetch_submissions(url, key, access_token, assignment_id):
@@ -307,6 +319,41 @@ def fake_create_study_plan(url, key, access_token, row):
 def fake_fetch_study_plans(url, key, access_token):
     return [{k: v for k, v in r.items() if k != "user"}
             for r in STUDY_ROWS if r["user"] == access_token]
+
+
+CLASS_PLANS: list[dict] = []
+
+
+def fake_fetch_class_plans(url, key, access_token, course_id=""):
+    return [dict(r) for r in CLASS_PLANS if not course_id or str(r["course_id"]) == course_id]
+
+
+def fake_create_class_plan(url, key, access_token, row):
+    assert "progress" not in row
+    saved = dict(row, id=len(CLASS_PLANS) + 1, shared_at=None)
+    CLASS_PLANS.append(saved)
+    return dict(saved)
+
+
+# Stands in for the database trigger
+def fake_share_class_plan(url, key, access_token, plan_id):
+    row = next(r for r in CLASS_PLANS if str(r["id"]) == plan_id)
+    row["shared_at"] = "2026-12-31T00:00:00+00:00"
+    for course, student in sorted(ENROLLMENTS):
+        if course == str(row["course_id"]):
+            STUDY_ROWS.append(dict(row, id=len(STUDY_ROWS) + 100, user=f"token-{student}",
+                                   class_plan_id=row["id"], progress={}, courses=None))
+
+
+def fake_delete_class_plan(url, key, access_token, plan_id):
+    CLASS_PLANS[:] = [r for r in CLASS_PLANS if str(r["id"]) != plan_id]
+    STUDY_ROWS[:] = [r for r in STUDY_ROWS if str(r.get("class_plan_id")) != plan_id]
+
+
+def fake_fetch_class_plan_progress(url, key, access_token, plan_id):
+    return [{"student_id": r["user"], "username": r["user"].removeprefix("token-"),
+             "done": r["progress"].get("done", [])}
+            for r in STUDY_ROWS if str(r.get("class_plan_id")) == plan_id]
 
 
 MATERIALS_SAVED: list[tuple] = []
@@ -560,6 +607,7 @@ def fake_fetch_study_assignments(url, key, access_token, set_id=""):
 
 
 def fake_create_study_assignment(url, key, access_token, row):
+    row = {**row, "course_id": str(row["course_id"])}
     if not _teaches(access_token, row["course_id"]):
         raise SupabaseError("new row violates row-level security policy", 403, "42501")
     stored = {"instructions": "", "student_ids": None, "modes": ["learn"], "min_score": 80,
@@ -675,6 +723,7 @@ class TestApplication(unittest.TestCase):
         FOLDER_ROWS.clear()
         ASSIGNMENT_ROWS.clear()
         SUBMISSION_ROWS.clear()
+        CLASS_PLANS.clear()
         STORED_FILES.clear()
         POST_ROWS.clear()
         GRADES_SAVED.clear()
@@ -711,11 +760,15 @@ class TestApplication(unittest.TestCase):
             mock.patch("app.views.study_set_view.fetch_study_items", fake_fetch_study_items),
             mock.patch("app.views.study_set_view.fetch_test_attempts", fake_fetch_test_attempts),
             mock.patch("app.views.study_set_view.log_study_session", fake_log_study_session),
-            mock.patch("app.views.study_set_view.publish_study_set", fake_publish_study_set),
+            mock.patch("app.views.study_common.publish_study_set", fake_publish_study_set),
+            mock.patch("app.views.course_materials.fetch_study_sets", fake_fetch_study_sets),
+            mock.patch("app.views.course_materials.fetch_study_assignments",
+                       fake_fetch_study_assignments),
+            mock.patch("app.views.study_view.fetch_class_plans", fake_fetch_class_plans),
             mock.patch("app.views.study_set_view.save_item_progress", fake_save_item_progress),
             mock.patch("app.views.study_set_view.save_test_attempt", fake_save_test_attempt),
             mock.patch("app.views.study_set_view.sync_study_assignment", fake_sync_study_assignment),
-            mock.patch("app.views.study_set_view.unpublish_study_set", fake_unpublish_study_set),
+            mock.patch("app.views.study_common.unpublish_study_set", fake_unpublish_study_set),
             mock.patch("app.views.study_set_view.update_study_item", fake_update_study_item),
             mock.patch("app.views.study_assign_view.create_study_assignment", fake_create_study_assignment),
             mock.patch("app.views.study_analytics_view.delete_study_assignment", fake_delete_study_assignment),
@@ -782,6 +835,18 @@ class TestApplication(unittest.TestCase):
             mock.patch("app.views.course_list_view.fetch_courses", fake_fetch_courses),
             mock.patch("app.views.create_course_view.create_course", fake_create_course),
             mock.patch.dict(PENDING_CODES, clear=True),
+            mock.patch.dict(MARK_ROWS, clear=True),
+            mock.patch("app.views.course_view.fetch_class_plans", fake_fetch_class_plans),
+            mock.patch("app.views.create_study_plan_view.create_class_plan",
+                       fake_create_class_plan),
+            mock.patch("app.views.create_study_plan_view.delete_class_plan",
+                       fake_delete_class_plan),
+            mock.patch("app.views.class_plan_view.share_class_plan", fake_share_class_plan),
+            mock.patch("app.views.class_plan_view.delete_class_plan", fake_delete_class_plan),
+            mock.patch("app.views.class_plan_view.fetch_class_plan_progress",
+                       fake_fetch_class_plan_progress),
+            mock.patch("app.views.assignment_view.fetch_marks", fake_fetch_marks),
+            mock.patch("app.views.assignment_view.save_mark", fake_save_mark),
             mock.patch.dict(COURSE_ROWS, clear=True),
             mock.patch("app.views.add_student_view.fetch_students", fake_fetch_students),
             mock.patch(
@@ -828,7 +893,7 @@ class TestApplication(unittest.TestCase):
         self.app.destroy()
 
     def _login(self, role: str, email: str, password: str, remember: bool = False,
-               stay: bool = False):
+               stay: bool = False, study: bool = False):
         home = self.app.views["HomeView"]
         (home.teacher_btn if role == "teacher" else home.student_btn).invoke()
         home.email_var.set(email)
@@ -837,12 +902,18 @@ class TestApplication(unittest.TestCase):
         home.login_btn.invoke()
         if not stay and self.app.current_view == "StudyView":
             self.app.views["StudyView"].back_btn.invoke()
+        # Teachers start on Dashboard
+        if study and self.app.current_view == "TeacherDashboardView":
+            self.app.views["TeacherDashboardView"]._open_study()
         return home
 
-    # Assert landed on Study
+    # Teachers land on Dashboard, students on Study
     def _assert_home(self, dashboard: str) -> None:
-        self.assertEqual(self.app.current_view, "StudyView")
-        self.assertEqual(self.app.views["StudyView"].back_view, dashboard)
+        if dashboard == "TeacherDashboardView":
+            self.assertEqual(self.app.current_view, dashboard)
+        else:
+            self.assertEqual(self.app.current_view, "StudyView")
+            self.assertEqual(self.app.views["StudyView"].back_view, dashboard)
         self.assertEqual(self.app.home_dashboard, dashboard)
 
     def _saved_token(self) -> str | None:
@@ -1386,12 +1457,13 @@ class TestApplication(unittest.TestCase):
 
         self.assertFalse(self.app.views["CourseView"].add_students_btn.winfo_ismapped())
         self.assertEqual(self.app.views["CourseView"].add_students_btn.winfo_manager(), "")
-        self.assertEqual(self.app.views["CourseView"].tab_bar.tabs, ["Upcoming", "Classwork"])
+        self.assertEqual(self.app.views["CourseView"].tab_bar.tabs,
+                         ["Upcoming", "Classwork", "Materials"])
 
     def test_course_tabs_swap_pages_and_slim_the_banner(self) -> None:
         course_view = self._open_teacher_course()
         pages = course_view.tab_frames
-        self.assertEqual(course_view.tab_bar.tabs, ["Upcoming", "Classwork", "People"])
+        self.assertEqual(course_view.tab_bar.tabs, ["Upcoming", "Classwork", "Materials", "People"])
         self.assertEqual(course_view.stats_label.winfo_manager(), "pack")
 
         course_view.show_tab("Classwork")
@@ -1741,6 +1813,32 @@ class TestApplication(unittest.TestCase):
 
         self.assertIn("Late", _label_texts(self.app.views["AssignmentView"].dropbox_list))
 
+    def test_teacher_marks_work_nobody_handed_in(self) -> None:
+        course_view = self._open_teacher_course()
+        course_id = course_view.course.id
+        ENROLLMENTS.add((course_id, "student-id"))
+        row = self._seed_assignment(course_id, "Lab", days=2)
+        course_view.back_btn.invoke()
+        self.app.views["TeacherDashboardView"].courses_frame.winfo_children()[0].invoke()
+        course_view.assignment_buttons["/Lab"].invoke()
+        view = self.app.views["AssignmentView"]
+        self.assertIn("student-id", view.mark_menus)
+        self.assertEqual(view.mark_labels["student-id"].cget("text"), "Not handed in yet")
+
+        view._on_mark("student-id", "Missing")
+        self.assertEqual(MARK_ROWS, {(str(row["id"]), "student-id"): "missing"})
+        self.assertEqual(view.mark_labels["student-id"].cget("text"), "Marked missing")
+        view._on_mark("student-id", "No mark")
+        self.assertEqual(MARK_ROWS, {})
+
+        # Student sees the mark
+        MARK_ROWS[(str(row["id"]), "student-id")] = "excused"
+        self.app.log_out()
+        self._login("student", "student@example.com", "testpass")
+        self.app.views["DashboardView"].courses_frame.winfo_children()[0].invoke()
+        self.app.views["CourseView"].assignment_buttons["/Lab"].invoke()
+        self.assertIn("excused", view.panel_message.cget("text"))
+
     def test_enter_saves_a_score_and_moves_to_the_next_student(self) -> None:
         course_view = self._open_teacher_course()
         course_id = course_view.course.id
@@ -1817,6 +1915,42 @@ class TestApplication(unittest.TestCase):
         self.assertEqual(req.call_args.args[2], "PATCH")
         self.assertEqual(req.call_args.kwargs["body"], {"grade": 9})
 
+    def test_expired_token_is_renewed_and_the_request_retried(self) -> None:
+        self._login("teacher", "teacher@example.com", "teacherpass", remember=True)
+        session = self.app.session
+        session["refresh_token"] = "refresh-1"
+        stale = session["access_token"]
+        expired = SupabaseError("JWT expired", 401, "PGRST303")
+        sent = []
+
+        def send(url, key, method, path, body, token, *rest):
+            sent.append(token)
+            if token == stale:
+                raise expired
+            return [{"ok": True}]
+
+        fresh = {"access_token": "token-new", "refresh_token": "refresh-2", "expires_in": 3600}
+        with mock.patch.object(supabase_client, "_send", send), \
+                mock.patch("app.session_keeper.refresh_session", return_value=fresh):
+            rows = supabase_client._request("https://x.supabase.co", "key", "GET", "/rest/v1/x",
+                                            access_token=stale)
+        self.assertEqual(rows, [{"ok": True}])
+        self.assertEqual(sent, [stale, "token-new"])
+        self.assertEqual(session["access_token"], "token-new")
+        self.assertEqual(self._saved_token(), "refresh-2")  # Rotated token kept
+
+        # Dead refresh token signs out
+        dead = SupabaseError("Invalid Refresh Token", 400, "refresh_token_not_found")
+        with mock.patch.object(supabase_client, "_send", side_effect=expired), \
+                mock.patch("app.session_keeper.refresh_session", side_effect=dead), \
+                self.assertRaises(SupabaseError):
+            supabase_client._request("https://x.supabase.co", "key", "GET", "/rest/v1/x",
+                                     access_token="token-new")
+        self.assertTrue(self.app.session_keeper.lapsed)
+        self.app._finish_jobs([])
+        self.assertIsNone(self.app.session)
+        self.assertIn("ran out", self.app.views["HomeView"].feedback_label.cget("text"))
+
     def test_role_card_opens_sign_in_step_with_logo_bar(self) -> None:
         home = self.app.views["HomeView"]
         home.teacher_btn.invoke()
@@ -1887,7 +2021,10 @@ class TestApplication(unittest.TestCase):
         # Keep previous tab
         self.assertEqual(dashboard.tab_bar.selected, 1)
         self.assertTrue(dashboard.tab_frames["Updates"].winfo_manager())
-        self.assertNotIn("Study", dashboard.tab_frames)
+        self.assertNotIn("Materials", dashboard.tab_frames)
+        self.assertEqual(dashboard.tab_bar.tabs[0], "Materials")
+        self.assertEqual(study.title_label.cget("text"), "Materials")
+        self.assertEqual(study.current_tab, "Materials")
 
         study.back_btn.invoke()
         self.assertEqual(self.app.current_view, "TeacherDashboardView")
@@ -1988,6 +2125,99 @@ class TestApplication(unittest.TestCase):
         form.calendar.select(date.today() + timedelta(days=days), notify=True)
         form.submit_btn.invoke()
         return form
+
+    # Real course ids are numbers
+    def _open_numbered_course(self):
+        COURSE_ROWS["token-teacher-id"] = [{"id": "7", "title": "Biology", "description": ""}]
+        self._login("teacher", "teacher@example.com", "teacherpass")
+        self.app.views["TeacherDashboardView"].courses_frame.winfo_children()[0].invoke()
+        return self.app.views["CourseView"]
+
+    def _make_class_plan(self, course_view):
+        course_view.new_plan_btn.invoke()
+        form = self.app.views["CreateStudyPlanView"]
+        self.assertTrue(form.for_class)
+        self.assertEqual(form.course_var.get(), course_view.course.title)
+        form.title_var.set("Cells test")
+        form.topic_box.insert("1.0", "Mitosis")
+        form.calendar.select(date.today() + timedelta(days=6), notify=True)
+        form.submit_btn.invoke()
+        return form
+
+    def test_teacher_makes_and_shares_a_class_plan(self) -> None:
+        course_view = self._open_numbered_course()
+        course_id = course_view.course.id
+        ENROLLMENTS.add((course_id, "student-id"))
+        self._make_class_plan(course_view)
+        page = self.app.views["ClassPlanView"]
+        self.assertEqual(self.app.current_view, "ClassPlanView")
+        self.assertEqual(STUDY_ROWS, [])  # Draft reaches nobody
+        self.assertIn("draft", " ".join(_label_texts(page.student_rows)))
+        self.assertTrue(page.share_btn.winfo_manager())
+
+        # Preview saves nothing
+        page.preview_btn.invoke()
+        preview = self.app.views["StudyPlanView"]
+        self.assertEqual(preview.delete_btn.winfo_manager(), "")
+        saves = len(PROGRESS_SAVED)
+        preview.set_session_done(0, True)
+        preview.back_btn.invoke()
+        self.assertEqual(self.app.current_view, "ClassPlanView")
+        self.assertEqual(len(PROGRESS_SAVED), saves)
+        self.assertEqual(page.plan.done_sessions, set())
+
+        page.share_btn.invoke()
+        self.assertEqual(page.share_btn.winfo_manager(), "")
+        self.assertIn("Not started", _label_texts(page.student_rows))
+        page.back_btn.invoke()
+        self.assertEqual(len(course_view.plan_rows), 1)
+        self.assertEqual(course_view.plans_heading.cget("text"), "Class Plans  |  1")
+
+        # Student studies their copy
+        self.app.log_out()
+        self._login("student", "student@example.com", "testpass", stay=True)
+        study = self.app.views["StudyView"]
+        (copy,) = study.plans
+        self.assertEqual(copy.class_plan_id, page.plan.id)
+        view = self.app.views["StudyPlanView"]
+        view.open_for(copy)
+        self.assertIn("From your teacher", view.course_label.cget("text"))
+        self.assertEqual(view.delete_btn.winfo_manager(), "")
+        view.set_session_done(0, True)
+        view.save_progress()
+
+        # Teacher sees it, then deletes
+        self.app.log_out()
+        self._login("teacher", "teacher@example.com", "teacherpass")
+        self.app.views["TeacherDashboardView"].courses_frame.winfo_children()[0].invoke()
+        course_view._open_plan(course_view.class_plans[0])
+        self.assertIn(f"1 of {len(page.plan.sessions)} levels done",
+                      _label_texts(page.student_rows))
+        self.assertIn("1 of 1 started", page.students_heading.cget("text"))
+        page.delete_btn.invoke()
+        self.assertIn("every student's copy", page.message.cget("text"))
+        self.assertEqual(len(CLASS_PLANS), 1)
+        page.delete_btn.invoke()
+        self.assertEqual((CLASS_PLANS, STUDY_ROWS), ([], []))
+        self.assertEqual(self.app.current_view, "CourseView")
+        self.assertEqual(course_view.plan_rows, {})
+
+    def test_class_plan_save_failure_retries_without_writing_it_again(self) -> None:
+        course_view = self._open_numbered_course()
+        down = SupabaseError("Couldn't reach the server.")
+        with mock.patch("app.views.create_study_plan_view.create_class_plan", side_effect=down):
+            form = self._make_class_plan(course_view)
+        self.assertTrue(form.working)
+        asked = len(ENGINE_REQUESTS)
+        form._retry()
+        self.assertEqual(len(ENGINE_REQUESTS), asked)
+        self.assertEqual(self.app.current_view, "ClassPlanView")
+        self.assertEqual(len(CLASS_PLANS), 1)
+
+        # Personal plans go back to normal
+        form.open_for([course_view.course])
+        self.assertFalse(form.for_class)
+        self.assertEqual(form.submit_btn.cget("text"), "Make my plan")
 
     def test_study_plan_is_made_by_the_engine_and_opened(self) -> None:
         _dashboard, study = self._open_study()
@@ -2943,7 +3173,8 @@ class TestApplication(unittest.TestCase):
             self.app.set_setting("animations", False)
             saved = json.loads(config.SETTINGS_FILE.read_text(encoding="utf-8"))
             self.assertEqual(saved, {"animations": False, "squiggles": False,
-                                     "walkthrough": False})
+                                     "walkthrough": False, "focus_minutes": 25,
+                                     "break_minutes": 5})
             self.assertFalse(self.app.menu_bar.choices["squiggles"].get())
 
             self.app.set_setting("walkthrough", True)
@@ -3628,7 +3859,7 @@ class TestApplication(unittest.TestCase):
     def test_teacher_assigns_a_set_and_sees_the_student_finish_it(self) -> None:
         COURSE_ROWS["token-teacher-id"] = [{"id": "course-1", "title": "Biology", "description": ""}]
         ENROLLMENTS.update({("course-1", "student-id"), ("course-1", "student-2")})
-        self._login("teacher", "teacher@example.com", "teacherpass", stay=True)
+        self._login("teacher", "teacher@example.com", "teacherpass", stay=True, study=True)
         study, page = self._make_set_from_markdown()
         self.assertEqual(page.coach_key(), "StudySetView:teacher")
         self.assertTrue(page.assign_btn.winfo_manager())
@@ -3676,7 +3907,7 @@ class TestApplication(unittest.TestCase):
 
         # One of two done
         self.app.log_out()
-        self._login("teacher", "teacher@example.com", "teacherpass", stay=True)
+        self._login("teacher", "teacher@example.com", "teacherpass", stay=True, study=True)
         teacher_desk = self.app.views["StudyView"]
         teacher_desk.open_assignment(teacher_desk.study_assignments[0])
         self.assertEqual(self.app.current_view, "StudyAnalyticsView")
@@ -3684,6 +3915,114 @@ class TestApplication(unittest.TestCase):
         self.assertEqual(analytics.report.completion_rate, 0.5)
         analytics.back_btn.invoke()
         self.assertEqual(self.app.current_view, "StudySetView")
+
+    def test_teacher_makes_material_from_a_course_and_students_find_it_there(self) -> None:
+        course_view = self._open_numbered_course()
+        ENROLLMENTS.add(("7", "student-id"))
+        course_view.show_tab("Materials")
+        self.assertEqual(course_view.add_material_btn.winfo_manager(), "")  # None to add yet
+        course_view.new_material_btn.invoke()
+        create = self.app.views["CreateStudySetView"]
+        self.assertEqual(create.course_var.get(), "Biology")
+        create.source_var.set("Write notes")
+        create._sync_source()
+        create.notes_box.insert("1.0", self.NOTES_MD)
+        create.submit_btn.invoke()
+
+        # Made, placed and ready to assign
+        page = self.app.views["StudySetView"]
+        self.assertEqual(self.app.current_view, "StudySetView")
+        set_id = page.study_set.id
+        self.assertEqual(STUDY_DB["links"], [{"set_id": int(set_id), "course_id": "7"}])
+        self.assertTrue(page.assign_btn.winfo_manager())
+        self.assertTrue(page.publish_boxes["7"].get())
+        page.back_btn.invoke()
+        self.assertEqual(self.app.current_view, "CourseView")
+        self.assertEqual(course_view.current_tab, "Materials")
+
+        # Assign just this course
+        course_view.material_rows[set_id].assign_btn.invoke()
+        assign = self.app.views["StudyAssignView"]
+        assign.back_btn.invoke()
+        self.assertEqual(self.app.current_view, "CourseView")
+        course_view.material_rows[set_id].assign_btn.invoke()
+        self.assertEqual(assign.chosen_courses(), ["7"])
+        assign._on_pick(date.today() + timedelta(days=3))
+        assign.submit_btn.invoke()
+        analytics = self.app.views["StudyAnalyticsView"]
+        self.assertEqual(self.app.current_view, "StudyAnalyticsView")
+        analytics.back_btn.invoke()
+        self.assertEqual(page.study_set.id, set_id)
+        page.back_btn.invoke()
+        self.assertIn("Assigned, due", " ".join(_label_texts(course_view.material_rows[set_id])))
+
+        self.app.log_out()
+        COURSE_ROWS["token-other-teacher"] = COURSE_ROWS["token-teacher-id"]
+        self._login("student", "student@example.com", "testpass")
+        self.app.views["DashboardView"].courses_frame.winfo_children()[0].invoke()
+        course_view.show_tab("Materials")
+        self.assertEqual(list(course_view.material_rows), [set_id])
+        self.assertEqual(course_view.new_material_btn.winfo_manager(), "")
+        self.assertFalse(hasattr(course_view.material_rows[set_id], "assign_btn"))
+        course_view.open_material(course_view.course_sets[0])
+        self.assertEqual(page.mode, "learn")
+        self.assertFalse(page.assign_btn.winfo_manager())
+
+    def test_materials_home_places_sets_in_courses(self) -> None:
+        COURSE_ROWS["token-teacher-id"] = [{"id": "7", "title": "Biology", "description": ""}]
+        self._login("teacher", "teacher@example.com", "teacherpass", stay=True, study=True)
+        study, page = self._make_set_from_markdown()
+        page.back_btn.invoke()
+        made = study.study_sets[0]
+        count = lambda key: study.material_values[key].cget("text")
+        self.assertEqual((count("All"), count("Not shared")), ("1", "1"))
+        self.assertIn("Not in a course yet", _label_texts(study.materials_cards[made.id]))
+
+        study.put_in_course(made, study.courses[0], True)
+        self.assertEqual((count("In courses"), count("Not shared")), ("1", "0"))
+        self.assertIn("In Biology", _label_texts(study.materials_cards[made.id]))
+        study._pick("Not shared")
+        self.assertEqual(study.current_tab, "Library")
+        self.assertEqual(study.set_cards, {})
+        study._pick("In courses")
+        self.assertEqual(list(study.set_cards), [made.id])
+
+        # A refused change says so
+        study._pick("Materials")
+        with mock.patch("app.views.study_common.unpublish_study_set",
+                        side_effect=SupabaseError("no", 403, "42501")):
+            study.put_in_course(made, study.courses[0], False)
+        self.assertEqual(made.course_ids, ["7"])
+        self.assertIn("change this set's courses", study.materials_message.cget("text"))
+        study.put_in_course(made, study.courses[0], False)
+        self.assertEqual(STUDY_DB["links"], [])
+
+    def test_materials_home_makes_and_lists_class_plans(self) -> None:
+        COURSE_ROWS["token-teacher-id"] = [{"id": "7", "title": "Biology", "description": ""},
+                                           {"id": "8", "title": "Chemistry", "description": ""}]
+        self._login("teacher", "teacher@example.com", "teacherpass", stay=True, study=True)
+        study = self.app.views["StudyView"]
+        study.new_class_plan()
+        form = self.app.views["CreateStudyPlanView"]
+        self.assertTrue(form.for_class)
+        self.assertEqual(form.course_var.get(), "Biology")
+        form.course_var.set("Chemistry")
+        form.topic_box.insert("1.0", "Bonds")
+        form.calendar.select(date.today() + timedelta(days=6), notify=True)
+        form.submit_btn.invoke()
+        self.assertEqual(str(CLASS_PLANS[0]["course_id"]), "8")
+        page = self.app.views["ClassPlanView"]
+        page.share_btn.invoke()
+        page.back_btn.invoke()
+        self.assertEqual(self.app.current_view, "StudyView")
+        card, = study.class_plan_cards.values()
+        self.assertIn("Chemistry", _label_texts(card))
+        self.assertTrue(study.class_plans[0].shared)
+        page.open_for(study.class_plans[0], "Chemistry", back_view="StudyView")
+        page.delete_btn.invoke()
+        page.delete_btn.invoke()
+        self.assertEqual((CLASS_PLANS, study.class_plans), ([], []))
+        self.assertEqual(self.app.current_view, "StudyView")
 
     def test_study_sets_without_their_tables_still_open_the_desk(self) -> None:
         missing = SupabaseError("relation does not exist", 404, "PGRST205")
@@ -3709,16 +4048,23 @@ class TestApplication(unittest.TestCase):
 
     def test_replay_tutorial_plays_the_study_tours_even_with_tours_off(self) -> None:
         settings.current.walkthrough = False
-        self._login("teacher", "teacher@example.com", "teacherpass", stay=True)
+        self._login("teacher", "teacher@example.com", "teacherpass", stay=True, study=True)
         study = self.app.views["StudyView"]
         coach = self.app.coach
         self.assertFalse(coach.active)
-        study.replay_btn.invoke()
+        study.materials_replay_btn.invoke()
         self.assertTrue(coach.active)
         self.assertEqual(coach.key, "StudyView:teacher")
-        self.assertEqual(coach.step_title, "Your study desk")
+        self.assertEqual(coach.step_title, "Your materials")
+        # No plan or timer links
+        self.assertEqual(study.sidebar.rows["Plans"][0].winfo_manager(), "")
+        self.assertEqual(study.sidebar.rows["Focus"][0].winfo_manager(), "")
+        self.assertEqual(study.side_fill.buttons, [])
+        self.assertEqual(study.sidebar.rows["To review"][0].winfo_manager(), "")
+        self.assertNotIn("Study Sessions", _label_texts(study.side_list))
+        self.assertNotIn("Due for Review", _label_texts(study.side_list))
         titles = [title for _w, title, _t in coach.steps]
-        self.assertIn("Build a study set", titles)
+        self.assertIn("Make something", titles)
         coach.skip()
         self.assertFalse(coach.active)
         coach.turn_off()

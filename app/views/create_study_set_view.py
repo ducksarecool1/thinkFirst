@@ -5,6 +5,7 @@ from tkinter import filedialog
 import customtkinter as ctk
 
 from app import config
+from app.courses import Course
 from app.mathtext import plain
 from app.richtext import Line
 from app.services import SupabaseError, create_study_items, create_study_set
@@ -30,6 +31,7 @@ LANGUAGES = ["Same as my notes", "English", "Spanish", "French", "German", "Ital
              "Portuguese", "Chinese", "Japanese", "Korean", "Hindi", "Arabic"]
 MAKES = {"learn": "Flashcards and Learn", "flashcards": "Flashcards only"}
 OPTIONS_WIDTH = 380
+NO_COURSE = "Not in a course yet"
 FILE_NOTE = "Word, PDF, text or Markdown. You can edit it here before you make the set."
 TOPIC_IDEAS = ("Photosynthesis, 9th grade", "Causes of World War I", "Solving linear equations",
                "Parts of a cell", "The water cycle", "Themes in Romeo and Juliet")
@@ -128,6 +130,15 @@ class CreateStudySetView(BaseView):
                                         wraplength=OPTIONS_WIDTH - 50)
         self.title_hint.pack(anchor="w", padx=20)
 
+        # Teachers can place it straight away
+        self.courses: list[Course] = []
+        self.course_box = ctk.CTkFrame(form, fg_color="transparent")
+        ui.body_label(self.course_box, "Put it in", muted=True, font=config.FONT_SMALL).pack(
+            anchor="w", pady=(8, 2))
+        self.course_var = tk.StringVar(value=NO_COURSE)
+        self.course_menu = ui.option_menu(self.course_box, self.course_var, [NO_COURSE])
+        self.course_menu.pack(fill="x")
+
         options = self.options = ui.scrollable(form)
         label(options, "Make")
         self.make_var = tk.StringVar(value="learn")
@@ -177,8 +188,16 @@ class CreateStudySetView(BaseView):
         self._again = None  # What Try again does
         self._sync_source()
 
-    def open_for(self, back_view: str = "StudyView", source: str = "notes") -> None:
+    def open_for(self, back_view: str = "StudyView", source: str = "notes",
+                 course: Course | None = None) -> None:
         self.back_view = back_view
+        study = self.app.views["StudyView"]
+        self.courses = study.courses if study.is_teacher else []
+        self.course_menu.configure(values=[NO_COURSE, *(c.title for c in self.courses)])
+        self.course_var.set(course.title if course else NO_COURSE)
+        self.course_box.pack_forget()
+        if self.courses:
+            self.course_box.pack(fill="x", padx=20, after=self.title_hint)
         self._job += 1
         self._drafts = {"notes": [], "file": []}
         self.notes_box.set_markdown("")
@@ -426,8 +445,12 @@ class CreateStudySetView(BaseView):
         self.app.views["StudyView"].add_set(study_set)
         self.app.set_status(f"Made {study_set.title}: {len(items)} terms")
         self._show_form()
-        self.app.views["StudySetView"].open_for(study_set, back_view="StudyView", items=items,
-                                                editing=not items)
+        page = self.app.views["StudySetView"]
+        page.open_for(study_set, items=items, editing=not items,
+                      back_view="CourseView" if self.back_view == "CourseView" else "StudyView")
+        course = next((c for c in self.courses if c.title == self.course_var.get()), None)
+        if course is not None:
+            page.set_published(course.id, True)
 
     def _show_loader(self, title: str) -> None:
         self.body.pack_forget()

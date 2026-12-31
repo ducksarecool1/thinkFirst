@@ -100,7 +100,7 @@ def restore(app: "Application", state: dict) -> None:
 
     view = state.get("view")
     # Fall back to course view
-    if view in ("CreateAssignmentView", "AssignmentView", "CalendarView"):
+    if view in ("CreateAssignmentView", "AssignmentView", "CalendarView", "ClassPlanView"):
         view = "CourseView" if (state.get("course") or {}).get("id") else state.get(
             "course_back_view", "DashboardView"
         )

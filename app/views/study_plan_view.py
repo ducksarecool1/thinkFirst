@@ -60,6 +60,7 @@ class StudyPlanView(BaseView):
         self.plan: StudyPlan | None = None
         self.scope: StudyPlan | LevelStudy | None = None  # What the study modes show
         self.back_view = "StudyView"
+        self.preview = False  # Teacher checking a class plan
         self.mode_widgets: dict[str, ctk.CTkFrame] = {}
         self.mode_names: list[str] = []
         self.tab_bar: TabBar | None = None
@@ -185,8 +186,9 @@ class StudyPlanView(BaseView):
         self.path_page.pack(fill="both", expand=True)
 
     def open_for(self, plan: StudyPlan, back_view: str = "StudyView", mode: str = "",
-                 level: int | None = None) -> None:
+                 level: int | None = None, preview: bool = False) -> None:
         self.plan = plan
+        self.preview = preview
         self.back_view = back_view
         self._build_plan(mode)
         if level is not None:
@@ -208,8 +210,15 @@ class StudyPlanView(BaseView):
         self.title_label.configure(text=plan.title)
         self.subtitle_label.configure(text=ui.SEPARATOR.join(
             (plan.due_text(), f"{plan.due_date:%a %b} {plan.due_date.day}")))
+        source = "Preview" if self.preview else "From your teacher" if plan.class_plan_id else ""
         self.course_label.configure(text=ui.SEPARATOR.join(
-            t for t in (plan.course_title, f"{plan.minutes} min a session") if t))
+            t for t in (source, plan.course_title, f"{plan.minutes} min a session") if t))
+        # Only your own plans can go
+        if self.preview or plan.class_plan_id:
+            self.delete_btn.pack_forget()
+        elif not self.delete_btn.winfo_manager():
+            self.delete_btn.pack(side="bottom", anchor="w", padx=12, pady=(0, 12),
+                                 before=self.free_rows)
 
     def _build_plan(self, mode: str) -> None:
         plan = self.plan

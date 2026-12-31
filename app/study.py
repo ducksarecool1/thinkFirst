@@ -142,6 +142,8 @@ class StudyPlan(Scores):
     course_id: str = ""
     course_title: str = ""
     id: str = ""
+    class_plan_id: str = ""  # Set on copies from a teacher
+    shared: bool = False  # Teacher's original only
     summary: str = ""
     sessions: list[Session] = field(default_factory=list)
     flashcards: list[Flashcard] = field(default_factory=list)
@@ -175,6 +177,8 @@ class StudyPlan(Scores):
             course_id=str(row["course_id"]) if row.get("course_id") is not None else "",
             course_title=course.get("title", "") if isinstance(course, dict) else "",
             id=str(row.get("id", "")),
+            class_plan_id=str(row.get("class_plan_id") or ""),
+            shared=bool(row.get("shared_at")),
             progress=dict(row.get("progress") or {}),
         )
         plan.apply_materials(materials)

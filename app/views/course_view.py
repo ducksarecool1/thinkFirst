@@ -10,13 +10,15 @@ from app.courses import MAX_FOLDER_NAME_LENGTH, Course, Folder
 from app.posts import Post, post_problem
 from app.services import (
     SupabaseError, create_folder, create_post, delete_post, fetch_all_submissions,
-    fetch_assignments, fetch_enrolled_student_ids, fetch_folders, fetch_posts, fetch_students,
+    fetch_assignments, fetch_class_plans, fetch_enrolled_student_ids, fetch_folders, fetch_posts, fetch_students,
     fetch_study_plans,
 )
 from app.services.at_once import at_once
 from app.study import StudyPlan
 from app.views.assignment_view import assignment_error_text
 from app.views.base_view import BaseView
+from app.views.class_plan_view import class_plan_error_text
+from app.views.course_materials import CourseMaterials
 from app.views.study_common import MISSING_TABLE, engine_ready
 from app.views.study_plan_view import study_error_text
 from app.widgets import ui
@@ -24,6 +26,7 @@ from app.widgets.composer import Composer
 from app.widgets.sketch import SketchBar, TabBar, card_face, sketch
 
 UPCOMING, CLASSWORK, PEOPLE = "Upcoming", "Classwork", "People"
+MATERIALS = "Materials"
 FOLDER_ICON_SIZE = (32, 32)
 FOLDER_INDENT = 24
 ASSIGNMENT_ICON_SIZE = (28, 32)
@@ -94,7 +97,7 @@ class WorkRow(ctk.CTkFrame):
         self.command()
 
 
-class CourseView(BaseView):
+class CourseView(CourseMaterials, BaseView):
     def build(self) -> None:
         self.back_view = "DashboardView"
         self.columnconfigure(0, weight=1)
@@ -112,11 +115,13 @@ class CourseView(BaseView):
         self.assignments_message = ""
         self.stream_message = ""
         self.plans_message = ""
+        self.class_plans: list[StudyPlan] = []  # Teacher's, this course
         self._activity_ready = False
         self._waiting: set[str] = set()  # Loads still out
         self._shown_look: str | None = None
         self._stream_room = STREAM_PAGE
         self._short = False
+        self._all_plans = False
         self._load_id = 0
         self._activity_id = 0
 
@@ -125,9 +130,10 @@ class CourseView(BaseView):
         self.pages = ctk.CTkFrame(self, fg_color="transparent")
         self.pages.grid(row=2, column=0, sticky="nsew")
         self.tab_frames = {name: ctk.CTkFrame(self.pages, fg_color="transparent")
-                           for name in (UPCOMING, CLASSWORK, PEOPLE)}
+                           for name in (UPCOMING, CLASSWORK, MATERIALS, PEOPLE)}
         self._build_stream(self.tab_frames[UPCOMING])
         self._build_classwork(self.tab_frames[CLASSWORK])
+        self._build_materials(self.tab_frames[MATERIALS])
         self._build_people(self.tab_frames[PEOPLE])
         self.tab_frames[UPCOMING].pack(fill="both", expand=True)
         ui.on_cramped(self, 560, self._squeeze)
@@ -142,7 +148,7 @@ class CourseView(BaseView):
         self.tab_shell = ctk.CTkFrame(bar, fg_color="transparent")
         self.tab_shell.pack(side="left", padx=(24, 0))
         self.tab_bar: SlimTabBar | None = None
-        self._set_tabs((UPCOMING, CLASSWORK))
+        self._set_tabs((UPCOMING, CLASSWORK, MATERIALS))
         self.calendar_btn = ui.secondary_button(bar, "Calendar", self._on_calendar, width=110)
         self.calendar_btn.pack(side="right")
         self.grades_btn = ui.secondary_button(bar, "Grades", self._on_grades, width=100)
@@ -294,6 +300,7 @@ class CourseView(BaseView):
         if hasattr(self, "course"):
             self._refresh_plans()
             self._load_activity()
+            self._load_materials()
 
     def show_tab(self, name: str) -> None:
         self.tab_bar.select(self.tab_bar.tabs.index(name))
@@ -331,7 +338,8 @@ class CourseView(BaseView):
         self.desc_label.configure(text=course.description)
         self.banner.configure(fg_color=ui.course_tint(course.title))
 
-        self._set_tabs((UPCOMING, CLASSWORK, PEOPLE) if self.can_edit else (UPCOMING, CLASSWORK))
+        tabs = (UPCOMING, CLASSWORK, MATERIALS)
+        self._set_tabs((*tabs, PEOPLE) if self.can_edit else tabs)
         if not same or self.current_tab not in self.tab_bar.tabs:
             self.current_tab = UPCOMING
         self.tab_bar.select(self.tab_bar.tabs.index(self.current_tab), notify=False)
@@ -345,6 +353,7 @@ class CourseView(BaseView):
             self.folder_color = random.choice(list(FOLDER_COLORS))
             self.foldericon = self._make_folder_icon(self.folder_color)
         self.selected_folder = None
+        self._all_plans = False
         self.folder_name_var.set("")
         ui.set_enabled(self.add_folder_btn, True)
         ui.set_enabled(self.new_assignment_btn, bool(course.id))
@@ -463,6 +472,8 @@ class CourseView(BaseView):
 
     def _load_plans(self, keep: bool = False) -> None:
         self.plans_message = ""
+        if not keep:
+            self.class_plans = []
         if not self.course.id or not engine_ready(self.app):
             self.plans_panel.pack_forget()
             return
@@ -472,6 +483,9 @@ class CourseView(BaseView):
             self._refresh_plans()
         load_id = self._load_id
         token = self.app.session["access_token"]
+        if self.can_edit:
+            self._load_class_plans(load_id, token)
+            return
 
         def done(rows: list[dict] | None, error: SupabaseError | None) -> None:
             if load_id != self._load_id:
@@ -486,9 +500,31 @@ class CourseView(BaseView):
         self.app.run_in_background(
             lambda: fetch_study_plans(config.SUPABASE_URL, config.SUPABASE_ANON_KEY, token), done)
 
+    def _load_class_plans(self, load_id: int, token: str) -> None:
+        course_id = self.course.id
+
+        def done(rows: list[dict] | None, error: SupabaseError | None) -> None:
+            if load_id != self._load_id:
+                return
+            if error is not None or rows is None:
+                self.plans_message = class_plan_error_text(error, "load your class plans")
+            else:
+                self.plans_message = ""
+                self.class_plans = [StudyPlan.from_row(r) for r in rows]
+            self._refresh_plans()
+
+        self.app.run_in_background(
+            lambda: fetch_class_plans(config.SUPABASE_URL, config.SUPABASE_ANON_KEY, token,
+                                      course_id), done)
+
+    # Just made, show it on return
+    def add_class_plan(self, plan: StudyPlan) -> None:
+        if hasattr(self, "course") and plan.course_id == self.course.id:
+            self.class_plans.append(plan)
+
     # Ahead first, then latest past
     def course_plans(self) -> list[StudyPlan]:
-        plans = [p for p in self.app.views["StudyView"].plans if p.course_id == self.course.id]
+        plans = self.class_plans if self.can_edit else [p for p in self.app.views["StudyView"].plans if p.course_id == self.course.id]
         return sorted(plans, key=lambda p: (p.days_left() < 0, abs(p.days_left())))
 
     def _refresh_plans(self) -> None:
@@ -497,19 +533,24 @@ class CourseView(BaseView):
         self.plan_rows = {}
         if not self.plans_panel.winfo_manager() or not hasattr(self, "course"):
             return
+        name = "Class Plans" if self.can_edit else "Your Plans"
         if self.plans_message == LOADING_PLANS:
-            self.plans_heading.configure(text="Your Plans")
+            self.plans_heading.configure(text=name)
             ui.loader(self.plan_list, LOADING_PLANS, small=True).show(anchor="w")
             return
         plans = self.course_plans()
         count = f"  |  {len(plans)}" if plans else ""
-        self.plans_heading.configure(text=f"Your Plans{count}")
+        self.plans_heading.configure(text=f"{name}{count}")
         if self.plans_message or not plans:
             ui.body_label(
-                self.plan_list, self.plans_message or "No plans for this course yet.", muted=True,
+                self.plan_list, self.plans_message or (
+                    "Make a study plan and share it with this class." if self.can_edit
+                    else "No plans for this course yet."), muted=True,
                 wraplength=SIDE_WIDTH - 40,
             ).pack(anchor="w", padx=4)
         room = 1 if self._short else PLAN_COUNT
+        if self.can_edit and self._all_plans:
+            room = len(plans)
         for index, plan in enumerate(plans[:room]):
             self.plan_rows[plan.id or str(index)] = self._plan_row(plan)
         if len(plans) > room:
@@ -518,6 +559,10 @@ class CourseView(BaseView):
             more.pack(anchor="w")
 
     def _plan_row(self, plan: StudyPlan) -> ctk.CTkFrame:
+        if self.can_edit:
+            state = "Shared" if plan.shared else "Draft"
+        else:
+            state = f"{plan.percent_done()}% done"
         row = ctk.CTkFrame(self.plan_list, fg_color=config.COLOR_BLUE_MID, corner_radius=12,
                            border_width=0, border_color=config.COLOR_BORDER, cursor="hand2")
         sketch(row, width=1.2, hover=True, hover_color=config.COLOR_PURPLE)
@@ -526,7 +571,7 @@ class CourseView(BaseView):
                              text_color=config.COLOR_TEXT, height=20)
         title.pack(anchor="w", padx=12, pady=(5, 0))
         meta = ui.SplitLabel(
-            row, text=f"{plan.due_text()}{ui.SEPARATOR}{plan.percent_done()}% done",
+            row, text=f"{plan.due_text()}{ui.SEPARATOR}{state}",
             font=config.FONT_SMALL, text_color=config.COLOR_ACCENT_SOFT, height=16)
         meta.pack(anchor="w", padx=12, pady=(0, 6))
         for widget in (row, title, meta):
@@ -534,15 +579,27 @@ class CourseView(BaseView):
         return row
 
     def _open_plan(self, plan: StudyPlan) -> None:
+        if self.can_edit:
+            self.app.views["ClassPlanView"].open_for(plan, self.course.title)
+            return
         self.app.views["StudyPlanView"].open_for(plan, back_view="CourseView")
 
     def _on_new_plan(self) -> None:
+        if self.can_edit:
+            self.app.views["CreateStudyPlanView"].open_for(
+                [self.course], "CourseView", self.course, for_class=True)
+            return
         courses = self.app.views[self.app.home_dashboard].courses
         if not any(c.id == self.course.id for c in courses):
             courses = [self.course]
         self.app.views["CreateStudyPlanView"].open_for(courses, "CourseView", self.course)
 
     def _on_all_plans(self) -> None:
+        # Teachers have no Plans tab
+        if self.can_edit:
+            self._all_plans = True
+            self._refresh_plans()
+            return
         self.app.views["StudyView"].open_for("CourseView", self.can_edit, tab="Plans")
 
     def _on_assignments_loaded(
@@ -886,7 +943,7 @@ class CourseView(BaseView):
         self.app.views["CreateAssignmentView"].open_for(self.course, self.selected_folder)
 
     def _on_assign_set(self) -> None:
-        self.app.views["StudyView"].open_for("CourseView", self.can_edit, tab="Library")
+        self.show_tab(MATERIALS)
 
     def _on_calendar(self) -> None:
         self.app.views["CalendarView"].open_for(

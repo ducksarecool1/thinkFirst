@@ -17,6 +17,7 @@ def reset() -> None:
         profiles={}, courses=[], enrollments=set(), folders=[], assignments=[], submissions=[],
         files={}, posts=[], plans=[], sets=[], items=[], links=[], progress=[], sessions=[],
         tests=[], attempts=[], study_assignments=[], study_submissions=[], codes={},
+        class_plans=[], marks={},
     )
 
 
@@ -264,6 +265,17 @@ def save_grade(url, key, access_token, assignment_id, student_id, grade):
 
 
 # Course posts
+def fetch_marks(url, key, access_token, assignment_id):
+    return {s: m for (a, s), m in DB["marks"].items() if a == n(assignment_id)}
+
+
+def save_mark(url, key, access_token, assignment_id, student_id, mark):
+    if mark:
+        DB["marks"][(n(assignment_id), student_id)] = mark
+    else:
+        DB["marks"].pop((n(assignment_id), student_id), None)
+
+
 def fetch_posts(url, key, access_token, course_id=""):
     ids = visible_course_ids(uid(access_token))
     if course_id:
@@ -320,6 +332,54 @@ def save_study_materials(url, key, access_token, plan_id, materials):
 
 def delete_study_plan(url, key, access_token, plan_id):
     DB["plans"][:] = [r for r in DB["plans"] if r["id"] != n(plan_id)]
+
+
+# Class plans, copied to students on share
+def fetch_class_plans(url, key, access_token, course_id=""):
+    user = uid(access_token)
+    rows = [dict(r) for r in DB["class_plans"] if teaches(user, r["course_id"])
+            and (not course_id or n(r["course_id"]) == n(course_id))]
+    return sorted(rows, key=lambda r: (str(r["due_date"]), r["id"]))
+
+
+def _own_class_plan(token: str, plan_id) -> dict:
+    row = next((r for r in DB["class_plans"] if r["id"] == n(plan_id)), None)
+    if row is None or not teaches(uid(token), row["course_id"]):
+        raise denied()
+    return row
+
+
+def create_class_plan(url, key, access_token, row):
+    if not teaches(uid(access_token), row["course_id"]):
+        raise denied()
+    with LOCK:
+        stored = {**row, "id": next_id("class_plans"), "shared_at": None, "created_at": now_iso()}
+        DB["class_plans"].append(stored)
+    return dict(stored)
+
+
+def share_class_plan(url, key, access_token, plan_id):
+    row = _own_class_plan(access_token, plan_id)
+    if row["shared_at"]:
+        return
+    row["shared_at"] = now_iso()
+    kept = {k: v for k, v in row.items() if k != "shared_at"}
+    for course_id, student in sorted(DB["enrollments"]):
+        if course_id == n(row["course_id"]):
+            DB["plans"].append({**kept, "id": next_id("plans"), "user_id": student,
+                                "class_plan_id": row["id"], "progress": {}})
+
+
+def delete_class_plan(url, key, access_token, plan_id):
+    DB["class_plans"].remove(_own_class_plan(access_token, plan_id))
+    DB["plans"][:] = [r for r in DB["plans"] if r.get("class_plan_id") != n(plan_id)]
+
+
+def fetch_class_plan_progress(url, key, access_token, plan_id):
+    _own_class_plan(access_token, plan_id)
+    return [{"student_id": r["user_id"], "username": DB["profiles"][r["user_id"]]["username"],
+             "done": (r["progress"] or {}).get("done", [])}
+            for r in DB["plans"] if r.get("class_plan_id") == n(plan_id)]
 
 
 # Study sets

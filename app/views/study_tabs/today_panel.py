@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta
 import customtkinter as ctk
 
 from app import config, settings
-from app.assignments import Assignment, Submission, format_time
+from app.assignments import Assignment, Submission, format_due, format_time
 from app.courses import Course
 from app.mathtext import plain
 from app.notes import format_reminder, upcoming_reminders
@@ -18,6 +18,7 @@ SIDE_WIDTH = 270
 SIDE_REVIEW_SETS = 4
 UP_NEXT_LIMIT = 8
 SIDE_REMINDERS = 3
+SIDE_ASSIGNED = 5
 CROSSED_MS = 450  # Hold before the list refills
 
 
@@ -40,8 +41,9 @@ def open_work(
 class TodayPanel:
 
     def _build_side(self) -> None:
-        ctk.CTkLabel(self.side, text="Today", font=config.FONT_TITLE,
-                     text_color=config.COLOR_TEXT).pack(anchor="w", padx=18, pady=(10, 0))
+        self.side_title = ctk.CTkLabel(self.side, text="Today", font=config.FONT_TITLE,
+                                       text_color=config.COLOR_TEXT)
+        self.side_title.pack(anchor="w", padx=18, pady=(10, 0))
         self.next_due_label = ctk.CTkLabel(self.side, text="", font=config.FONT_BODY,
                                            text_color=config.COLOR_ACCENT_SOFT, anchor="w",
                                            justify="left", wraplength=SIDE_WIDTH - 40)
@@ -57,19 +59,26 @@ class TodayPanel:
         for child in self.side_list.winfo_children():
             child.destroy()
         self.session_boxes = {}
+        self.side_title.configure(text="Coming Up" if self.is_teacher else "Today")
+        if self.is_teacher:
+            self.next_due_label.pack_forget()
+            self.side_fill.set("clipboard", "")
+            self._side_due_next()
+            self._side_reminders()
+            return
+        self.next_due_label.pack(anchor="w", padx=18, after=self.side_title)
         today = date.today()
-        running = [p for p in self.plans if p.due_date >= today]
+        plans = self.plans
+        self.side_fill.set("timer", "Ready to start?",
+                           [("Start a timer", lambda: self.show_tab("Focus"))])
+        running = [p for p in plans if p.due_date >= today]
         if running:
             soonest = min(running, key=lambda p: p.due_date)
             self.next_due_label.configure(text=f"{soonest.title}: {soonest.due_text().lower()}")
         else:
             self.next_due_label.configure(text="")
 
-        def section(title: str, color: str = config.COLOR_TEXT) -> None:
-            ctk.CTkLabel(self.side_list, text=title, font=config.FONT_CARD_TITLE,
-                         text_color=color, anchor="w").pack(anchor="w", padx=6, pady=(6, 0))
-
-        section("Due for Review")
+        self._side_section("Due for Review")
         now = datetime.now().astimezone()
         waiting = Counter(p.set_id for p in due_for_review(self.item_progress, now))
         by_id = {s.id: s for s in self.study_sets}
@@ -101,8 +110,8 @@ class TodayPanel:
                 widget.bind("<Button-1>", lambda _e, s=study_set: self.open_set(s, "flashcards"),
                             add="+")
 
-        section("Study Sessions")
-        todays = sessions_between(self.plans, today, today)
+        self._side_section("Study Sessions")
+        todays = sessions_between(plans, today, today)
         if not todays:
             ui.body_label(self.side_list, "Nothing planned today." if self.plans
                           else "Make a study plan and its sessions show up here.",
@@ -110,13 +119,46 @@ class TodayPanel:
                 anchor="w", padx=8)
         for event in todays:
             self._session_row(event)
-        missed = missed_sessions(self.plans, today)[:4]
+        missed = missed_sessions(plans, today)[:4]
         if missed:
-            section("Catch Up", config.COLOR_ERROR)
+            self._side_section("Catch Up", config.COLOR_ERROR)
             for event in missed:
                 self._session_row(event, with_date=True)
 
-        section("Reminders")
+        self._side_reminders()
+
+    def _side_section(self, title: str, color: str = config.COLOR_TEXT) -> None:
+        ctk.CTkLabel(self.side_list, text=title, font=config.FONT_CARD_TITLE,
+                     text_color=color, anchor="w").pack(anchor="w", padx=6, pady=(6, 0))
+
+    # Sets still out with a class
+    def _side_due_next(self) -> None:
+        self._side_section("Assigned Sets")
+        coming = self.due_next()[:SIDE_ASSIGNED]
+        if not coming:
+            ui.body_label(self.side_list, "Assign a set and its due date shows up here.",
+                          muted=True, font=config.FONT_SMALL, wraplength=SIDE_WIDTH - 50).pack(
+                anchor="w", padx=8)
+        for a in coming:
+            row = ctk.CTkFrame(self.side_list, fg_color="transparent", corner_radius=10,
+                               cursor="hand2")
+            row.pack(fill="x", pady=1)
+            labels = [
+                ctk.CTkLabel(row, text=ui.clip(a.title, 28), font=config.FONT_BODY, anchor="w",
+                             text_color=config.COLOR_TEXT, height=20),
+                ctk.CTkLabel(row, text=f"Due {format_due(a.due_at)}", font=config.FONT_SMALL,
+                             anchor="w", text_color=config.COLOR_ACCENT_SOFT, height=16),
+                ui.SplitLabel(row, text=ui.SEPARATOR.join(
+                    t for t in (ui.clip(a.course_title, 18), self.finished_text(a)) if t),
+                    font=config.FONT_SMALL, text_color=config.COLOR_TEXT_MUTED, height=16),
+            ]
+            for label in labels:
+                label.pack(anchor="w", padx=6)
+            for widget in (row, *labels):
+                widget.bind("<Button-1>", lambda _e, x=a: self.open_assignment(x), add="+")
+
+    def _side_reminders(self) -> None:
+        self._side_section("Reminders")
         self.app.notes_store.use(self.app.current_user or "")
         coming = upcoming_reminders(self.app.notes_store.notes)[:SIDE_REMINDERS]
         if not coming:

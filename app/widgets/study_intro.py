@@ -13,10 +13,12 @@ TAGLINE = "Make flashcards and practice tests from your notes."
 
 
 class StudyIntro(tk.Canvas):
-    def __init__(self, master, on_done: Callable[[], None]) -> None:
+    def __init__(self, master, on_done: Callable[[], None], word: str = "Study",
+                 tagline: str = TAGLINE) -> None:
         self.bg = config.COLOR_BG
         super().__init__(master, bg=self.bg, highlightthickness=0, bd=0, takefocus=1)
         self.on_done = on_done
+        self.word, self.tagline = word, tagline
         self.progress = 0.0
         self._ended = False
         self.scale = scaling(master)
@@ -99,8 +101,8 @@ class StudyIntro(tk.Canvas):
         word = font_for(self, (config.FONT_HANDWRITTEN, 64))
         write = ease_out_expo(self._phase(t, 0.3, 0.62))
         text_y = cy + 40 * s
-        text_w = word.measure("Study")
-        self.create_text(cx, text_y, text="Study", font=word,
+        text_w = word.measure(self.word)
+        self.create_text(cx, text_y, text=self.word, font=word,
                          fill=fade(config.COLOR_TEXT, 1.0))
         left = cx - text_w / 2
         cover_x = left + text_w * write
@@ -117,7 +119,7 @@ class StudyIntro(tk.Canvas):
                              width=5 * s, capstyle="round", smooth=True)
 
         tagline = self._phase(t, 0.6, 0.78)
-        self.create_text(cx, text_y + 84 * s, text=TAGLINE,
+        self.create_text(cx, text_y + 84 * s, text=self.tagline,
                          font=font_for(self, (config.FONT_SANS, 16)),
                          fill=fade(config.COLOR_TEXT_MUTED, tagline))
         self.create_text(width - 24 * s, height - 20 * s, anchor="e",

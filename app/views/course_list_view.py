@@ -52,6 +52,7 @@ STUDENT_LEGEND = "L handed in late.  Your course grade counts scored work only."
 class CourseListView(BaseView):
 
     is_teacher = False
+    study_tab = (STUDY_TAB, "bolt")
     empty_text = "No courses yet."
     no_updates_text = "Nothing new yet."
     empty_picture = config.GRAD_CAP_FILE
@@ -65,7 +66,8 @@ class CourseListView(BaseView):
         self.columnconfigure(1, weight=1)
         self.columnconfigure(0, weight=0)
         # Left nav, main, calendar rail
-        self.tab_bar = NavRail(self, "Dashboard", list(zip(TABS, TAB_ICONS)), self._on_tab,
+        self.tab_bar = NavRail(self, "Dashboard", [self.study_tab, *list(zip(TABS, TAB_ICONS))[1:]],
+                               self._on_tab,
                                selected=TABS.index("Updates"))
         self.tab_bar.grid(row=0, column=0, sticky="ns", padx=(0, config.PADDING))
         self.main = ui.panel(self, strokes=2)
@@ -127,7 +129,7 @@ class CourseListView(BaseView):
             self.courses_frame, "board" if self.is_teacher else "stack",
             "Make something for your classes" if self.is_teacher else "Study for a class",
             [("Make a study set", lambda: self._new_study("CreateStudySetView")),
-             ("Open Study", self._open_study)] if self.is_teacher else
+             ("Open Materials", self._open_study)] if self.is_teacher else
             [("Plan for a test", lambda: self._new_study("CreateStudyPlanView")),
              ("Make a study set", lambda: self._new_study("CreateStudySetView"))])
         self.courses_empty = ui.EmptyState(courses_tab, self.empty_picture, *self.empty_action())
@@ -303,6 +305,7 @@ class CourseListView(BaseView):
 
     # Straight into making something
     def _new_study(self, name: str) -> None:
+        self.app.views["StudyView"].prime(self.is_teacher, self.courses)
         if name == "CreateStudyPlanView":
             self.app.views[name].open_for(self.courses, back_view=type(self).__name__)
         else:
@@ -382,6 +385,13 @@ class CourseListView(BaseView):
         ui.show_body(self.courses_frame._parent_frame, self.courses_empty,
                      message if message == self.empty_text else "", self.courses_message,
                      pencil=self.courses_pencil, loading=loading)
+        # One New course button
+        button = getattr(self, "new_course_btn", None)
+        if button is not None:
+            if message == self.empty_text:
+                button.pack_forget()
+            elif not button.winfo_manager():
+                button.pack(side="right")
         self._fill_courses()
         self._fill_stats()
         if self.is_teacher:
