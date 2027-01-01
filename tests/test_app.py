@@ -3960,13 +3960,62 @@ class TestApplication(unittest.TestCase):
         COURSE_ROWS["token-other-teacher"] = COURSE_ROWS["token-teacher-id"]
         self._login("student", "student@example.com", "testpass")
         self.app.views["DashboardView"].courses_frame.winfo_children()[0].invoke()
+        # Assigned set is due like any other work
+        self.assertIn("Study: ", " ".join(_label_texts(course_view.upcoming_list)))
+        self.assertIn("next due", course_view.stats_label.cget("text"))
         course_view.show_tab("Materials")
         self.assertEqual(list(course_view.material_rows), [set_id])
         self.assertEqual(course_view.new_material_btn.winfo_manager(), "")
         self.assertFalse(hasattr(course_view.material_rows[set_id], "assign_btn"))
-        course_view.open_material(course_view.course_sets[0])
+        course_view._open_upcoming(course_view.upcoming()[0])
         self.assertEqual(page.mode, "learn")
         self.assertFalse(page.assign_btn.winfo_manager())
+        # Banner shows without a trip through Study
+        self.assertEqual(page.assignment_banner.winfo_manager(), "pack")
+        work = page.assignments[0]
+        STUDY_DB["submissions"] = [{"assignment_id": int(work.id), "student_id": "student-id",
+                                    "status": "complete"}]
+        page.back_btn.invoke()
+        self.assertEqual(course_view.upcoming(), [])
+        self.assertIn("No work due soon.", _label_texts(course_view.upcoming_list))
+
+    def test_first_card_of_the_day_counts_for_the_streak(self) -> None:
+        course_view = self._open_numbered_course()
+        course_view.show_tab("Materials")
+        course_view.new_material_btn.invoke()
+        create = self.app.views["CreateStudySetView"]
+        create.source_var.set("Write notes")
+        create._sync_source()
+        create.notes_box.insert("1.0", self.NOTES_MD)
+        create.submit_btn.invoke()
+        page = self.app.views["StudySetView"]
+        page.open_mode("flashcards")
+        deck = page.modes["flashcards"]
+        for _ in range(2):
+            deck.run.flip()
+            deck.rate("good")
+        # Logged before leaving
+        self.assertEqual([r["answered"] for r in STUDY_DB["sessions"]], [1])
+        self.assertIn(date.today(), self.app.views["StudyView"].session_days)
+        self.assertEqual(deck.run.remembered, 2)
+        deck.leave()
+        deck.leave()
+        self.assertEqual([r["answered"] for r in STUDY_DB["sessions"]], [1, 1])
+
+    def test_flashcard_buttons_keep_their_height(self) -> None:
+        from app.study_sets import StudyItem
+        from app.widgets.set_modes import SetFlashcards
+        host = mock.Mock(can_edit=True, studied_today=True)
+        deck = SetFlashcards(self.app, [StudyItem("Hola", "Hello", id="1", set_id="1")], {}, host)
+        # Order matters, card packs last
+        for tight in (False, True, False):
+            deck._squeeze(tight)
+            deck.run.flip()
+            deck._show()
+            order = deck.pack_slaves()
+            self.assertIs(order[-1], deck.card)
+            self.assertIn(deck.controls, order)
+            self.assertEqual(deck.bar in order, not tight)
 
     def test_materials_home_places_sets_in_courses(self) -> None:
         COURSE_ROWS["token-teacher-id"] = [{"id": "7", "title": "Biology", "description": ""}]

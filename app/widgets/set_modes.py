@@ -32,6 +32,7 @@ TIMER_CHOICES = ["No timer", "5 min", "10 min", "15 min", "20 min", "30 min", "4
 class SetHost(Protocol):
     can_edit: bool
     ai_available: bool
+    studied_today: bool
 
     def save_progress(self, progress: list[ItemProgress]) -> None: ...
     def record_session(self, mode: str, answered: int, correct: int) -> None: ...
@@ -158,8 +159,8 @@ class SetFlashcards(ctk.CTkFrame):
         self.progress = progress
         self.host = host
         self.run: FlashcardRun | None = None
+        self._logged = (0, 0)  # Rated and remembered already sent
         self.editing = False
-        self.tight = False
 
         top = ctk.CTkFrame(self, fg_color="transparent")
         top.pack(fill="x")
@@ -219,23 +220,26 @@ class SetFlashcards(ctk.CTkFrame):
         self.restart()
         ui.on_cramped(self, 290, self._squeeze)
 
+    # Footer packs bottom up
     def _pack_footer(self) -> None:
-        self.bar.pack(fill="x", pady=(14, 2))
-        self.status_label.pack(anchor="w")
-        self.keys_label.pack(anchor="w")
+        self.keys_label.pack(side="bottom", anchor="w")
+        self.status_label.pack(side="bottom", anchor="w")
+        self.bar.pack(side="bottom", fill="x", pady=(14, 2))
 
     # Buttons outrank the footer
     def _squeeze(self, tight: bool) -> None:
-        self.tight = tight
         if tight:
             for widget in (self.bar, self.status_label, self.keys_label):
                 widget.pack_forget()
         else:
+            self.card.pack_forget()
+            self.controls.pack_forget()
             self._pack_footer()
         self._show()
 
     def restart(self) -> None:
         self._log_session()
+        self._logged = (0, 0)
         self.run = FlashcardRun(self.items, self.progress, self.starred_var.get())
         self._close_editor()
         self._show()
@@ -246,9 +250,11 @@ class SetFlashcards(ctk.CTkFrame):
             self._show()
 
     def _log_session(self) -> None:
-        if self.run is not None and self.run.rated:
-            self.host.record_session("flashcards", self.run.rated, self.run.remembered)
-            self.run.rated = self.run.remembered = 0
+        if self.run is None or self.run.rated == self._logged[0]:
+            return
+        answered, right = (self.run.rated - self._logged[0], self.run.remembered - self._logged[1])
+        self._logged = (self.run.rated, self.run.remembered)
+        self.host.record_session("flashcards", answered, right)
 
     # Log session on leave
     def leave(self) -> None:
@@ -280,6 +286,9 @@ class SetFlashcards(ctk.CTkFrame):
         self.host.save_progress([self.progress[item.id]])
         if rating == "again":
             self.card.face._sketch.kick(0.8)
+        # First card counts the day
+        if not self.host.studied_today:
+            self._log_session()
         self._show()
 
     def handle_key(self, key: str) -> bool:
@@ -342,8 +351,6 @@ class SetFlashcards(ctk.CTkFrame):
     def _close_editor(self) -> None:
         self.editing = False
         self.editor.pack_forget()
-        if not self.card.winfo_manager():
-            self.card.pack(fill="both", expand=True, pady=(10, 8), after=self.count_label.master)
 
     def _cancel_edit(self) -> None:
         self._close_editor()
@@ -395,12 +402,9 @@ class SetFlashcards(ctk.CTkFrame):
             self.status_label.configure(text="")
             return
         if not self.editing:
-            self.card.pack(fill="both", expand=True, pady=(10, 8), after=self.count_label.master)
             # Packed first, card shrinks instead
-            if self.tight:
-                self.controls.pack(fill="x", side="bottom", before=self.card)
-            else:
-                self.controls.pack(fill="x", side="top", after=self.card)
+            self.controls.pack(side="bottom", fill="x")
+            self.card.pack(fill="both", expand=True, pady=(10, 8))
         item = run.current
         assert item is not None
         p = self.progress.get(item.id) or ItemProgress(item.id, item.set_id)
@@ -503,6 +507,9 @@ class SetLearn(ctk.CTkFrame):
             self.legend.pack(anchor="w", after=self.bar)
 
     def leave(self) -> None:
+        self._log_session()
+
+    def _log_session(self) -> None:
         if self._answered:
             self.host.record_session("learn", self._answered, self._right)
             self._answered = self._right = 0
@@ -726,6 +733,8 @@ class SetLearn(ctk.CTkFrame):
         self.host.save_progress([self.progress[item.id]])
         self._answered += 1
         self._right += 1 if right else 0
+        if not self.host.studied_today:
+            self._log_session()
         self._show_counts()
         if right:
             text = "✓ " + (note or "Right!")

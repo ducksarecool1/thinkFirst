@@ -15,6 +15,7 @@ from app.services import (
 )
 from app.services.at_once import at_once
 from app.study import StudyPlan
+from app.study_sets import StudyAssignment
 from app.views.assignment_view import assignment_error_text
 from app.views.base_view import BaseView
 from app.views.class_plan_view import class_plan_error_text
@@ -276,7 +277,6 @@ class CourseView(CourseMaterials, BaseView):
     def _squeeze(self, short: bool) -> None:
         self._short = short
         self._shape_banner()
-        self._refresh_upcoming()
         self._refresh_plans()
 
     def _shape_banner(self) -> None:
@@ -735,16 +735,17 @@ class CourseView(CourseMaterials, BaseView):
         return "Assigned", config.COLOR_TEXT_MUTED
 
     # Still open for this person
-    def upcoming(self) -> list[Assignment]:
+    def upcoming(self) -> list[Assignment | StudyAssignment]:
         done = set() if self.can_edit else set(self._hand_ins)
-        return [a for a in self.assignments if not a.is_past_due() and a.id not in done]
+        work = [a for a in self.assignments if not a.is_past_due() and a.id not in done]
+        return sorted([*work, *self.open_set_work()], key=lambda a: a.due_at)
 
     def _refresh_upcoming(self) -> None:
         for child in self.upcoming_list.winfo_children():
             child.destroy()
         if not hasattr(self, "course"):
             return
-        upcoming = self.upcoming()[:1 if self._short else UPCOMING_COUNT]
+        upcoming = self.upcoming()[:UPCOMING_COUNT]
         if not upcoming:
             ui.body_label(self.upcoming_list, text="No work due soon.", muted=True).pack(anchor="w")
         for index, assignment in enumerate(upcoming):
@@ -756,7 +757,13 @@ class CourseView(CourseMaterials, BaseView):
                                 height=16, cursor="hand2")
             when.pack(anchor="w")
             for label in (title, when):
-                label.bind("<Button-1>", lambda _e, a=assignment: self._open_assignment(a))
+                label.bind("<Button-1>", lambda _e, a=assignment: self._open_upcoming(a))
+
+    def _open_upcoming(self, work: Assignment | StudyAssignment) -> None:
+        if isinstance(work, StudyAssignment):
+            self.open_set_assignment(work)
+        else:
+            self._open_assignment(work)
 
     def _refresh_stats(self) -> None:
         if self.folders_message or self.assignments_message:
@@ -769,7 +776,7 @@ class CourseView(CourseMaterials, BaseView):
             parts.append(f"{students} student{'' if students == 1 else 's'}")
         upcoming = self.upcoming()
         if upcoming:
-            due = min(a.due_at for a in upcoming).astimezone()
+            due = upcoming[0].due_at.astimezone()
             parts.append(f"next due {due:%a %b} {due.day}")
         self.stats_label.configure(text=ui.SEPARATOR.join(parts))
 

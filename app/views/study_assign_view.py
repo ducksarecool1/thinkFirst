@@ -93,21 +93,28 @@ class StudyAssignView(BaseView):
         # Buttons stay in view
         picker = ui.panel(body)
         picker.grid(row=0, column=1, sticky="ns")
-        self.submit_btn = ui.primary_button(picker, "Assign", self._on_submit, height=48)
-        self.submit_btn.pack(side="bottom", fill="x", padx=18, pady=(6, 20))
+        self.submit_btn = ui.primary_button(picker, "Assign", self._on_submit, height=44)
+        self.submit_btn.pack(side="bottom", fill="x", padx=18, pady=(4, 14))
         self.feedback_label = ui.error_label(picker, font=config.FONT_SMALL, wraplength=290)
-        self.feedback_label.pack(side="bottom", anchor="w", padx=18)
-        ui.heading_label(picker, "Due Date").pack(anchor="w", padx=18, pady=(10, 0))
-        self.calendar = MonthCalendar(picker, on_pick=self._on_pick)
-        self.calendar.pack(padx=18, pady=(4, 6))
-        time_row = ctk.CTkFrame(picker, fg_color="transparent")
-        time_row.pack(anchor="w", padx=18, pady=(0, 14))
-        ui.body_label(time_row, "Time").pack(side="left")
-        self.time_var = tk.StringVar(value=DEFAULT_DUE_TIME)
-        self.time_entry = ui.entry(time_row, self.time_var, width=90)
-        self.time_entry.pack(side="left", padx=8)
         self.due_label = ui.body_label(picker, "", muted=True, font=config.FONT_SMALL)
-        self.due_label.pack(anchor="w", padx=18, pady=(0, 14))
+        head = ctk.CTkFrame(picker, fg_color="transparent")
+        head.pack(fill="x", padx=18, pady=(10, 0))
+        ui.heading_label(head, "Due Date").pack(side="left")
+        self.time_var = tk.StringVar(value=DEFAULT_DUE_TIME)
+        self.time_entry = ui.entry(head, self.time_var, width=80)
+        self.time_entry.pack(side="right")
+        ui.body_label(head, "Due time").pack(side="right", padx=8)
+        self.calendar = MonthCalendar(picker, on_pick=self._on_pick, cell_size=33)
+        self.calendar.pack(padx=18, pady=(4, 2))
+
+    # One line, problem or due day
+    def _say(self, problem: str = "") -> None:
+        self.feedback_label.configure(text=problem)
+        shown, other = self.feedback_label, self.due_label
+        if not problem:
+            shown, other = other, shown
+        other.pack_forget()
+        shown.pack(side="bottom", anchor="w", padx=18, before=self.calendar)
 
     # Open the form
 
@@ -126,7 +133,7 @@ class StudyAssignView(BaseView):
         self.due_day = None
         self.calendar.select(None)
         self.due_label.configure(text="Click the day it's due.")
-        self.feedback_label.configure(text="")
+        self._say()
         study = self.app.views["StudyView"]
         for child in self.course_list.winfo_children():
             child.destroy()
@@ -207,6 +214,7 @@ class StudyAssignView(BaseView):
         self.due_day = day
         self.calendar.select(day)
         self.due_label.configure(text=f"Due {day:%a %b} {day.day}.")
+        self._say()
 
     # Save assignment
 
@@ -250,13 +258,13 @@ class StudyAssignView(BaseView):
     def _on_submit(self) -> None:
         rows, problem = self.build_rows()
         if problem:
-            self.feedback_label.configure(text=problem)
+            self._say(problem)
             return
         session = self.app.session or {}
         if not session.get("access_token") or session.get("offline"):
-            self.feedback_label.configure(text="Log in with a real account to assign sets.")
+            self._say("Log in with a real account to assign sets.")
             return
-        self.feedback_label.configure(text="")
+        self._say()
         ui.set_enabled(self.submit_btn, False)
         token = session["access_token"]
 
@@ -269,7 +277,7 @@ class StudyAssignView(BaseView):
     def _on_saved(self, made: list[dict] | None, error: SupabaseError | None) -> None:
         ui.set_enabled(self.submit_btn, True)
         if error is not None or not made:
-            self.feedback_label.configure(text=study_set_error_text(error, "assign this set"))
+            self._say(study_set_error_text(error, "assign this set"))
             return
         assignments = [StudyAssignment.from_row(row) for row in made]
         study = self.app.views["StudyView"]

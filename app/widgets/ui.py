@@ -1,3 +1,5 @@
+import ctypes
+import sys
 import tkinter as tk
 from collections.abc import Callable, Sequence
 
@@ -19,6 +21,8 @@ COURSE_GRID_COLUMNS = 3
 COURSE_CARD_SIZE = (235, 156)
 # Warning, Entry covers sketched inset
 FIELD_INSET = 8
+RDW_ALLCHILDREN, RDW_UPDATENOW = 0x80, 0x100
+TCL_DONT_WAIT, TCL_WINDOW_EVENTS = 2, 4
 
 
 def title_label(
@@ -577,7 +581,45 @@ def scrollable(master, **kwargs) -> ctk.CTkScrollableFrame:
         **kwargs,
     )
     _hide_idle_scrollbar(frame)
+    if sys.platform == "win32":
+        _paint_while_scrolling(frame)
     return frame
+
+
+# Repaint uncovered rows at once
+def _paint_while_scrolling(frame: ctk.CTkScrollableFrame) -> None:
+    canvas = frame._parent_canvas
+    move = canvas.yview
+    painted = False
+
+    def mark(_event) -> None:
+        nonlocal painted
+        painted = True
+
+    def paint() -> None:
+        nonlocal painted
+        canvas.update_idletasks()
+        ctypes.windll.user32.RedrawWindow(
+            ctypes.c_void_p(canvas.winfo_id()), None, None, RDW_UPDATENOW | RDW_ALLCHILDREN)
+        # Marker queues behind exposes
+        painted = False
+        canvas.event_generate("<<Painted>>", when="tail")
+        while not painted and canvas.tk.dooneevent(TCL_WINDOW_EVENTS | TCL_DONT_WAIT):
+            if not canvas.winfo_exists():
+                return
+        canvas.update_idletasks()
+
+    def yview(*args):
+        if not args:
+            return move()
+        before = move()
+        move(*args)
+        if move() != before and canvas.winfo_viewable():
+            paint()
+
+    canvas.bind("<<Painted>>", mark)
+    canvas.yview = yview
+    frame._scrollbar.configure(command=yview)
 
 
 def _hide_idle_scrollbar(frame: ctk.CTkScrollableFrame) -> None:

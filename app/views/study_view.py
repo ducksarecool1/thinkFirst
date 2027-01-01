@@ -192,7 +192,7 @@ class StudyView(SetsTab, MaterialsTab, PlansTab, FocusTab, TodayPanel, BaseView)
         return repr((
             self.class_plans, self.courses, mark, [(n.label, n.remind_at) for n in reminders], self.is_teacher, self.study_sets, sorted(map(repr, self.item_progress)),
             self.plans, self.assignments, self.submissions, self.study_assignments,
-            self.study_submissions, sorted(map(str, self.session_days)),
+            self.study_submissions, sorted(map(str, self.session_days)), date.today(),
         ))
 
     def reload(self) -> None:
@@ -360,6 +360,18 @@ class StudyView(SetsTab, MaterialsTab, PlansTab, FocusTab, TodayPanel, BaseView)
     def adopt_plans(self, rows: list[dict]) -> None:
         loaded = self._loaded_for == self._session_key()
         self._merge_plans(self.plans if loaded else self._held_plans(), rows)
+
+    # Assigned sets from course
+    def adopt_work(self, work: list[StudyAssignment], submissions: list[StudySubmission]) -> None:
+        ids = {a.id for a in work}
+        done = {s.assignment_id for s in self.study_submissions if s.status == "complete"}
+        self.study_assignments = sorted(
+            [*(a for a in self.study_assignments if a.id not in ids), *work],
+            key=lambda a: a.due_at)
+        fresh = [s for s in submissions if s.assignment_id in ids - done]
+        taken = {s.assignment_id for s in fresh}
+        self.study_submissions = [
+            *(s for s in self.study_submissions if s.assignment_id not in taken), *fresh]
 
     def _clear_sets(self) -> None:
         self.study_sets, self.item_progress, self.class_plans = [], [], []

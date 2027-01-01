@@ -2,9 +2,11 @@ import customtkinter as ctk
 
 from app import config
 from app.assignments import format_due
-from app.services import SupabaseError, fetch_study_assignments, fetch_study_sets
+from app.services import (
+    SupabaseError, fetch_study_assignments, fetch_study_sets, fetch_study_submissions,
+)
 from app.services.at_once import at_once
-from app.study_sets import StudyAssignment, StudySet
+from app.study_sets import StudyAssignment, StudySet, StudySubmission, now_utc
 from app.views.study_common import engine_ready, share_set, study_set_error_text
 from app.widgets import ui
 from app.widgets.sketch import SketchIcon, card_face, sketch
@@ -17,6 +19,7 @@ class CourseMaterials:
         self.course_sets: list[StudySet] = []
         self.spare_sets: list[StudySet] = []  # Teacher's, not in this course
         self.set_work: list[StudyAssignment] = []
+        self.set_submissions: list[StudySubmission] = []  # Student's own
         self._materials_of = ""  # Course the lists belong to
         self._materials_id = 0
         self.materials_panel = ui.panel(page)
@@ -40,6 +43,7 @@ class CourseMaterials:
         course_id = self.course.id
         if self._materials_of != course_id:
             self.course_sets, self.spare_sets, self.set_work = [], [], []
+            self.set_submissions = []
         if not course_id or not engine_ready(self.app):
             self._materials_of = course_id
             self._refresh_materials("Log in with a real account to see this course's study sets.")
@@ -60,6 +64,8 @@ class CourseMaterials:
             work = [StudyAssignment.from_row(r) for r in result[1]]
             self.set_work = [a for a in work if a.course_id == course_id
                              and (self.can_edit or a.is_for(user_id))]
+            self.set_submissions = [StudySubmission.from_row(r) for r in result[2]
+                                    if str(r["student_id"]) == user_id]
             given = {a.set_id for a in self.set_work}
             self.course_sets = [s for s in sets if course_id in s.course_ids or s.id in given]
             self.spare_sets = [s for s in sets if s.owned_by(user_id)
@@ -68,11 +74,36 @@ class CourseMaterials:
             self._refresh_materials()
 
         url, key = config.SUPABASE_URL, config.SUPABASE_ANON_KEY
+        student = not self.can_edit
         self.app.run_in_background(
             lambda: at_once(lambda: fetch_study_sets(url, key, token),
-                            lambda: fetch_study_assignments(url, key, token)), done)
+                            lambda: fetch_study_assignments(url, key, token),
+                            lambda: fetch_study_submissions(url, key, token) if student else []),
+            done)
+
+    # Assigned sets still to do
+    def open_set_work(self) -> list[StudyAssignment]:
+        done = set()
+        if not self.can_edit:
+            # Study hears first
+            study = self.app.views.get("StudyView")
+            done = {s.assignment_id
+                    for s in (*self.set_submissions, *(study.study_submissions if study else ()))
+                    if s.status == "complete"}
+        return [a for a in self.set_work if a.course_id == self.course.id
+                and a.due_at > now_utc() and a.id not in done]
+
+    def refresh_due(self) -> None:
+        self._refresh_upcoming()
+        self._refresh_stats()
+
+    def open_set_assignment(self, work: StudyAssignment) -> None:
+        study_set = next((s for s in self.course_sets if s.id == work.set_id), None)
+        if study_set is not None:
+            self.open_material(study_set)
 
     def _refresh_materials(self, problem: str = "", loading: bool = False) -> None:
+        self.refresh_due()
         for child in self.material_list.winfo_children():
             child.destroy()
         self.material_rows = {}
@@ -146,6 +177,7 @@ class CourseMaterials:
         work = [a for a in self.set_work if a.set_id == study_set.id]
         mode = ""
         if work and not self.can_edit:
+            self.app.views["StudyView"].adopt_work(self.set_work, self.set_submissions)
             mode = "learn" if "learn" in work[0].modes else work[0].modes[0]
         self.app.views["StudySetView"].open_for(study_set, back_view="CourseView", mode=mode)
 

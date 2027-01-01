@@ -351,7 +351,7 @@ class StudyPlanView(BaseView):
             canvas.yview_moveto(target)
             return
         self.app.animator.tween(
-            SCROLL_MS, lambda t: canvas.yview_moveto(start + (target - start) * t),
+            SCROLL_MS, lambda t: canvas.yview("moveto", start + (target - start) * t),
             key="path-scroll")
 
     # Name the section on screen

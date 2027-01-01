@@ -1,6 +1,6 @@
 import time
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import date, timedelta
 
 import customtkinter as ctk
 
@@ -184,6 +184,10 @@ class StudySetView(BaseView):
             lambda: save_item_progress(config.SUPABASE_URL, config.SUPABASE_ANON_KEY, token,
                                        rows), done)
 
+    @property
+    def studied_today(self) -> bool:
+        return date.today() in self.app.views["StudyView"].session_days
+
     def record_session(self, mode: str, answered: int, correct: int) -> None:
         study_set = self.study_set
         if study_set is None or not answered or not self._online():
@@ -219,6 +223,8 @@ class StudySetView(BaseView):
             if error is None and rows:
                 self.app.views["StudyView"].update_submissions(rows)
                 self._show_banner()
+                if self.back_view == "CourseView":
+                    self.app.views["CourseView"].refresh_due()
 
         self.app.run_in_background(work, done)
 
